@@ -1,8 +1,14 @@
 pub mod clipboard;
+pub mod hotkey;
+pub mod hwnd;
 pub mod icons;
+pub mod monitor;
 pub mod power;
 pub mod process;
+pub mod shell_events;
 pub mod shortcuts;
+pub mod single_instance;
+pub mod window_style;
 
 use crate::os::traits::{IndexedApp, PlatformServices, PowerAction, RgbaIcon};
 use self::icons::{IconCache, LAUNCHER_ICON_CACHE_CAP};
