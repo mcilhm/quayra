@@ -1,0 +1,172 @@
+import { ThemeTokens } from "../theme/tokens.slint";
+import { GlassSurface } from "../components/glass_surface.slint";
+import { SearchInput } from "../components/search_input.slint";
+import { ResultItem } from "../components/result_item.slint";
+
+export struct LauncherRowData {
+    title: string,
+    subtitle: string,
+    category-badge: string,
+    initial: string,
+    icon: image,
+    has-icon: bool,
+    pending-confirm: bool,
+}
+
+export component LauncherWindow inherits Window {
+    no-frame: true;
+    background: transparent;
+    always-on-top: true;
+    title: "Quayra";
+
+    in-out property <string> query-text;
+    in property <[LauncherRowData]> rows;
+    in property <int> selected-index: 0;
+    in property <string> banner-text: "";
+    in property <image> brand-icon;
+
+    callback query-edited(string);
+    callback move-up();
+    callback move-down();
+    callback submit-pressed();
+    callback escape-pressed();
+    callback row-activated(int);
+
+    public function focus-search() {
+        search.focus-input();
+    }
+
+    width: 656px;
+    height: 484px;
+
+    GlassSurface {
+        x: 8px;
+        y: 8px;
+        width: parent.width - 16px;
+        height: parent.height - 16px;
+
+        VerticalLayout {
+            spacing: 0px;
+
+            search := SearchInput {
+                query-text <=> root.query-text;
+                brand-icon: root.brand-icon;
+                query-edited(val) => { root.query-edited(val); }
+                move-up => { root.move-up(); }
+                move-down => { root.move-down(); }
+                submit-pressed => { root.submit-pressed(); }
+                escape-pressed => { root.escape-pressed(); }
+            }
+
+            // 1px header divider
+            Rectangle {
+                height: 1px;
+                background: ThemeTokens.border-subtle;
+            }
+
+            // Non-fatal warning/error state banner
+            if root.banner-text != "" : Rectangle {
+                height: 32px;
+                background: ThemeTokens.row-selected-bg;
+
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+
+                    Text {
+                        text: root.banner-text;
+                        color: ThemeTokens.accent;
+                        font-size: 11.5px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            // Main content area (Results list or Empty state)
+            Rectangle {
+                vertical-stretch: 1;
+                background: transparent;
+                clip: true;
+
+                if root.rows.length == 0 : VerticalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    padding: 24px;
+
+                    Text {
+                        text: "Tidak ditemukan aplikasi atau perintah yang cocok";
+                        color: ThemeTokens.text-primary;
+                        font-size: 14px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                    }
+
+                    Text {
+                        text: "Coba kata kunci lain, ekspresi matematika (mis. 125 * 48), atau perintah sistem";
+                        color: ThemeTokens.text-secondary;
+                        font-size: 12px;
+                        horizontal-alignment: center;
+                    }
+                }
+
+                if root.rows.length > 0 : VerticalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    padding-top: 6px;
+                    padding-bottom: 6px;
+                    spacing: 2px;
+                    alignment: start;
+
+                    for row[idx] in root.rows : ResultItem {
+                        title: row.title;
+                        subtitle: row.subtitle;
+                        category-badge: row.category-badge;
+                        initial: row.initial;
+                        icon: row.icon;
+                        has-icon: row.has-icon;
+                        pending-confirm: row.pending-confirm;
+                        selected: idx == root.selected-index;
+                        clicked => {
+                            root.row-activated(idx);
+                        }
+                    }
+                }
+            }
+
+            // Footer keyboard guide bar
+            Rectangle {
+                height: 1px;
+                background: ThemeTokens.border-subtle;
+            }
+
+            Rectangle {
+                height: 28px;
+                background: transparent;
+
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+
+                    Text {
+                        text: "Quayra Offline";
+                        color: ThemeTokens.text-secondary;
+                        font-size: 11px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+
+                    Rectangle { horizontal-stretch: 1; background: transparent; }
+
+                    Text {
+                        text: "↑↓ Navigasi  ·  Enter Eksekusi  ·  Esc Tutup";
+                        color: ThemeTokens.text-secondary;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}

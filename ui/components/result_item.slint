@@ -1,0 +1,126 @@
+import { ThemeTokens } from "../theme/tokens.slint";
+
+export component ResultItem inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> category-badge;
+    in property <string> initial;
+    in property <image> icon;
+    in property <bool> has-icon: false;
+    in property <bool> selected: false;
+    in property <bool> pending-confirm: false;
+
+    callback clicked();
+
+    height: 44px;
+    border-radius: ThemeTokens.radius-item;
+    background: root.selected
+        ? ThemeTokens.row-selected-bg
+        : (ta.has-hover ? ThemeTokens.surface-hover : transparent);
+    border-width: root.selected ? 1px : 0px;
+    border-color: root.pending-confirm ? ThemeTokens.accent : ThemeTokens.border-subtle;
+
+    // Explicit 3px left focus indicator bar for keyboard navigation
+    if root.selected : Rectangle {
+        x: 3px;
+        y: 8px;
+        width: 3px;
+        height: parent.height - 16px;
+        border-radius: 1.5px;
+        background: ThemeTokens.accent;
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 12px;
+        spacing: 12px;
+
+        Rectangle {
+            width: 28px;
+            background: transparent;
+
+            if root.has-icon : Image {
+                x: 0px;
+                y: (parent.height - self.height) / 2;
+                width: 26px;
+                height: 26px;
+                source: root.icon;
+                image-fit: contain;
+            }
+
+            if !root.has-icon : Rectangle {
+                x: 0px;
+                y: (parent.height - self.height) / 2;
+                width: 26px;
+                height: 26px;
+                border-radius: 7px;
+                background: ThemeTokens.surface-elevated;
+                border-width: 1px;
+                border-color: root.category-badge == "CALC" ? ThemeTokens.accent : ThemeTokens.border-subtle;
+
+                Text {
+                    text: root.initial;
+                    color: root.category-badge == "CALC" ? ThemeTokens.accent : ThemeTokens.text-primary;
+                    font-size: 12.5px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 1px;
+
+            Text {
+                text: root.title;
+                color: ThemeTokens.text-primary;
+                font-size: 13.5px;
+                font-weight: root.selected ? 700 : 500;
+                overflow: elide;
+            }
+
+            Text {
+                text: root.subtitle;
+                color: root.pending-confirm ? ThemeTokens.accent : ThemeTokens.text-secondary;
+                font-size: 11px;
+                font-weight: root.pending-confirm ? 700 : 400;
+                overflow: elide;
+            }
+        }
+
+        Rectangle {
+            width: badge-label.preferred-width + 14px;
+            background: transparent;
+
+            Rectangle {
+                x: 0px;
+                y: (parent.height - self.height) / 2;
+                width: parent.width;
+                height: 20px;
+                border-radius: ThemeTokens.radius-badge;
+                background: root.pending-confirm ? ThemeTokens.accent : ThemeTokens.surface-elevated;
+                border-width: 1px;
+                border-color: root.pending-confirm ? ThemeTokens.accent : ThemeTokens.border-subtle;
+
+                badge-label := Text {
+                    text: root.pending-confirm ? "KONFIRMASI" : root.category-badge;
+                    color: root.pending-confirm ? #FAF9F6 : ThemeTokens.text-secondary;
+                    font-size: 10px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}

@@ -1,8 +1,8 @@
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-fn decode_png_64_to_raw(png_path: &str, out_file_name: &str, out_dir: &PathBuf) {
+fn decode_png_64_to_raw(png_path: &str, out_file_name: &str, out_dir: &Path) {
     println!("cargo:rerun-if-changed={png_path}");
     let img = image::open(png_path)
         .unwrap_or_else(|e| panic!("Failed to open {png_path}: {e}"));

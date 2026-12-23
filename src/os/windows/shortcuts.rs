@@ -132,17 +132,11 @@ pub fn scan_shortcut_dirs(dirs: &[PathBuf]) -> Vec<IndexedApp> {
             }
         }
 
-        // Launch the .lnk itself via ShellExecuteExW when target is empty (e.g. UWP / MSI advertised)
-        // or even generally when args are baked into the shortcut; if target_path is a concrete file,
-        // display it cleanly and use lnk_str as the reliable ShellExecute launch target!
-        let launch_path = if !target_path.is_empty() && Path::new(&target_path).exists() {
-            lnk_str.clone()
-        } else if target_path.is_empty() {
-            lnk_str.clone()
-        } else {
+        if !target_path.is_empty() && !Path::new(&target_path).exists() {
             // Broken shortcut pointing to an uninstalled target file
             continue;
-        };
+        }
+        let launch_path = lnk_str.clone();
 
         let icon_source = if !icon_loc.is_empty() && Path::new(&icon_loc).exists() {
             icon_loc

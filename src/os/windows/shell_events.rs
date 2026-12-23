@@ -22,8 +22,10 @@ pub enum ShellEvent {
     ActivateLauncherIpc,
 }
 
+type ShellCallbackSlot = Option<Box<dyn Fn(ShellEvent)>>;
+
 thread_local! {
-    static SHELL_EVENT_CALLBACK: RefCell<Option<Box<dyn Fn(ShellEvent)>>> = const { RefCell::new(None) };
+    static SHELL_EVENT_CALLBACK: RefCell<ShellCallbackSlot> = const { RefCell::new(None) };
 }
 
 unsafe extern "system" fn shell_receiver_wnd_proc(

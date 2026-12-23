@@ -1,0 +1,121 @@
+import { ThemeTokens } from "../theme/tokens.slint";
+
+export component SearchInput inherits Rectangle {
+    in-out property <string> query-text;
+    in property <image> brand-icon;
+
+    callback query-edited(string);
+    callback move-up();
+    callback move-down();
+    callback submit-pressed();
+    callback escape-pressed();
+
+    public function focus-input() {
+        input.focus();
+    }
+
+    height: 54px;
+    background: transparent;
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 12px;
+        alignment: stretch;
+
+        Rectangle {
+            width: 24px;
+            background: transparent;
+
+            Image {
+                x: 0px;
+                y: (parent.height - self.height) / 2;
+                width: 24px;
+                height: 24px;
+                source: root.brand-icon;
+                image-fit: contain;
+            }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            background: transparent;
+            clip: true;
+
+            if root.query-text == "" : Text {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
+                text: "Cari aplikasi, hitung (mis. 125 * 48), atau ketik perintah sistem...";
+                color: ThemeTokens.text-secondary;
+                font-size: 15px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            input := TextInput {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
+                single-line: true;
+                text <=> root.query-text;
+                color: ThemeTokens.text-primary;
+                font-size: 15px;
+                vertical-alignment: center;
+                selection-background-color: ThemeTokens.row-selected-bg;
+                selection-foreground-color: ThemeTokens.text-primary;
+
+                edited => {
+                    root.query-edited(self.text);
+                }
+
+                key-pressed(event) => {
+                    if (event.text == Key.UpArrow) {
+                        root.move-up();
+                        return EventResult.accept;
+                    }
+                    if (event.text == Key.DownArrow) {
+                        root.move-down();
+                        return EventResult.accept;
+                    }
+                    if (event.text == Key.Escape) {
+                        root.escape-pressed();
+                        return EventResult.accept;
+                    }
+                    if (event.text == Key.Return) {
+                        root.submit-pressed();
+                        return EventResult.accept;
+                    }
+                    return EventResult.reject;
+                }
+            }
+        }
+
+        Rectangle {
+            width: 40px;
+            background: transparent;
+
+            Rectangle {
+                x: 0px;
+                y: (parent.height - self.height) / 2;
+                width: 40px;
+                height: 22px;
+                border-radius: ThemeTokens.radius-badge;
+                background: ThemeTokens.surface-elevated;
+                border-width: 1px;
+                border-color: ThemeTokens.border-subtle;
+
+                Text {
+                    text: "ESC";
+                    color: ThemeTokens.text-secondary;
+                    font-size: 10.5px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
