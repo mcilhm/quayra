@@ -8,6 +8,7 @@ use crate::features::config::{load_or_init_config_at, save_config_at};
 use crate::features::launcher::LauncherEffect;
 use crate::os::windows::autostart;
 use crate::os::windows::window_ops::{open_notification_center, open_quick_settings};
+use crate::os::windows::window_style::attach_brand_window_icon;
 use crate::{SettingsItemData, SettingsToggle, SettingsToggleData, TaskbarItemKind, ThemeTokens};
 
 use super::AppController;
@@ -166,9 +167,11 @@ impl AppController {
         }
         if self.settings_window.show().is_ok() {
             let weak = self.settings_window.as_weak();
+            let dark = self.domain.borrow().config.general.theme.is_dark();
             let _ = slint::spawn_local(async move {
                 if let Some(settings) = weak.upgrade() {
                     if let Ok(window) = settings.window().winit_window().await {
+                        attach_brand_window_icon(settings.window(), dark);
                         window.focus_window();
                     }
                 }

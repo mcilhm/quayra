@@ -10,6 +10,7 @@ use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
 use windows::Win32::System::Threading::{
     OpenProcess, WaitForSingleObject, INFINITE, PROCESS_SYNCHRONIZE,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_B, VK_LWIN};
 use windows::Win32::UI::Shell::{
     SHAppBarMessage, ABE_BOTTOM, ABE_TOP, ABM_GETSTATE, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE,
     ABM_SETPOS, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA,
@@ -21,6 +22,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::monitor::PhysicalRect;
 use super::shell_events::WM_QUAYRA_APPBAR;
+use super::window_ops::press_keys;
 
 fn appbar_data(hwnd: HWND) -> APPBARDATA {
     APPBARDATA {
@@ -102,6 +104,8 @@ pub fn peek() {
         unsafe {
             let _ = SetForegroundWindow(bar);
         }
+        // Win+B slides an auto-hidden taskbar in and selects its tray icons.
+        press_keys(&[VK_LWIN, VK_B]);
     }
 }
 

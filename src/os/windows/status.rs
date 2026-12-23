@@ -11,9 +11,10 @@ use windows::Win32::Media::Audio::{
     eMultimedia, eRender, IMMDeviceEnumerator, MMDeviceEnumerator, AUDIO_VOLUME_NOTIFICATION_DATA,
 };
 use windows::Win32::NetworkManagement::IpHelper::{
-    CancelMibChangeNotify2, GetBestInterface, GetIfEntry2, GetNetworkConnectivityHint,
-    NotifyNetworkConnectivityHintChange, MIB_IF_ROW2,
+    CancelMibChangeNotify2, FreeMibTable, GetIfTable2, GetNetworkConnectivityHint,
+    NotifyNetworkConnectivityHintChange, MIB_IF_TABLE2,
 };
+use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 use windows::Win32::Networking::WinSock::{
     NetworkConnectivityLevelHintConstrainedInternetAccess,
     NetworkConnectivityLevelHintInternetAccess, NL_NETWORK_CONNECTIVITY_HINT,
@@ -23,6 +24,7 @@ use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 
 use crate::os::traits::{Battery, Network, SystemStatus, Volume};
 
+const INTERFACE_TYPE_ETHERNET: u32 = 6;
 const INTERFACE_TYPE_WIFI: u32 = 71;
 
 #[windows_core::implement(IAudioEndpointVolumeCallback)]
@@ -135,15 +137,32 @@ fn read_network() -> Network {
     if !known || !online {
         return Network::Offline;
     }
-    // Only looks up the routing table for a public address; nothing is sent.
-    let mut row = MIB_IF_ROW2::default();
-    let routed =
-        unsafe { GetBestInterface(u32::from_be_bytes([8, 8, 8, 8]), &mut row.InterfaceIndex) } == 0;
-    if routed && unsafe { GetIfEntry2(&mut row) }.is_ok() && row.Type == INTERFACE_TYPE_WIFI {
+    connected_adapter()
+}
+
+/// The physical adapter in use. The route itself often leads to a VPN or virtual switch.
+fn connected_adapter() -> Network {
+    let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
+    if unsafe { GetIfTable2(&mut table) }.is_err() || table.is_null() {
+        return Network::Wired;
+    }
+    let is_up = |kind: u32| unsafe {
+        let rows = std::slice::from_raw_parts(
+            (*table).Table.as_ptr(),
+            (*table).NumEntries as usize,
+        );
+        rows.iter().any(|row| {
+            let is_hardware = row.InterfaceAndOperStatusFlags._bitfield & 1 != 0;
+            row.Type == kind && is_hardware && row.OperStatus == IfOperStatusUp
+        })
+    };
+    let network = if is_up(INTERFACE_TYPE_WIFI) && !is_up(INTERFACE_TYPE_ETHERNET) {
         Network::Wifi
     } else {
         Network::Wired
-    }
+    };
+    unsafe { FreeMibTable(table.cast()) };
+    network
 }
 
 fn read_battery() -> Option<Battery> {

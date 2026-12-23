@@ -19,7 +19,7 @@ use super::window_tasks::visible_bounds;
 use crate::os::traits::WindowPlacement;
 
 /// Presses the keys together, in order, and releases them in reverse.
-fn press_keys(keys: &[VIRTUAL_KEY]) {
+pub(super) fn press_keys(keys: &[VIRTUAL_KEY]) {
     let input = |key: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
