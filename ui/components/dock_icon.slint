@@ -1,6 +1,7 @@
 import { ThemeTokens } from "../theme/tokens.slint";
 
-export enum DockAction { open-new, toggle-pin, close-windows, open-settings, quit }
+export enum DockAction { open-new, toggle-pin, close-windows, empty-trash, open-settings, quit }
+export enum DockItemKind { app, folder, trash, launcher }
 
 export component DockIcon inherits Rectangle {
     in property <string> label;
@@ -9,7 +10,8 @@ export component DockIcon inherits Rectangle {
     in property <bool> has-icon: false;
     in property <length> box-size: 44px;
     in property <length> magnified-size: self.box-size;
-    in property <bool> is-app: true;
+    in property <DockItemKind> kind;
+    in property <bool> show-tooltip: true;
     in property <bool> pinned;
     in property <bool> running;
     in property <bool> active;
@@ -27,19 +29,23 @@ export component DockIcon inherits Rectangle {
     callback activated();
     callback window-activated(int);
     callback action(DockAction);
+    // Passes the icon's center in window coordinates.
+    callback hovered(bool, length);
     callback drag-moved();
     callback drag-ended(bool);
 
     private property <bool> dragging;
     private property <float> closeness: cos(min(1, abs((root.pointer-pos - root.rest-center) / ((root.box-size + 7px) * 2.5))) * 90deg);
     private property <length> size: root.box-size + (root.magnified-size - root.box-size) * root.zoom * root.closeness * root.closeness;
-    private property <bool> lift: root.magnified-size == root.box-size && ta.has-hover;
+    // Animated on its own: the magnified size has to follow the pointer without delay.
+    private property <length> offset: ta.pressed ? 2px : root.magnified-size == root.box-size && ta.has-hover ? -6px : 0px;
+    animate offset { duration: ThemeTokens.hover-duration; easing: ease-out; }
 
     width: root.size + 4px;
     background: transparent;
 
     Rectangle {
-        visible: ta.has-hover && !root.dragging;
+        visible: ta.has-hover && root.show-tooltip && !root.dragging;
         x: clamp((parent.width - self.width) / 2, 4px - root.x, root.strip-width - root.x - self.width - 4px);
         y: tile.y - 30px;
         width: min(tip-text.preferred-width + 18px, root.strip-width - 8px, 240px);
@@ -62,13 +68,12 @@ export component DockIcon inherits Rectangle {
 
     tile := Rectangle {
         x: (parent.width - self.width) / 2 + root.shift;
-        y: parent.height - 5px - self.height - (root.lift ? 6px : 0px) + (ta.pressed ? 2px : 0px);
+        y: parent.height - 5px - self.height + root.offset;
         width: root.size;
         height: root.size;
         border-radius: ThemeTokens.radius-item;
         background: ta.pressed ? ThemeTokens.surface-hover : transparent;
         opacity: root.dragging ? 0.8 : 1;
-        animate y { duration: ThemeTokens.hover-duration; easing: ease-out; }
         animate background { duration: ThemeTokens.hover-duration; }
 
         if root.has-icon : Image {
@@ -120,6 +125,7 @@ export component DockIcon inherits Rectangle {
             mouse-cursor: pointer;
             accessible-role: button;
             accessible-label: root.label;
+            changed has-hover => { root.hovered(self.has-hover, root.absolute-position.x + root.width / 2); }
             accessible-action-default => { root.activated(); }
             clicked => {
                 if !root.dragging { root.activated(); }
@@ -143,11 +149,11 @@ export component DockIcon inherits Rectangle {
                 activated => { root.window-activated(index); }
             }
             if root.windows.length > 0 : MenuSeparator { }
-            if root.is-app : MenuItem {
+            if root.kind == DockItemKind.app : MenuItem {
                 title: root.windows.length > 0 ? "Buka jendela baru" : "Buka";
                 activated => { root.action(DockAction.open-new); }
             }
-            if root.is-app : MenuItem {
+            if root.kind == DockItemKind.app : MenuItem {
                 title: root.pinned ? "Lepas pin dari Dock" : "Pin ke Dock";
                 activated => { root.action(DockAction.toggle-pin); }
             }
@@ -155,11 +161,19 @@ export component DockIcon inherits Rectangle {
                 title: root.windows.length > 1 ? "Tutup semua jendela" : "Tutup jendela";
                 activated => { root.action(DockAction.close-windows); }
             }
-            if !root.is-app : MenuItem {
+            if root.kind == DockItemKind.folder || root.kind == DockItemKind.trash : MenuItem {
+                title: "Buka";
+                activated => { root.activated(); }
+            }
+            if root.kind == DockItemKind.trash : MenuItem {
+                title: "Kosongkan Recycle Bin";
+                activated => { root.action(DockAction.empty-trash); }
+            }
+            if root.kind == DockItemKind.launcher : MenuItem {
                 title: "Pengaturan Quayra";
                 activated => { root.action(DockAction.open-settings); }
             }
-            if !root.is-app : MenuItem {
+            if root.kind == DockItemKind.launcher : MenuItem {
                 title: "Keluar dari Quayra";
                 activated => { root.action(DockAction.quit); }
             }

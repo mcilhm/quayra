@@ -10,7 +10,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PhysicalRect {
     pub x: i32,
     pub y: i32,
@@ -25,30 +25,18 @@ pub struct MonitorMetrics {
     pub scale_factor: f64,
 }
 
+/// Centers the Dock on the bottom edge of `area`; its margin is part of the window.
 pub fn compute_dock_bounds(
-    metrics: &MonitorMetrics,
+    area: PhysicalRect,
+    scale: f64,
     logical_width: u32,
     logical_height: u32,
-    margin_bottom_logical_px: i32,
-    respect_taskbar_work_area: bool,
 ) -> PhysicalRect {
-    let scale = metrics.scale_factor.max(0.5);
-    let width = ((logical_width as f64) * scale).round() as i32;
-    let height = ((logical_height as f64) * scale).round() as i32;
-    let margin = ((margin_bottom_logical_px as f64) * scale).round() as i32;
-
-    let area = if respect_taskbar_work_area {
-        metrics.work_rect
-    } else {
-        metrics.monitor_rect
-    };
-
-    let x = area.x + (area.width - width) / 2;
-    let y = area.y + area.height - height - margin;
-
+    let width = (f64::from(logical_width) * scale).round() as i32;
+    let height = (f64::from(logical_height) * scale).round() as i32;
     PhysicalRect {
-        x,
-        y,
+        x: area.x + (area.width - width) / 2,
+        y: area.y + area.height - height,
         width,
         height,
     }
@@ -75,26 +63,11 @@ pub fn compute_launcher_bounds(
     }
 }
 
-pub fn compute_taskbar_bounds(metrics: &MonitorMetrics, margin_top_px: u32) -> PhysicalRect {
-    let area = metrics.work_rect;
-    let scale = metrics.scale_factor;
-    let width = area.width;
-    let height = (28.0 * scale).round() as i32;
-    let margin = (f64::from(margin_top_px) * scale).round() as i32;
-
-    PhysicalRect {
-        x: area.x + (area.width - width) / 2,
-        y: area.y + margin.min((area.height - height).max(0)),
-        width,
-        height,
-    }
-}
-
+/// Moves the Dock above floating docks that do not reserve their screen space.
 pub fn avoid_desktop_panels(
     bounds: PhysicalRect,
     area: PhysicalRect,
     scale: f64,
-    top: bool,
 ) -> PhysicalRect {
     let mut panels: Vec<PhysicalRect> = Vec::new();
     unsafe {
@@ -106,29 +79,18 @@ pub fn avoid_desktop_panels(
     let edge_band = (160.0 * scale).round() as i32;
     panels.retain(|panel| {
         panel.height <= edge_band
-            && if top {
-                panel.y < area.y + edge_band
-            } else {
-                panel.y + panel.height > area.y + area.height - edge_band
-            }
+            && panel.y + panel.height > area.y + area.height - edge_band
     });
-    avoid_overlapping_panels(bounds, area, (8.0 * scale).round() as i32, top, &mut panels)
+    avoid_overlapping_panels(bounds, area, (8.0 * scale).round() as i32, &mut panels)
 }
 
 fn avoid_overlapping_panels(
     mut bounds: PhysicalRect,
     area: PhysicalRect,
     gap: i32,
-    top: bool,
     panels: &mut [PhysicalRect],
 ) -> PhysicalRect {
-    panels.sort_unstable_by_key(|panel| {
-        if top {
-            panel.y
-        } else {
-            -(panel.y + panel.height)
-        }
-    });
+    panels.sort_unstable_by_key(|panel| -(panel.y + panel.height));
     for panel in panels {
         let bottom = panel.y + panel.height;
         if bounds.x < panel.x + panel.width
@@ -136,12 +98,8 @@ fn avoid_overlapping_panels(
             && bounds.y < bottom + gap
             && bounds.y + bounds.height > panel.y - gap
         {
-            let y = if top {
-                bottom + gap
-            } else {
-                panel.y - gap - bounds.height
-            };
-            if y >= area.y && y + bounds.height <= area.y + area.height {
+            let y = panel.y - gap - bounds.height;
+            if y >= area.y {
                 bounds.y = y;
             }
         }
@@ -260,20 +218,14 @@ mod tests {
     }
 
     #[test]
-    fn dock_bounds_center_horizontally_above_taskbar_work_area_at_150_percent_dpi() {
+    fn dock_sits_centered_on_the_bottom_of_the_given_area_at_150_percent_dpi() {
         let m = sample_150_dpi_metrics();
-        let rect = compute_dock_bounds(&m, 400, 92, 10, true);
-        assert_eq!(rect.width, 600);
-        assert_eq!(rect.height, 138);
+        let rect = compute_dock_bounds(m.work_rect, m.scale_factor, 400, 92);
+        assert_eq!((rect.width, rect.height), (600, 138));
         assert_eq!(rect.x, (2880 - 600) / 2);
-        assert_eq!(rect.y, 1548 - 138 - 15);
-    }
-
-    #[test]
-    fn dock_bounds_use_monitor_bottom_when_respect_taskbar_work_area_is_false() {
-        let m = sample_150_dpi_metrics();
-        let rect = compute_dock_bounds(&m, 400, 92, 10, false);
-        assert_eq!(rect.y, 1620 - 138 - 15);
+        assert_eq!(rect.y, 1548 - 138);
+        let full = compute_dock_bounds(m.monitor_rect, m.scale_factor, 400, 92);
+        assert_eq!(full.y, 1620 - 138);
     }
 
     #[test]
@@ -284,22 +236,6 @@ mod tests {
         assert_eq!(rect.height, 630);
         assert_eq!(rect.x, (2880 - 960) / 2);
         assert!(rect.y > 150 && rect.y < 500);
-    }
-
-    #[test]
-    fn taskbar_uses_the_top_of_the_work_area_without_moving_the_dock() {
-        let mut metrics = sample_150_dpi_metrics();
-        metrics.work_rect.y = 48;
-        metrics.work_rect.height -= 48;
-        let bar = compute_taskbar_bounds(&metrics, 10);
-        let dock = compute_dock_bounds(&metrics, 400, 98, 10, true);
-
-        assert_eq!(bar.y, 63);
-        assert_eq!(bar.width, 2880);
-        assert_eq!(bar.height, 42);
-        assert_eq!(bar.x, (metrics.work_rect.width - bar.width) / 2);
-        assert!(bar.y + bar.height < dock.y);
-        assert!(dock.y + dock.height < metrics.work_rect.y + metrics.work_rect.height);
     }
 
     #[test]
@@ -322,7 +258,7 @@ mod tests {
             width: 613,
             height: 122,
         }];
-        let placed = avoid_overlapping_panels(dock, area, 8, false, &mut panels);
+        let placed = avoid_overlapping_panels(dock, area, 8, &mut panels);
         assert_eq!(placed.y + placed.height, 950);
         assert_eq!(placed.x, dock.x);
         assert_eq!(panels[0].y, 958);

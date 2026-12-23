@@ -1,5 +1,6 @@
 pub mod dock_vm;
 pub mod launcher_vm;
+pub mod status_vm;
 
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
@@ -82,7 +83,9 @@ mod tests {
         assert!(!ui_row.has_icon);
 
         let mut dock = crate::features::config::schema::DockConfig::default();
-        assert_eq!(dock_vm::dock_rest_width(4, &dock), 32 + 5 * 48 + 9 + 5 * 3);
+        assert_eq!(dock_vm::dock_rest_width(4, &dock), 32 + 7 * 48 + 9 + 7 * 3);
+        dock.show_recycle_bin = false;
+        assert_eq!(dock_vm::dock_rest_width(4, &dock), 32 + 6 * 48 + 9 + 6 * 3);
         assert_eq!(
             dock_vm::dock_full_width(4, &dock),
             dock_vm::dock_rest_width(4, &dock) + 40

@@ -5,13 +5,16 @@ use slint::{ComponentHandle, ModelRc};
 
 use crate::features::config::schema::{AppConfig, TaskbarItem};
 use crate::features::config::{load_or_init_config_at, save_config_at};
+use crate::os::windows::window_ops::{open_notification_center, open_quick_settings};
 use crate::{SettingsItemData, TaskbarItemKind, ThemeTokens};
 
 use super::AppController;
 
-const ITEMS: [(TaskbarItem, &str); 4] = [
+const ITEMS: [(TaskbarItem, &str); 6] = [
     (TaskbarItem::Foreground, "Nama aplikasi aktif"),
     (TaskbarItem::Launcher, "Pencarian"),
+    (TaskbarItem::Tray, "Ikon tray Windows"),
+    (TaskbarItem::Status, "Jaringan, volume, baterai"),
     (TaskbarItem::Settings, "Pengaturan"),
     (TaskbarItem::Clock, "Jam"),
 ];
@@ -36,7 +39,10 @@ impl AppController {
                 match item {
                     TaskbarItemKind::Launcher => ctrl.toggle_launcher(),
                     TaskbarItemKind::Settings => ctrl.show_settings(),
-                    _ => {}
+                    TaskbarItemKind::Tray => ctrl.toggle_taskbar_peek(),
+                    TaskbarItemKind::Status => open_quick_settings(),
+                    TaskbarItemKind::Clock => open_notification_center(),
+                    TaskbarItemKind::Foreground => {}
                 }
             }
         });
@@ -90,6 +96,8 @@ impl AppController {
                     TaskbarItem::Foreground => TaskbarItemKind::Foreground,
                     TaskbarItem::Launcher => TaskbarItemKind::Launcher,
                     TaskbarItem::Settings => TaskbarItemKind::Settings,
+                    TaskbarItem::Tray => TaskbarItemKind::Tray,
+                    TaskbarItem::Status => TaskbarItemKind::Status,
                     TaskbarItem::Clock => TaskbarItemKind::Clock,
                 })
                 .collect();
@@ -167,8 +175,10 @@ impl AppController {
                     domain.config.dock = outcome.config.dock;
                 }
                 self.sync_settings_view();
+                self.sync_windows_taskbar();
                 self.update_taskbar_visibility();
                 self.rebuild_dock();
+                self.watch_foreground();
                 self.settings_window
                     .set_feedback("Perubahan tersimpan".into());
             }

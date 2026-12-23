@@ -1,0 +1,440 @@
+//! Placement and visibility of the Dock, the top bar, and the Windows taskbar behind them.
+
+use std::rc::Rc;
+use std::time::Duration;
+
+use slint::winit_030::WinitWindowAccessor;
+use slint::{ComponentHandle, Timer, TimerMode};
+
+use crate::features::dock::DockModel;
+use crate::os::windows::hwnd::extract_hwnd;
+use crate::os::windows::monitor::{
+    avoid_desktop_panels, compute_dock_bounds, primary_monitor_metrics, PhysicalRect,
+};
+use crate::os::windows::shell_events::{ShellEvent, ShellEventReceiver};
+use crate::os::windows::status::StatusMonitor;
+use crate::os::windows::taskbar_host::{self, EdgeReservation, ScreenEdge};
+use crate::os::windows::window_style::{
+    apply_dock_window_style, attach_brand_window_icon, set_window_hit_region,
+};
+use crate::os::windows::window_tasks::{clock_until_next_minute, foreground_covers};
+use crate::ui_bridge::dock_vm::{
+    apply_dock_view_state, dock_full_width, dock_logical_height, dock_rest_width,
+    dock_strip_height, sync_dock_extras,
+};
+use crate::ui_bridge::status_vm::{battery_label, status_icons};
+
+use super::{on_ui_thread, position_passive_window, AppController};
+
+const TOP_BAR_HEIGHT: u32 = 28;
+/// Long enough for the slide and shrink animations in `dock_window.slint`.
+const DOCK_ANIMATION: Duration = Duration::from_millis(170);
+const DOCK_LEAVE_DELAY: Duration = Duration::from_millis(450);
+
+impl AppController {
+    pub(super) fn realize_and_position_dock(
+        self: &Rc<Self>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.reposition_dock();
+        self.dock_window.show()?;
+        let weak = Rc::downgrade(self);
+        slint::spawn_local(async move {
+            if let Some(ctrl) = weak.upgrade() {
+                let window = ctrl.dock_window.window();
+                if window.winit_window().await.is_ok() {
+                    let is_dark = ctrl.domain.borrow().config.general.theme.is_dark();
+                    attach_brand_window_icon(window, is_dark);
+                    if let Some(hwnd) = extract_hwnd(window) {
+                        apply_dock_window_style(hwnd);
+                    }
+                    // The Dock is on screen, so the taskbar can step aside now.
+                    ctrl.sync_windows_taskbar();
+                    ctrl.reposition_dock();
+                }
+            }
+        })?;
+        Ok(())
+    }
+
+    /// Reapplies pins and sizes from the config to the Dock window.
+    pub(super) fn rebuild_dock(&self) {
+        {
+            let mut dom = self.domain.borrow_mut();
+            let dom = &mut *dom;
+            dom.dock_model = DockModel::from_config(&dom.config.dock.pins, &dom.platform);
+            dom.dock_item_count = dom.dock_model.pins().len();
+            apply_dock_view_state(
+                &self.dock_window,
+                &dom.dock_model,
+                &dom.config.dock,
+                dom.brand_icon.clone(),
+                &mut dom.platform,
+            );
+        }
+        self.dock_task_groups.borrow_mut().clear();
+        self.refresh_dock_tasks();
+        self.reposition_dock();
+    }
+
+    fn replaces_taskbar(&self) -> bool {
+        self.domain.borrow().config.taskbar.hide_windows_taskbar
+    }
+
+    pub(super) fn sync_windows_taskbar(&self) {
+        let replace = self.replaces_taskbar();
+        self.taskbar_peeking.set(false);
+        if let Some(receiver) = self.shell_receiver.borrow_mut().as_mut() {
+            receiver.watch_taskbar(replace);
+        }
+        if !replace {
+            taskbar_host::restore();
+        } else if let Err(error) = taskbar_host::hide() {
+            self.domain
+                .borrow_mut()
+                .launcher_state
+                .set_banner(Some(error));
+        }
+    }
+
+    /// Shows the hidden taskbar for as long as it is used, e.g. to reach a tray icon.
+    pub(super) fn toggle_taskbar_peek(&self) {
+        if self.taskbar_peeking.get() {
+            self.sync_windows_taskbar();
+        } else {
+            self.taskbar_peeking.set(true);
+            taskbar_host::peek();
+        }
+    }
+
+    pub(super) fn reposition_dock(&self) {
+        let metrics = primary_monitor_metrics();
+        let scale = metrics.scale_factor;
+        let monitor = metrics.monitor_rect;
+        let (area, width, height) = {
+            let dom = self.domain.borrow();
+            let dock = &dom.config.dock;
+            let replace = dom.config.taskbar.hide_windows_taskbar;
+            let hwnd = extract_hwnd(self.dock_window.window());
+            let mut reservation = self.dock_reservation.borrow_mut();
+            let area = match hwnd {
+                Some(hwnd) if replace && !dock.auto_hide => {
+                    let strip = dock_strip_height(dock) + 4;
+                    let granted = reservation
+                        .get_or_insert_with(|| EdgeReservation::new(hwnd, ScreenEdge::Bottom))
+                        .reserve(monitor, (f64::from(strip) * scale).round() as i32);
+                    PhysicalRect {
+                        height: granted.y + granted.height - monitor.y,
+                        ..monitor
+                    }
+                }
+                _ => {
+                    *reservation = None;
+                    if replace || !dock.respect_taskbar_work_area {
+                        monitor
+                    } else {
+                        metrics.work_rect
+                    }
+                }
+            };
+            let max_width = (f64::from(area.width) / scale).floor() as u32;
+            let full_width = dock_full_width(dom.dock_item_count, dock);
+            let width = full_width.min(max_width.saturating_sub(16));
+            self.dock_window
+                .set_rest_width(dock_rest_width(dom.dock_item_count, dock) as f32);
+            self.dock_window.set_content_size(full_width as f32);
+            self.dock_window.set_window_width(width as f32);
+            self.dock_window.set_bottom_gap(dock.margin_bottom() as f32);
+            (area, width, dock_logical_height(dock))
+        };
+        let mut bounds = compute_dock_bounds(area, scale, width, height);
+        if !self.replaces_taskbar() {
+            bounds = avoid_desktop_panels(bounds, area, scale);
+        }
+        self.dock_bounds.set(bounds);
+        position_passive_window(self.dock_window.window(), bounds);
+        self.update_dock_hit_region();
+    }
+
+    /// Where the glass strip sits on screen.
+    fn dock_strip_rect(&self) -> PhysicalRect {
+        let bounds = self.dock_bounds.get();
+        let strip = dock_strip_height(&self.domain.borrow().config.dock);
+        let height = (f64::from(strip) * primary_monitor_metrics().scale_factor).round() as i32;
+        PhysicalRect {
+            y: bounds.y + bounds.height - height,
+            height,
+            ..bounds
+        }
+    }
+
+    /// The headroom above the strip only takes the mouse while the Dock is hovered, and a
+    /// hidden Dock only listens on the last pixels of the screen.
+    fn update_dock_hit_region(&self) {
+        let Some(hwnd) = extract_hwnd(self.dock_window.window()) else {
+            return;
+        };
+        if self.dock_hovered.get() {
+            set_window_hit_region(hwnd, None);
+            return;
+        }
+        let bounds = self.dock_bounds.get();
+        let scale = primary_monitor_metrics().scale_factor;
+        let width = (f64::from(self.dock_window.get_rest_width()) * scale).round() as i32;
+        let width = width.min(bounds.width);
+        let height = if self.dock_tucked.get() {
+            2
+        } else {
+            self.dock_strip_rect().height
+        };
+        set_window_hit_region(
+            hwnd,
+            Some(PhysicalRect {
+                x: (bounds.width - width) / 2,
+                y: bounds.height - height,
+                width,
+                height,
+            }),
+        );
+    }
+
+    fn update_dock_hit_region_after_animation(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        Timer::single_shot(DOCK_ANIMATION, move || {
+            if let Some(ctrl) = weak.upgrade() {
+                ctrl.update_dock_hit_region();
+            }
+        });
+    }
+
+    pub(super) fn dock_hover_changed(self: &Rc<Self>, hovered: bool) {
+        self.dock_hovered.set(hovered);
+        if hovered {
+            self.update_dock_tuck();
+            self.update_dock_hit_region();
+        } else {
+            self.update_dock_hit_region_after_animation();
+            let weak = Rc::downgrade(self);
+            Timer::single_shot(DOCK_LEAVE_DELAY, move || {
+                if let Some(ctrl) = weak.upgrade() {
+                    ctrl.update_dock_tuck();
+                }
+            });
+        }
+    }
+
+    /// Slides the Dock away while the active window covers it, if auto-hide is on.
+    pub(super) fn update_dock_tuck(self: &Rc<Self>) {
+        let auto_hide = self.domain.borrow().config.dock.auto_hide;
+        if auto_hide {
+            if let Some(covered) = foreground_covers(self.dock_strip_rect()) {
+                self.dock_covered.set(covered);
+            }
+        }
+        let tucked = auto_hide
+            && self.dock_covered.get()
+            && !self.dock_hovered.get()
+            && !self.previews.is_open();
+        if self.dock_tucked.replace(tucked) != tucked {
+            self.dock_window.set_tucked(tucked);
+            if tucked {
+                self.update_dock_hit_region_after_animation();
+            } else {
+                self.update_dock_hit_region();
+            }
+        }
+    }
+
+    /// Starts or stops following the active window, after `auto_hide` or the window changed.
+    pub(super) fn watch_foreground(self: &Rc<Self>) {
+        let auto_hide = self.domain.borrow().config.dock.auto_hide;
+        if let Some(receiver) = self.shell_receiver.borrow_mut().as_mut() {
+            receiver.watch_foreground_moves(auto_hide);
+        }
+        self.update_dock_tuck();
+    }
+
+    fn reposition_taskbar(&self) {
+        let margin = self.domain.borrow().config.taskbar.margin_top_px;
+        let metrics = primary_monitor_metrics();
+        let scale = metrics.scale_factor;
+        let px = |logical: u32| (f64::from(logical) * scale).round() as i32;
+        let thickness = px(margin + TOP_BAR_HEIGHT);
+        let strip = match extract_hwnd(self.taskbar_window.window()) {
+            Some(hwnd) => self
+                .taskbar_reservation
+                .borrow_mut()
+                .get_or_insert_with(|| EdgeReservation::new(hwnd, ScreenEdge::Top))
+                .reserve(metrics.monitor_rect, thickness),
+            None => PhysicalRect {
+                height: thickness,
+                ..metrics.monitor_rect
+            },
+        };
+        self.taskbar_window
+            .set_panel_width((f64::from(strip.width) / scale) as f32);
+        position_passive_window(
+            self.taskbar_window.window(),
+            PhysicalRect {
+                y: strip.y + px(margin),
+                height: px(TOP_BAR_HEIGHT),
+                ..strip
+            },
+        );
+    }
+
+    pub(super) fn update_taskbar_visibility(self: &Rc<Self>) {
+        let (enabled, hide_on_fullscreen) = {
+            let domain = self.domain.borrow();
+            (
+                domain.config.taskbar.enabled,
+                domain.config.dock.hide_on_fullscreen,
+            )
+        };
+        if !enabled {
+            *self.taskbar_reservation.borrow_mut() = None;
+        }
+        if !enabled || (hide_on_fullscreen && self.fullscreen_active.get()) {
+            if self.taskbar_visible.replace(false) {
+                self.taskbar_clock.stop();
+                *self.status_monitor.borrow_mut() = None;
+                let _ = self.taskbar_window.hide();
+            }
+            return;
+        }
+
+        self.reposition_taskbar();
+        if !self.taskbar_visible.get() && self.taskbar_window.show().is_ok() {
+            self.taskbar_visible.set(true);
+            *self.status_monitor.borrow_mut() = Some(StatusMonitor::start(|| {
+                on_ui_thread(|ctrl| ctrl.refresh_status());
+            }));
+            let weak = Rc::downgrade(self);
+            let _ = slint::spawn_local(async move {
+                if let Some(ctrl) = weak.upgrade() {
+                    let window = ctrl.taskbar_window.window();
+                    if window.winit_window().await.is_ok() && ctrl.taskbar_visible.get() {
+                        if let Some(hwnd) = extract_hwnd(window) {
+                            apply_dock_window_style(hwnd);
+                        }
+                        ctrl.reposition_taskbar();
+                    }
+                }
+            });
+            self.refresh_taskbar_clock();
+        }
+    }
+
+    fn refresh_taskbar_clock(self: &Rc<Self>) {
+        let (time, until_next_minute) = clock_until_next_minute();
+        self.taskbar_window.set_clock(time.into());
+        if let Some(monitor) = self.status_monitor.borrow_mut().as_mut() {
+            monitor.refresh_audio_device();
+        }
+        self.refresh_status();
+        let weak = Rc::downgrade(self);
+        self.taskbar_clock
+            .start(TimerMode::SingleShot, until_next_minute, move || {
+                if let Some(ctrl) = weak.upgrade().filter(|ctrl| ctrl.taskbar_visible.get()) {
+                    ctrl.refresh_taskbar_clock();
+                }
+            });
+    }
+
+    fn refresh_status(&self) {
+        if let Some(monitor) = self.status_monitor.borrow_mut().as_mut() {
+            let status = monitor.read();
+            self.taskbar_window
+                .set_status_icons(status_icons(&status).into());
+            self.taskbar_window
+                .set_battery(battery_label(&status).into());
+        }
+    }
+
+    pub(super) fn setup_shell_events(&self) {
+        // Windows can deliver these in the middle of another call, so handle them afterwards.
+        if let Ok(receiver) = ShellEventReceiver::start(|event| {
+            on_ui_thread(move |ctrl| ctrl.handle_shell_event(event));
+        }) {
+            *self.shell_receiver.borrow_mut() = Some(receiver);
+        }
+    }
+
+    fn handle_shell_event(self: &Rc<Self>, event: ShellEvent) {
+        match event {
+            ShellEvent::FullscreenChanged(is_full) => {
+                self.fullscreen_active.set(is_full);
+                self.update_dock_visibility();
+                self.update_taskbar_visibility();
+            }
+            ShellEvent::ActivateLauncherIpc => self.show_launcher(),
+            ShellEvent::WorkAreaChanged => {
+                self.reposition_dock();
+                if self.taskbar_visible.get() {
+                    self.reposition_taskbar();
+                }
+            }
+            ShellEvent::WindowTasksChanged => self.queue_window_tasks_refresh(),
+            ShellEvent::ForegroundChanged => {
+                if self.taskbar_peeking.get() && !taskbar_host::is_in_use() {
+                    self.sync_windows_taskbar();
+                }
+                self.watch_foreground();
+            }
+            ShellEvent::ForegroundMoved => self.update_dock_tuck(),
+            ShellEvent::TaskbarShown => {
+                if self.replaces_taskbar() && !self.taskbar_peeking.get() {
+                    self.sync_windows_taskbar();
+                }
+            }
+            ShellEvent::TaskbarCreated => {
+                *self.dock_reservation.borrow_mut() = None;
+                *self.taskbar_reservation.borrow_mut() = None;
+                if let Some(receiver) = self.shell_receiver.borrow().as_ref() {
+                    receiver.register_appbar();
+                }
+                self.sync_windows_taskbar();
+                self.reposition_dock();
+                self.update_taskbar_visibility();
+            }
+            ShellEvent::PowerChanged => self.refresh_status(),
+            ShellEvent::RecycleBinChanged => self.queue_recycle_bin_refresh(),
+        }
+    }
+
+    pub(super) fn update_dock_visibility(&self) {
+        let hide_on_fullscreen = self.domain.borrow().config.dock.hide_on_fullscreen;
+        if hide_on_fullscreen && self.fullscreen_active.get() {
+            self.close_previews();
+            let _ = self.dock_window.hide();
+        } else {
+            let _ = self.dock_window.show();
+            self.reposition_dock();
+        }
+    }
+
+    fn queue_window_tasks_refresh(self: &Rc<Self>) {
+        if self.window_tasks_refresh_pending.replace(true) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        Timer::single_shot(Duration::ZERO, move || {
+            if let Some(ctrl) = weak.upgrade() {
+                ctrl.window_tasks_refresh_pending.set(false);
+                ctrl.refresh_window_tasks();
+            }
+        });
+    }
+
+    /// Deleting a folder sends many notifications; one icon update covers them all.
+    fn queue_recycle_bin_refresh(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.recycle_bin_timer
+            .start(TimerMode::SingleShot, Duration::from_millis(400), move || {
+                if let Some(ctrl) = weak.upgrade() {
+                    let mut dom = ctrl.domain.borrow_mut();
+                    let dom = &mut *dom;
+                    sync_dock_extras(&ctrl.dock_window, &dom.config.dock, &mut dom.platform);
+                }
+            });
+    }
+}

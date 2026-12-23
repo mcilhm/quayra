@@ -1,6 +1,6 @@
 import { ThemeTokens } from "../theme/tokens.slint";
 import { GlassSurface } from "../components/glass_surface.slint";
-import { DockAction, DockIcon } from "../components/dock_icon.slint";
+import { DockAction, DockIcon, DockItemKind } from "../components/dock_icon.slint";
 
 export struct DockItemData {
     name: string,
@@ -11,6 +11,7 @@ export struct DockItemData {
     running: bool,
     active: bool,
     windows: [string],
+    kind: DockItemKind,
 }
 
 export component DockWindow inherits Window {
@@ -20,7 +21,12 @@ export component DockWindow inherits Window {
     title: "Quayra Dock";
 
     in property <[DockItemData]> items;
+    in property <[DockItemData]> extras;
+    in property <bool> show-tooltips-for-open-apps;
     in property <int> pin-count;
+    // Space between the strip and the bottom of the window.
+    in property <length> bottom-gap;
+    in property <bool> tucked;
     in property <image> brand-icon;
     in property <length> icon-box-size: 44px;
     in property <length> magnified-size: 60px;
@@ -32,6 +38,8 @@ export component DockWindow inherits Window {
     callback pin-activated(int);
     callback window-activated(int, int);
     callback item-action(int, DockAction);
+    callback item-hovered(int, bool, length);
+    callback extra-activated(int);
     callback pin-moved(int, int);
     callback toggle-launcher();
     callback hover-changed(bool);
@@ -43,6 +51,8 @@ export component DockWindow inherits Window {
     private property <float> zoom: root.hovered && root.drag-from < 0 ? 1 : 0;
     private property <length> pointer-pos: root.rest-width / 2 + (strip.mouse-x - root.content-size / 2) * (root.rest-width / (root.rest-width + root.growth * root.zoom));
     animate zoom { duration: 120ms; easing: ease-out; }
+    private property <length> slide: root.tucked ? root.icon-box-size + 24px + root.bottom-gap : 0px;
+    animate slide { duration: 160ms; easing: ease-in-out; }
 
     private property <int> drag-from: -1;
     private property <length> drag-offset: strip.mouse-x - root.rest-left - root.rest-center(root.drag-from);
@@ -63,11 +73,11 @@ export component DockWindow inherits Window {
     changed hovered => { root.hover-changed(root.hovered); }
 
     width: root.window-width;
-    height: root.magnified-size + 62px;
+    height: root.magnified-size + 62px + root.bottom-gap;
 
     GlassSurface {
         x: (parent.width - self.width) / 2;
-        y: parent.height - self.height - 8px;
+        y: parent.height - self.height - 8px - root.bottom-gap + root.slide;
         width: min(parent.width, row.preferred-width) - 16px;
         height: root.icon-box-size + 14px;
         border-radius: 18px;
@@ -88,11 +98,11 @@ export component DockWindow inherits Window {
             x: 0px;
             y: root.height - self.height;
             width: root.content-size;
-            height: root.magnified-size + 22px;
+            height: root.magnified-size + 22px + root.bottom-gap;
 
             row := HorizontalLayout {
-                y: 0px;
-                height: parent.height - 11px;
+                y: root.slide;
+                height: parent.height - 11px - root.bottom-gap;
                 padding-left: 16px;
                 padding-right: 16px;
                 spacing: 3px;
@@ -107,6 +117,7 @@ export component DockWindow inherits Window {
                     running: item.running;
                     active: item.active;
                     windows: item.windows;
+                    show-tooltip: root.show-tooltips-for-open-apps || item.windows.length == 0;
                     box-size: root.icon-box-size;
                     magnified-size: root.magnified-size;
                     strip-width: root.content-size;
@@ -117,6 +128,7 @@ export component DockWindow inherits Window {
                     activated => { root.pin-activated(idx); }
                     window-activated(window-index) => { root.window-activated(idx, window-index); }
                     action(action) => { root.item-action(idx, action); }
+                    hovered(inside, center) => { root.item-hovered(idx, inside, center); }
                     drag-moved => { root.drag-from = idx; }
                     drag-ended(accepted) => {
                         if accepted && root.drag-to != root.drag-from {
@@ -126,7 +138,7 @@ export component DockWindow inherits Window {
                     }
                 }
 
-                // 1px separator before the Launcher button
+                // 1px separator between apps and fixed places
                 Rectangle {
                     width: 9px;
                     background: transparent;
@@ -140,17 +152,33 @@ export component DockWindow inherits Window {
                     }
                 }
 
+                for extra[idx] in root.extras : DockIcon {
+                    label: extra.name;
+                    initial: extra.initial;
+                    icon: extra.icon;
+                    has-icon: extra.has-icon;
+                    kind: extra.kind;
+                    box-size: root.icon-box-size;
+                    magnified-size: root.magnified-size;
+                    strip-width: root.content-size;
+                    pointer-pos: root.pointer-pos;
+                    rest-center: root.rest-center(root.items.length + idx) + 12px;
+                    zoom: root.zoom;
+                    activated => { root.extra-activated(idx); }
+                    action(action) => { root.item-action(-1, action); }
+                }
+
                 DockIcon {
                     label: "Quayra Launcher";
                     initial: "Q";
                     icon: root.brand-icon;
                     has-icon: true;
-                    is-app: false;
+                    kind: DockItemKind.launcher;
                     box-size: root.icon-box-size;
                     magnified-size: root.magnified-size;
                     strip-width: root.content-size;
                     pointer-pos: root.pointer-pos;
-                    rest-center: root.rest-center(root.items.length) + 12px;
+                    rest-center: root.rest-center(root.items.length + root.extras.length) + 12px;
                     zoom: root.zoom;
                     activated => { root.toggle-launcher(); }
                     action(action) => { root.item-action(-1, action); }

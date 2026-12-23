@@ -4,27 +4,65 @@ use crate::features::config::schema::DockConfig;
 use crate::features::dock::DockModel;
 use crate::os::traits::PlatformServices;
 use crate::ui_bridge::{extract_initial_glyph, rgba_icon_to_slint_image};
-use crate::{DockItemData, DockWindow};
+use crate::{DockItemData, DockItemKind, DockWindow};
 
-/// Icons after the separator that are not part of the item model.
-const TRAILING_ICONS: u32 = 1;
-
-pub fn dock_logical_height(dock: &DockConfig) -> u32 {
-    dock.magnified_size() + 62
+/// Fixed places shown between the apps and the Launcher button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DockExtra {
+    Downloads,
+    RecycleBin,
 }
 
-/// Height of the glass strip including its shadow margin; the rest of the window is headroom.
+impl DockExtra {
+    pub fn target(self) -> &'static str {
+        match self {
+            Self::Downloads => "shell:Downloads",
+            Self::RecycleBin => "shell:RecycleBinFolder",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Downloads => "Downloads",
+            Self::RecycleBin => "Recycle Bin",
+        }
+    }
+
+    fn kind(self) -> DockItemKind {
+        match self {
+            Self::Downloads => DockItemKind::Folder,
+            Self::RecycleBin => DockItemKind::Trash,
+        }
+    }
+}
+
+pub fn dock_extras(dock: &DockConfig) -> Vec<DockExtra> {
+    [
+        (dock.show_downloads, DockExtra::Downloads),
+        (dock.show_recycle_bin, DockExtra::RecycleBin),
+    ]
+    .into_iter()
+    .filter_map(|(shown, extra)| shown.then_some(extra))
+    .collect()
+}
+
+pub fn dock_logical_height(dock: &DockConfig) -> u32 {
+    dock.magnified_size() + 62 + dock.margin_bottom()
+}
+
+/// From the top of the glass strip to the bottom of the window; the rest is headroom.
 pub fn dock_strip_height(dock: &DockConfig) -> u32 {
-    dock.icon_size() + 22
+    dock.icon_size() + 22 + dock.margin_bottom()
 }
 
 /// Strip width at rest. Must match the paddings and spacing in `dock_window.slint`.
 pub fn dock_rest_width(item_count: usize, dock: &DockConfig) -> u32 {
-    let items = item_count as u32;
+    let launcher_button = 1;
+    let count = (item_count + dock_extras(dock).len() + launcher_button) as u32;
     let padding = 32;
     let separator = 9;
-    let icons = (items + TRAILING_ICONS) * (dock.icon_size() + 4);
-    let gaps = (items + TRAILING_ICONS) * 3;
+    let icons = count * (dock.icon_size() + 4);
+    let gaps = count * 3;
     padding + icons + separator + gaps
 }
 
@@ -88,4 +126,31 @@ pub fn apply_dock_view_state(
     dock_win.set_pin_count(dock_model.pins().len() as i32);
     dock_win.set_brand_icon(brand_icon);
     sync_dock_items(dock_win, build_dock_items(dock_model, platform));
+    dock_win.set_show_tooltips_for_open_apps(!dock.window_previews);
+    sync_dock_extras(dock_win, dock, platform);
+}
+
+/// Also refreshes the Recycle Bin icon, which shows whether it is empty.
+pub fn sync_dock_extras(
+    dock_win: &DockWindow,
+    dock: &DockConfig,
+    platform: &mut dyn PlatformServices,
+) {
+    let rows: Vec<DockItemData> = dock_extras(dock)
+        .into_iter()
+        .map(|extra| {
+            let icon = platform
+                .load_icon(extra.target(), 48)
+                .map(|rgba| rgba_icon_to_slint_image(&rgba));
+            DockItemData {
+                name: extra.label().into(),
+                initial: extract_initial_glyph(extra.label()).into(),
+                has_icon: icon.is_some(),
+                icon: icon.unwrap_or_default(),
+                kind: extra.kind(),
+                ..Default::default()
+            }
+        })
+        .collect();
+    dock_win.set_extras(ModelRc::from(rows.as_slice()));
 }

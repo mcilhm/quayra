@@ -1,37 +1,63 @@
 import { ThemeTokens } from "../theme/tokens.slint";
 
-export enum TaskbarItemKind { foreground, launcher, settings, clock }
+export enum TaskbarItemKind { foreground, launcher, tray, status, settings, clock }
 
 component BarItem inherits Rectangle {
     in property <TaskbarItemKind> kind;
     in property <string> foreground-app;
     in property <string> clock;
+    in property <string> status-icons;
+    in property <string> battery;
     callback action(TaskbarItemKind);
 
-    private property <bool> button: root.kind == TaskbarItemKind.launcher || root.kind == TaskbarItemKind.settings;
-    width: root.button ? 26px : min(label.preferred-width + 12px, 190px);
+    private property <bool> clickable: root.kind != TaskbarItemKind.foreground;
+    private property <bool> is-text: root.kind == TaskbarItemKind.foreground || root.kind == TaskbarItemKind.clock;
+    width: root.is-text ? min(label.preferred-width + 12px, 190px)
+        : root.kind == TaskbarItemKind.status ? content.preferred-width : 26px;
     border-radius: 6px;
-    background: root.button && pointer-zone.has-hover ? #ffffff22 : transparent;
+    background: root.clickable && pointer-zone.has-hover ? #ffffff22 : transparent;
 
-    label := Text {
-        text: root.kind == TaskbarItemKind.foreground ? root.foreground-app
-            : root.kind == TaskbarItemKind.clock ? root.clock
-            : root.kind == TaskbarItemKind.launcher ? "\u{e721}" : "\u{e713}";
-        font-family: root.button ? "Segoe MDL2 Assets" : "Segoe UI";
-        font-size: root.button ? 14px : 12.5px;
-        font-weight: root.kind == TaskbarItemKind.foreground ? 600 : 400;
-        color: #ffffff;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        overflow: elide;
+    content := HorizontalLayout {
+        padding-left: root.kind == TaskbarItemKind.status ? 7px : 0px;
+        padding-right: self.padding-left;
+        spacing: 5px;
+        alignment: center;
+
+        label := Text {
+            text: root.kind == TaskbarItemKind.foreground ? root.foreground-app
+                : root.kind == TaskbarItemKind.clock ? root.clock
+                : root.kind == TaskbarItemKind.status ? root.status-icons
+                : root.kind == TaskbarItemKind.tray ? "\u{e70e}"
+                : root.kind == TaskbarItemKind.launcher ? "\u{e721}" : "\u{e713}";
+            font-family: root.is-text ? "Segoe UI" : "Segoe MDL2 Assets";
+            font-size: root.is-text ? 12.5px : root.kind == TaskbarItemKind.tray ? 10px : 14px;
+            font-weight: root.kind == TaskbarItemKind.foreground ? 600 : 400;
+            color: #ffffff;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        if root.kind == TaskbarItemKind.status && root.battery != "" : Text {
+            text: root.battery;
+            font-family: "Segoe UI";
+            font-size: 12px;
+            color: #ffffff;
+            vertical-alignment: center;
+        }
     }
 
     pointer-zone := TouchArea {
-        enabled: root.button;
+        enabled: root.clickable;
         mouse-cursor: pointer;
         clicked => { root.action(root.kind); }
         accessible-role: AccessibleRole.button;
-        accessible-label: root.kind == TaskbarItemKind.launcher ? "Buka launcher Quayra" : "Buka pengaturan Quayra";
+        accessible-label: root.kind == TaskbarItemKind.launcher ? "Buka launcher Quayra"
+            : root.kind == TaskbarItemKind.tray ? "Tampilkan taskbar dan ikon tray"
+            : root.kind == TaskbarItemKind.status ? "Buka pengaturan cepat Windows"
+            : root.kind == TaskbarItemKind.clock ? "Buka kalender dan notifikasi"
+            : "Buka pengaturan Quayra";
+        accessible-action-default => { root.action(root.kind); }
     }
 }
 
@@ -39,6 +65,8 @@ component BarGroup inherits HorizontalLayout {
     in property <[TaskbarItemKind]> items;
     in property <string> foreground-app;
     in property <string> clock;
+    in property <string> status-icons;
+    in property <string> battery;
     callback action(TaskbarItemKind);
     spacing: 1px;
 
@@ -46,6 +74,8 @@ component BarGroup inherits HorizontalLayout {
         kind: item-kind;
         foreground-app: root.foreground-app;
         clock: root.clock;
+        status-icons: root.status-icons;
+        battery: root.battery;
         action(item) => { root.action(item); }
     }
 }
@@ -61,6 +91,8 @@ export component TaskbarWindow inherits Window {
     in property <[TaskbarItemKind]> right-items;
     in property <string> foreground-app;
     in property <string> clock;
+    in property <string> status-icons;
+    in property <string> battery;
     in property <length> panel-width: 760px;
     callback action(TaskbarItemKind);
 
@@ -80,6 +112,8 @@ export component TaskbarWindow inherits Window {
             items: root.left-items;
             foreground-app: root.foreground-app;
             clock: root.clock;
+            status-icons: root.status-icons;
+            battery: root.battery;
             action(item) => { root.action(item); }
         }
         BarGroup {
@@ -90,6 +124,8 @@ export component TaskbarWindow inherits Window {
             items: root.center-items;
             foreground-app: root.foreground-app;
             clock: root.clock;
+            status-icons: root.status-icons;
+            battery: root.battery;
             action(item) => { root.action(item); }
         }
         BarGroup {
@@ -100,6 +136,8 @@ export component TaskbarWindow inherits Window {
             items: root.right-items;
             foreground-app: root.foreground-app;
             clock: root.clock;
+            status-icons: root.status-icons;
+            battery: root.battery;
             action(item) => { root.action(item); }
         }
     }

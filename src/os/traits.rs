@@ -16,6 +16,33 @@ pub struct IndexedApp {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Network {
+    Offline,
+    Wired,
+    Wifi,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Volume {
+    /// 0.0 to 1.0
+    pub level: f32,
+    pub muted: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Battery {
+    pub percent: u8,
+    pub charging: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SystemStatus {
+    pub network: Network,
+    pub volume: Option<Volume>,
+    pub battery: Option<Battery>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PowerAction {
     Lock,
     Sleep,

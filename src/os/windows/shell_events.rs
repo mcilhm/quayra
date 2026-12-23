@@ -4,19 +4,30 @@ use std::mem::size_of;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Shell::{
-    SHAppBarMessage, ABM_NEW, ABM_REMOVE, ABN_FULLSCREENAPP, ABN_POSCHANGED, APPBARDATA,
+    FOLDERID_RecycleBinFolder, SHAppBarMessage, SHCNRF_InterruptLevel, SHCNRF_ShellLevel,
+    SHChangeNotifyDeregister, SHChangeNotifyEntry, SHChangeNotifyRegister, SHGetKnownFolderIDList,
+    ABM_NEW, ABM_REMOVE, ABN_FULLSCREENAPP, ABN_POSCHANGED, ABN_STATECHANGE, APPBARDATA,
+    SHCNE_ALLEVENTS,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DeregisterShellHookWindow, DestroyWindow, RegisterClassExW,
-    RegisterShellHookWindow, RegisterWindowMessageW, HSHELL_HIGHBIT, HSHELL_REDRAW,
-    HSHELL_WINDOWACTIVATED, HSHELL_WINDOWCREATED, HSHELL_WINDOWDESTROYED, HSHELL_WINDOWREPLACED,
-    WM_APP, WM_DISPLAYCHANGE, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DeregisterShellHookWindow, DestroyWindow, GetForegroundWindow,
+    GetWindowThreadProcessId, RegisterClassExW, RegisterShellHookWindow, RegisterWindowMessageW,
+    EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW, EVENT_SYSTEM_FOREGROUND, HSHELL_HIGHBIT,
+    HSHELL_REDRAW, HSHELL_WINDOWACTIVATED, HSHELL_WINDOWCREATED, HSHELL_WINDOWDESTROYED,
+    HSHELL_WINDOWREPLACED, OBJID_WINDOW, PBT_APMPOWERSTATUSCHANGE, WINEVENT_OUTOFCONTEXT,
+    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_DISPLAYCHANGE, WM_ENDSESSION, WM_POWERBROADCAST,
+    WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
+
+use super::taskbar_host;
 
 pub const SHELL_RECEIVER_CLASS_NAME: &str = "QuayraShellEventReceiver";
 pub const WM_QUAYRA_APPBAR: u32 = WM_APP + 1;
 pub const WM_QUAYRA_ACTIVATE_IPC: u32 = WM_APP + 2;
+const WM_QUAYRA_RECYCLE_BIN: u32 = WM_APP + 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShellEvent {
@@ -24,6 +35,15 @@ pub enum ShellEvent {
     ActivateLauncherIpc,
     WorkAreaChanged,
     WindowTasksChanged,
+    ForegroundChanged,
+    /// The active window moved or resized; only sent while watched.
+    ForegroundMoved,
+    /// The Windows taskbar became visible or changed its auto-hide setting.
+    TaskbarShown,
+    /// Explorer restarted, which forgets every registered bar.
+    TaskbarCreated,
+    PowerChanged,
+    RecycleBinChanged,
 }
 
 type ShellCallbackSlot = Option<Box<dyn Fn(ShellEvent)>>;
@@ -31,6 +51,7 @@ type ShellCallbackSlot = Option<Box<dyn Fn(ShellEvent)>>;
 thread_local! {
     static SHELL_EVENT_CALLBACK: RefCell<ShellCallbackSlot> = const { RefCell::new(None) };
     static SHELL_HOOK_MESSAGE: Cell<u32> = const { Cell::new(0) };
+    static TASKBAR_CREATED_MESSAGE: Cell<u32> = const { Cell::new(0) };
 }
 
 fn emit(event: ShellEvent) {
@@ -49,6 +70,30 @@ unsafe extern "system" fn shell_receiver_wnd_proc(
 ) -> LRESULT {
     if msg == WM_QUAYRA_APPBAR && (wparam.0 as u32) == ABN_FULLSCREENAPP {
         emit(ShellEvent::FullscreenChanged(lparam.0 != 0));
+        return LRESULT(0);
+    }
+
+    if msg == WM_QUAYRA_APPBAR && wparam.0 as u32 == ABN_STATECHANGE {
+        emit(ShellEvent::TaskbarShown);
+        return LRESULT(0);
+    }
+
+    if msg == WM_QUAYRA_RECYCLE_BIN {
+        emit(ShellEvent::RecycleBinChanged);
+        return LRESULT(0);
+    }
+
+    if msg == WM_POWERBROADCAST && wparam.0 as u32 == PBT_APMPOWERSTATUSCHANGE {
+        emit(ShellEvent::PowerChanged);
+    }
+
+    // Signing out ends the process without returning from the event loop.
+    if msg == WM_ENDSESSION && wparam.0 != 0 {
+        taskbar_host::restore();
+    }
+
+    if msg != 0 && TASKBAR_CREATED_MESSAGE.get() == msg {
+        emit(ShellEvent::TaskbarCreated);
         return LRESULT(0);
     }
 
@@ -78,10 +123,65 @@ unsafe extern "system" fn shell_receiver_wnd_proc(
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
 
+struct WinEventHook(HWINEVENTHOOK);
+
+impl WinEventHook {
+    fn new(event: u32, thread_id: u32) -> Self {
+        Self(unsafe {
+            SetWinEventHook(
+                event,
+                event,
+                None,
+                Some(win_event_proc),
+                0,
+                thread_id,
+                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+            )
+        })
+    }
+}
+
+impl Drop for WinEventHook {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = UnhookWinEvent(self.0);
+        }
+    }
+}
+
+unsafe extern "system" fn win_event_proc(
+    _hook: HWINEVENTHOOK,
+    event: u32,
+    hwnd: HWND,
+    object: i32,
+    _child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    if object != OBJID_WINDOW.0 {
+        return;
+    }
+    match event {
+        EVENT_SYSTEM_FOREGROUND => emit(ShellEvent::ForegroundChanged),
+        EVENT_OBJECT_LOCATIONCHANGE if hwnd == unsafe { GetForegroundWindow() } => {
+            emit(ShellEvent::ForegroundMoved);
+        }
+        EVENT_OBJECT_SHOW if taskbar_host::is_taskbar(hwnd) => emit(ShellEvent::TaskbarShown),
+        _ => {}
+    }
+}
+
+fn window_thread(hwnd: HWND) -> u32 {
+    unsafe { GetWindowThreadProcessId(hwnd, None) }
+}
+
 pub struct ShellEventReceiver {
     hwnd: HWND,
-    appbar_registered: bool,
     shell_hook_registered: bool,
+    recycle_bin_registration: u32,
+    _foreground_hook: WinEventHook,
+    move_hook: Option<WinEventHook>,
+    taskbar_hook: Option<WinEventHook>,
 }
 
 impl ShellEventReceiver {
@@ -135,19 +235,69 @@ impl ShellEventReceiver {
         let shell_hook_registered =
             shell_message != 0 && unsafe { RegisterShellHookWindow(hwnd) }.as_bool();
 
-        let mut abd = APPBARDATA {
+        TASKBAR_CREATED_MESSAGE.set(unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) });
+
+        let receiver = Self {
+            hwnd,
+            shell_hook_registered,
+            recycle_bin_registration: watch_recycle_bin(hwnd),
+            _foreground_hook: WinEventHook::new(EVENT_SYSTEM_FOREGROUND, 0),
+            move_hook: None,
+            taskbar_hook: None,
+        };
+        receiver.register_appbar();
+        Ok(receiver)
+    }
+
+    /// Asks Explorer for fullscreen notifications. Reserves no space.
+    pub fn register_appbar(&self) {
+        unsafe { SHAppBarMessage(ABM_NEW, &mut self.appbar_data()) };
+    }
+
+    fn appbar_data(&self) -> APPBARDATA {
+        APPBARDATA {
             cbSize: size_of::<APPBARDATA>() as u32,
-            hWnd: hwnd,
+            hWnd: self.hwnd,
             uCallbackMessage: WM_QUAYRA_APPBAR,
             ..Default::default()
-        };
-        let registered = unsafe { SHAppBarMessage(ABM_NEW, &mut abd) } != 0;
+        }
+    }
 
-        Ok(Self {
+    /// Follows the window that is active now; call again after `ForegroundChanged`.
+    pub fn watch_foreground_moves(&mut self, enabled: bool) {
+        self.move_hook = enabled.then(|| {
+            let thread = window_thread(unsafe { GetForegroundWindow() });
+            WinEventHook::new(EVENT_OBJECT_LOCATIONCHANGE, thread)
+        });
+    }
+
+    pub fn watch_taskbar(&mut self, enabled: bool) {
+        self.taskbar_hook = taskbar_host::main_taskbar()
+            .filter(|_| enabled)
+            .map(|bar| WinEventHook::new(EVENT_OBJECT_SHOW, window_thread(bar)));
+    }
+}
+
+fn watch_recycle_bin(hwnd: HWND) -> u32 {
+    let Ok(folder) = (unsafe { SHGetKnownFolderIDList(&FOLDERID_RecycleBinFolder, 0, None) })
+    else {
+        return 0;
+    };
+    let entry = SHChangeNotifyEntry {
+        pidl: folder,
+        fRecursive: true.into(),
+    };
+    unsafe {
+        let id = SHChangeNotifyRegister(
             hwnd,
-            appbar_registered: registered,
-            shell_hook_registered,
-        })
+            SHCNRF_ShellLevel | SHCNRF_InterruptLevel,
+            SHCNE_ALLEVENTS.0 as i32,
+            WM_QUAYRA_RECYCLE_BIN,
+            1,
+            &entry,
+        );
+        CoTaskMemFree(Some(folder.cast()));
+        id
     }
 }
 
@@ -161,16 +311,9 @@ impl Drop for ShellEventReceiver {
                 let _ = DeregisterShellHookWindow(self.hwnd);
             }
         }
-        if self.appbar_registered && !self.hwnd.is_invalid() {
-            let mut abd = APPBARDATA {
-                cbSize: size_of::<APPBARDATA>() as u32,
-                hWnd: self.hwnd,
-                uCallbackMessage: WM_QUAYRA_APPBAR,
-                ..Default::default()
-            };
-            unsafe {
-                let _ = SHAppBarMessage(ABM_REMOVE, &mut abd);
-            }
+        unsafe {
+            let _ = SHChangeNotifyDeregister(self.recycle_bin_registration);
+            SHAppBarMessage(ABM_REMOVE, &mut self.appbar_data());
         }
         if !self.hwnd.is_invalid() {
             unsafe {

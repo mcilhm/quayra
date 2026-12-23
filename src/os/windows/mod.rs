@@ -8,6 +8,10 @@ pub mod process;
 pub mod shell_events;
 pub mod shortcuts;
 pub mod single_instance;
+pub mod status;
+pub mod taskbar_host;
+pub mod thumbnail;
+pub mod window_ops;
 pub mod window_style;
 pub mod window_tasks;
 

@@ -19,6 +19,13 @@ pub fn packaged_app_id(target: &str) -> Option<&str> {
         .then(|| &target[APPS_FOLDER.len()..])
 }
 
+/// Anything the shell opens by name: packaged apps and folders such as `shell:Downloads`.
+pub fn is_shell_target(target: &str) -> bool {
+    target
+        .get(..6)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("shell:"))
+}
+
 /// Windows ships these commands as aliases of packaged apps.
 pub fn aliased_app_id(target: &str) -> Option<&'static str> {
     let name = Path::new(target).file_name()?.to_str()?;
@@ -89,7 +96,7 @@ pub fn resolve_command_on_path(target: &str) -> Option<String> {
 
 pub fn check_executable_exists(target: &str) -> bool {
     let expanded = expand_windows_env(target);
-    packaged_app_id(&expanded).is_some() || resolve_command_on_path(&expanded).is_some()
+    is_shell_target(&expanded) || resolve_command_on_path(&expanded).is_some()
 }
 
 pub fn shell_execute_detached(target: &str, args: &str, working_dir: &str) -> Result<(), String> {

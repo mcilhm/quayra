@@ -6,8 +6,9 @@ use slint::{Model, ModelRc, SharedString};
 use crate::features::config::schema::PinConfig;
 use crate::os::traits::PlatformServices;
 use crate::os::windows::process::{aliased_app_id, packaged_app_id};
+use crate::os::windows::window_ops::empty_recycle_bin;
 use crate::os::windows::window_tasks::list_window_tasks;
-use crate::ui_bridge::dock_vm::sync_dock_items;
+use crate::ui_bridge::dock_vm::{dock_extras, sync_dock_items};
 use crate::ui_bridge::{extract_initial_glyph, rgba_icon_to_slint_image};
 use crate::{DockAction, DockItemData};
 
@@ -130,6 +131,7 @@ impl AppController {
     }
 
     pub(super) fn activate_running_dock_item(&self, index: usize) -> bool {
+        self.close_previews();
         let task = self
             .dock_task_groups
             .borrow()
@@ -157,6 +159,10 @@ impl AppController {
                     task.close();
                 }
             }
+            DockAction::EmptyTrash => {
+                // Windows asks for confirmation in its own dialog, which must not block the UI.
+                std::thread::spawn(empty_recycle_bin);
+            }
             DockAction::OpenSettings => self.show_settings(),
             DockAction::Quit => {
                 let _ = slint::quit_event_loop();
@@ -175,6 +181,21 @@ impl AppController {
                 Ok(())
             }
         };
+        self.report_launch(result);
+    }
+
+    pub(super) fn open_dock_extra(self: &Rc<Self>, index: usize) {
+        let result = {
+            let domain = self.domain.borrow();
+            match dock_extras(&domain.config.dock).get(index) {
+                Some(extra) => domain.platform.launch_target(extra.target(), "", ""),
+                None => Ok(()),
+            }
+        };
+        self.report_launch(result);
+    }
+
+    fn report_launch(self: &Rc<Self>, result: Result<(), String>) {
         if let Err(error) = result {
             self.domain
                 .borrow_mut()

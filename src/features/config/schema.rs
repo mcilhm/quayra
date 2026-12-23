@@ -59,6 +59,11 @@ pub struct DockConfig {
     pub show_running_indicators: bool,
     pub magnification: bool,
     pub magnified_size_px: u32,
+    /// Slide away while the active window covers the Dock.
+    pub auto_hide: bool,
+    pub window_previews: bool,
+    pub show_downloads: bool,
+    pub show_recycle_bin: bool,
     pub pins: Vec<PinConfig>,
 }
 
@@ -66,6 +71,8 @@ pub struct DockConfig {
 #[serde(default)]
 pub struct TaskbarConfig {
     pub enabled: bool,
+    /// Hide the Windows taskbar while Quayra runs.
+    pub hide_windows_taskbar: bool,
     pub margin_top_px: u32,
     pub left: Vec<TaskbarItem>,
     pub center: Vec<TaskbarItem>,
@@ -76,11 +83,14 @@ impl Default for TaskbarConfig {
     fn default() -> Self {
         Self {
             enabled: true,
+            hide_windows_taskbar: true,
             margin_top_px: 0,
             left: vec![TaskbarItem::Foreground],
             center: Vec::new(),
             right: vec![
                 TaskbarItem::Launcher,
+                TaskbarItem::Tray,
+                TaskbarItem::Status,
                 TaskbarItem::Settings,
                 TaskbarItem::Clock,
             ],
@@ -93,6 +103,10 @@ impl Default for TaskbarConfig {
 pub enum TaskbarItem {
     Foreground,
     Launcher,
+    /// Opens the hidden Windows taskbar for its tray icons.
+    Tray,
+    /// Network, volume, and battery.
+    Status,
     Settings,
     Clock,
 }
@@ -104,6 +118,10 @@ impl DockConfig {
     pub fn icon_size(&self) -> u32 {
         self.icon_size_px
             .clamp(Self::MIN_ICON_PX, Self::MAX_ICON_PX)
+    }
+
+    pub fn margin_bottom(&self) -> u32 {
+        self.margin_bottom_px.clamp(0, 100) as u32
     }
 
     /// Icon size under the pointer; equals `icon_size` when magnification is off.
@@ -126,6 +144,10 @@ impl Default for DockConfig {
             show_running_indicators: true,
             magnification: true,
             magnified_size_px: 60,
+            auto_hide: false,
+            window_previews: true,
+            show_downloads: true,
+            show_recycle_bin: true,
             pins: vec![
                 PinConfig {
                     name: "File Explorer".to_string(),

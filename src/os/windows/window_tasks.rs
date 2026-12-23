@@ -5,8 +5,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use windows::core::PWSTR;
-use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, WPARAM};
-use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{
+    DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
+};
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
 use windows::Win32::System::SystemInformation::GetLocalTime;
@@ -20,6 +22,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostMessageW, SetForegroundWindow, ShowWindowAsync, GWL_EXSTYLE, GW_OWNER, SW_MINIMIZE,
     SW_RESTORE, WM_CLOSE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
+
+use super::monitor::PhysicalRect;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WindowTaskId {
@@ -55,6 +59,10 @@ impl WindowTask {
 }
 
 impl WindowTaskId {
+    pub fn hwnd(self) -> HWND {
+        self.hwnd
+    }
+
     pub fn process_id(self) -> u32 {
         self.process_id
     }
@@ -166,6 +174,45 @@ pub fn list_window_tasks(previous: &[WindowTask]) -> Vec<WindowTask> {
             .unwrap_or(usize::MAX)
     });
     windows
+}
+
+/// Whether the active application window overlaps `area`. `None` while Quayra itself or the
+/// shell is active, which says nothing about the application behind it.
+pub fn foreground_covers(area: PhysicalRect) -> Option<bool> {
+    let hwnd = unsafe { GetForegroundWindow() };
+    if window_process_id(hwnd) == std::process::id() {
+        return None;
+    }
+    if window_task(hwnd).is_none() || unsafe { IsIconic(hwnd) }.as_bool() {
+        return Some(false);
+    }
+    let rect = visible_bounds(hwnd)?;
+    Some(
+        rect.x < area.x + area.width
+            && rect.x + rect.width > area.x
+            && rect.y < area.y + area.height
+            && rect.y + rect.height > area.y,
+    )
+}
+
+/// Window bounds without the invisible resize borders.
+pub(super) fn visible_bounds(hwnd: HWND) -> Option<PhysicalRect> {
+    let mut rect = RECT::default();
+    unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            (&mut rect as *mut RECT).cast(),
+            size_of::<RECT>() as u32,
+        )
+    }
+    .ok()?;
+    Some(PhysicalRect {
+        x: rect.left,
+        y: rect.top,
+        width: rect.right - rect.left,
+        height: rect.bottom - rect.top,
+    })
 }
 
 pub fn clock_until_next_minute() -> (String, Duration) {
