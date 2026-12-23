@@ -1,0 +1,139 @@
+use std::mem::size_of;
+use std::path::Path;
+
+use windows::core::PCWSTR;
+use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SHELLEXECUTEINFOW};
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+pub fn expand_windows_env(input: &str) -> String {
+    let mut result = String::with_capacity(input.len());
+    let chars: Vec<char> = input.chars().collect();
+    let mut i = 0;
+
+    while i < chars.len() {
+        if chars[i] == '%' {
+            if let Some(rel_end) = chars[i + 1..].iter().position(|&c| c == '%') {
+                let end = i + 1 + rel_end;
+                if end > i + 1 {
+                    let var_name: String = chars[i + 1..end].iter().collect();
+                    if let Ok(val) = std::env::var(&var_name) {
+                        result.push_str(&val);
+                        i = end + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        result.push(chars[i]);
+        i += 1;
+    }
+
+    result
+}
+
+pub fn resolve_command_on_path(target: &str) -> Option<String> {
+    let cleaned = target.trim().trim_matches('"');
+    if cleaned.is_empty() {
+        return None;
+    }
+    let path = Path::new(cleaned);
+    if path.is_file() {
+        return Some(cleaned.to_string());
+    }
+    if path.components().count() > 1 {
+        return None;
+    }
+
+    let has_ext = path.extension().is_some();
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let candidate = dir.join(cleaned);
+            if candidate.is_file() {
+                return Some(candidate.to_string_lossy().to_string());
+            }
+            if !has_ext {
+                let exe_candidate = dir.join(format!("{cleaned}.exe"));
+                if exe_candidate.is_file() {
+                    return Some(exe_candidate.to_string_lossy().to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+pub fn check_executable_exists(target: &str) -> bool {
+    let expanded = expand_windows_env(target);
+    resolve_command_on_path(&expanded).is_some()
+}
+
+pub fn shell_execute_detached(target: &str, args: &str, working_dir: &str) -> Result<(), String> {
+    let expanded_target = expand_windows_env(target.trim().trim_matches('"'));
+    if expanded_target.is_empty() {
+        return Err("Target peluncuran kosong.".to_string());
+    }
+
+    let file_w: Vec<u16> = expanded_target
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+
+    let expanded_args = expand_windows_env(args.trim());
+    let args_w: Option<Vec<u16>> = if expanded_args.is_empty() {
+        None
+    } else {
+        Some(
+            expanded_args
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect(),
+        )
+    };
+
+    let expanded_dir = expand_windows_env(working_dir.trim().trim_matches('"'));
+    let dir_w: Option<Vec<u16>> = if expanded_dir.is_empty() {
+        None
+    } else {
+        Some(
+            expanded_dir
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect(),
+        )
+    };
+
+    let mut sei = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_FLAG_NO_UI,
+        lpVerb: PCWSTR::null(),
+        lpFile: PCWSTR(file_w.as_ptr()),
+        lpParameters: args_w
+            .as_ref()
+            .map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr())),
+        lpDirectory: dir_w
+            .as_ref()
+            .map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr())),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+
+    unsafe { ShellExecuteExW(&mut sei) }
+        .map_err(|e| format!("Gagal menjalankan '{expanded_target}': {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expand_env_expands_windows_environment_variables() {
+        let expanded = expand_windows_env("%WINDIR%\\explorer.exe");
+        assert!(!expanded.contains("%WINDIR%"));
+        assert!(expanded.to_ascii_lowercase().ends_with("\\explorer.exe"));
+        assert!(check_executable_exists(&expanded));
+        assert!(check_executable_exists("notepad.exe"));
+        assert!(!check_executable_exists(
+            "definitely_nonexistent_quayra_binary_12345.exe"
+        ));
+    }
+}
