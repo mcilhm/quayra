@@ -3,15 +3,24 @@ use std::ffi::c_void;
 use std::mem::size_of;
 
 use windows::core::PCWSTR;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject, BITMAPINFO,
     BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ,
 };
 use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::UI::Controls::{IImageList, ILD_TRANSPARENT};
 use windows::Win32::UI::Shell::{
-    SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_SMALLICON,
+    SHGetFileInfoW, SHParseDisplayName, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_PIDL,
+    SHGFI_SMALLICON, SHGFI_USEFILEATTRIBUTES,
 };
+use windows::Win32::UI::Shell::{SHGetImageList, SHGFI_SYSICONINDEX, SHIL_EXTRALARGE};
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, DrawIconEx, DI_NORMAL, HICON};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClassLongPtrW, SendMessageTimeoutW, GCLP_HICON, GCLP_HICONSM, ICON_BIG, ICON_SMALL2,
+    SMTO_ABORTIFHUNG, WM_GETICON,
+};
 
 use crate::os::traits::RgbaIcon;
 use crate::os::windows::process::{expand_windows_env, resolve_command_on_path};
@@ -94,7 +103,7 @@ impl Drop for BitmapGuard {
     fn drop(&mut self) {
         if !self.0.is_invalid() {
             unsafe {
-                let _ = DeleteObject(HGDIOBJ(self.0.0));
+                let _ = DeleteObject(HGDIOBJ(self.0 .0));
             }
         }
     }
@@ -141,8 +150,7 @@ fn render_hicon_to_rgba(hicon: HICON, size_px: u32) -> Option<RgbaIcon> {
     }
     drawn.ok()?;
 
-    let mut data =
-        unsafe { std::slice::from_raw_parts(bits_ptr as *const u8, byte_len) }.to_vec();
+    let mut data = unsafe { std::slice::from_raw_parts(bits_ptr as *const u8, byte_len) }.to_vec();
     bgra_to_rgba_in_place(&mut data);
 
     if data.chunks_exact(4).all(|px| px[3] == 0) {
@@ -156,14 +164,89 @@ fn render_hicon_to_rgba(hicon: HICON, size_px: u32) -> Option<RgbaIcon> {
     })
 }
 
+pub(super) fn window_icon(hwnd: HWND, size: u32) -> Option<RgbaIcon> {
+    // Window and class icons are borrowed from the application.
+    for (kind, class) in [(ICON_BIG, GCLP_HICON), (ICON_SMALL2, GCLP_HICONSM)] {
+        let mut handle = 0;
+        unsafe {
+            SendMessageTimeoutW(
+                hwnd,
+                WM_GETICON,
+                WPARAM(kind as usize),
+                LPARAM(0),
+                SMTO_ABORTIFHUNG,
+                30,
+                Some(&mut handle),
+            );
+            if handle == 0 {
+                handle = GetClassLongPtrW(hwnd, class);
+            }
+        }
+        if handle != 0 {
+            if let Some(icon) = render_hicon_to_rgba(HICON(handle as *mut _), size) {
+                return Some(icon);
+            }
+        }
+    }
+    None
+}
+
+fn large_icon(index: i32, size: u32) -> Option<RgbaIcon> {
+    if size <= 32 {
+        return None;
+    }
+    let images: IImageList = unsafe { SHGetImageList(SHIL_EXTRALARGE as i32) }.ok()?;
+    let icon = IconHandleGuard(unsafe { images.GetIcon(index, ILD_TRANSPARENT.0) }.ok()?);
+    render_hicon_to_rgba(icon.0, size)
+}
+
+pub(super) fn packaged_icon(id: &str, size: u32) -> Option<RgbaIcon> {
+    let _com = super::shortcuts::ComGuard::init();
+    let name = windows::core::HSTRING::from(format!(r"shell:AppsFolder\{id}"));
+    let mut pidl = std::ptr::null_mut();
+    unsafe { SHParseDisplayName(&name, None, &mut pidl, 0, None) }.ok()?;
+    let mut info = SHFILEINFOW::default();
+    let result = unsafe {
+        let result = SHGetFileInfoW(
+            PCWSTR(pidl.cast()),
+            FILE_ATTRIBUTE_NORMAL,
+            Some(&mut info),
+            size_of::<SHFILEINFOW>() as u32,
+            SHGFI_PIDL | SHGFI_SYSICONINDEX | SHGFI_ICON | SHGFI_LARGEICON,
+        );
+        CoTaskMemFree(Some(pidl.cast()));
+        result
+    };
+    let icon = IconHandleGuard(info.hIcon);
+    if result == 0 || icon.0.is_invalid() {
+        return None;
+    }
+    large_icon(info.iIcon, size).or_else(|| render_hicon_to_rgba(icon.0, size))
+}
+
 pub fn extract_file_rgba_icon(source_path: &str, size_px: u32) -> Option<RgbaIcon> {
     let trimmed = source_path.trim().trim_matches('"');
     if trimmed.is_empty() {
         return None;
     }
     let expanded = expand_windows_env(trimmed);
+    let app_id = match std::path::Path::new(&expanded)
+        .file_name()?
+        .to_str()?
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "wt.exe" | "windowsterminal.exe" => Some("Microsoft.WindowsTerminal_8wekyb3d8bbwe!App"),
+        "calc.exe" | "calculatorapp.exe" => Some("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"),
+        "notepad.exe" => Some("Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"),
+        _ => None,
+    };
+    if let Some(icon) = app_id.and_then(|id| packaged_icon(id, size_px)) {
+        return Some(icon);
+    }
     let resolved = resolve_command_on_path(&expanded).unwrap_or(expanded);
 
+    let _com = super::shortcuts::ComGuard::init();
     let wide: Vec<u16> = resolved.encode_utf16().chain(std::iter::once(0)).collect();
     let mut shfi = SHFILEINFOW::default();
     let size_flag = if size_px <= 24 {
@@ -178,14 +261,35 @@ pub fn extract_file_rgba_icon(source_path: &str, size_px: u32) -> Option<RgbaIco
             FILE_ATTRIBUTE_NORMAL,
             Some(&mut shfi),
             size_of::<SHFILEINFOW>() as u32,
-            SHGFI_ICON | size_flag,
+            SHGFI_SYSICONINDEX | SHGFI_ICON | size_flag,
         )
     };
     if res == 0 || shfi.hIcon.is_invalid() {
         return None;
     }
     let _icon_guard = IconHandleGuard(shfi.hIcon);
-    render_hicon_to_rgba(shfi.hIcon, size_px)
+    let icon = render_hicon_to_rgba(shfi.hIcon, size_px)?;
+    // Shell aliases and resource-less executables often return the same stock window.
+    if resolved.to_ascii_lowercase().ends_with(".exe") {
+        let mut stock = SHFILEINFOW::default();
+        unsafe {
+            SHGetFileInfoW(
+                windows::core::w!("application.exe"),
+                FILE_ATTRIBUTE_NORMAL,
+                Some(&mut stock),
+                size_of::<SHFILEINFOW>() as u32,
+                SHGFI_USEFILEATTRIBUTES | SHGFI_ICON | size_flag,
+            );
+        }
+        let guard = IconHandleGuard(stock.hIcon);
+        if !guard.0.is_invalid()
+            && render_hicon_to_rgba(guard.0, size_px)
+                .is_some_and(|generic| generic.data == icon.data)
+        {
+            return None;
+        }
+    }
+    large_icon(shfi.iIcon, size_px).or(Some(icon))
 }
 
 #[cfg(test)]
@@ -237,8 +341,8 @@ mod tests {
         assert_eq!(icon48.height, 48);
         assert_eq!(icon48.data.len(), 48 * 48 * 4);
 
-        let icon32 = extract_file_rgba_icon("notepad.exe", 32)
-            .expect("notepad.exe should yield 32x32 icon");
+        let icon32 =
+            extract_file_rgba_icon("notepad.exe", 32).expect("notepad.exe should yield 32x32 icon");
         assert_eq!(icon32.width, 32);
         assert_eq!(icon32.height, 32);
     }

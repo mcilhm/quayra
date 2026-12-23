@@ -1,0 +1,106 @@
+import { ThemeTokens } from "../theme/tokens.slint";
+
+export enum TaskbarItemKind { foreground, launcher, settings, clock }
+
+component BarItem inherits Rectangle {
+    in property <TaskbarItemKind> kind;
+    in property <string> foreground-app;
+    in property <string> clock;
+    callback action(TaskbarItemKind);
+
+    private property <bool> button: root.kind == TaskbarItemKind.launcher || root.kind == TaskbarItemKind.settings;
+    width: root.button ? 26px : min(label.preferred-width + 12px, 190px);
+    border-radius: 6px;
+    background: root.button && pointer-zone.has-hover ? #ffffff22 : transparent;
+
+    label := Text {
+        text: root.kind == TaskbarItemKind.foreground ? root.foreground-app
+            : root.kind == TaskbarItemKind.clock ? root.clock
+            : root.kind == TaskbarItemKind.launcher ? "\u{e721}" : "\u{e713}";
+        font-family: root.button ? "Segoe MDL2 Assets" : "Segoe UI";
+        font-size: root.button ? 14px : 12.5px;
+        font-weight: root.kind == TaskbarItemKind.foreground ? 600 : 400;
+        color: #ffffff;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    pointer-zone := TouchArea {
+        enabled: root.button;
+        mouse-cursor: pointer;
+        clicked => { root.action(root.kind); }
+        accessible-role: AccessibleRole.button;
+        accessible-label: root.kind == TaskbarItemKind.launcher ? "Buka launcher Quayra" : "Buka pengaturan Quayra";
+    }
+}
+
+component BarGroup inherits HorizontalLayout {
+    in property <[TaskbarItemKind]> items;
+    in property <string> foreground-app;
+    in property <string> clock;
+    callback action(TaskbarItemKind);
+    spacing: 1px;
+
+    for item-kind in root.items : BarItem {
+        kind: item-kind;
+        foreground-app: root.foreground-app;
+        clock: root.clock;
+        action(item) => { root.action(item); }
+    }
+}
+
+export component TaskbarWindow inherits Window {
+    no-frame: true;
+    background: transparent;
+    always-on-top: true;
+    title: "Quayra Taskbar";
+
+    in property <[TaskbarItemKind]> left-items;
+    in property <[TaskbarItemKind]> center-items;
+    in property <[TaskbarItemKind]> right-items;
+    in property <string> foreground-app;
+    in property <string> clock;
+    in property <length> panel-width: 760px;
+    callback action(TaskbarItemKind);
+
+    width: root.panel-width;
+    height: 28px;
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: ThemeTokens.dark-mode ? #181c24f5 : #303d50e8;
+
+        BarGroup {
+            x: 8px; y: 3px;
+            width: parent.width / 3 - 8px;
+            height: parent.height - 6px;
+            alignment: start;
+            items: root.left-items;
+            foreground-app: root.foreground-app;
+            clock: root.clock;
+            action(item) => { root.action(item); }
+        }
+        BarGroup {
+            x: parent.width / 3; y: 3px;
+            width: parent.width / 3;
+            height: parent.height - 6px;
+            alignment: center;
+            items: root.center-items;
+            foreground-app: root.foreground-app;
+            clock: root.clock;
+            action(item) => { root.action(item); }
+        }
+        BarGroup {
+            x: parent.width * 2 / 3; y: 3px;
+            width: parent.width / 3 - 8px;
+            height: parent.height - 6px;
+            alignment: end;
+            items: root.right-items;
+            foreground-app: root.foreground-app;
+            clock: root.clock;
+            action(item) => { root.action(item); }
+        }
+    }
+}

@@ -6,20 +6,24 @@ export component DockIcon inherits Rectangle {
     in property <image> icon;
     in property <bool> has-icon: false;
     in property <length> box-size: 44px;
-    in property <bool> is-accent-trigger: false;
+    in property <bool> running;
+    in property <bool> active;
+    in property <[string]> windows;
 
     callback activated();
+    callback window-activated(int);
 
-    width: root.box-size + 8px;
+    in property <length> strip-width;
+    width: root.box-size + 4px;
     height: root.box-size + 8px;
     background: transparent;
 
     // Tooltip pill shown above icon on hover
     Rectangle {
         visible: ta.has-hover;
-        x: (parent.width - self.width) / 2;
-        y: -30px;
-        width: tip-text.preferred-width + 18px;
+        x: clamp((parent.width - self.width) / 2, 4px - root.x, root.strip-width - root.x - self.width - 4px);
+        y: -40px;
+        width: min(tip-text.preferred-width + 18px, root.strip-width - 8px, 240px);
         height: 24px;
         border-radius: ThemeTokens.radius-badge;
         background: ThemeTokens.tooltip-bg;
@@ -28,6 +32,7 @@ export component DockIcon inherits Rectangle {
 
         tip-text := Text {
             text: root.label;
+            overflow: elide;
             color: ThemeTokens.tooltip-fg;
             font-size: 11.5px;
             font-weight: 600;
@@ -38,24 +43,19 @@ export component DockIcon inherits Rectangle {
 
     tile := Rectangle {
         x: (parent.width - self.width) / 2;
-        y: ta.has-hover ? -5px : 2px;
+        y: ta.pressed ? 2px : ta.has-hover ? -7px : 3px;
         width: root.box-size;
         height: root.box-size;
         border-radius: ThemeTokens.radius-item;
-        background: ta.pressed
-            ? ThemeTokens.row-selected-bg
-            : (ta.has-hover ? ThemeTokens.surface-hover : transparent);
-        border-width: ta.has-hover ? 1px : 0px;
-        border-color: root.is-accent-trigger ? ThemeTokens.accent : ThemeTokens.border-subtle;
-
+        background: ta.pressed ? ThemeTokens.surface-hover : transparent;
         animate y { duration: ThemeTokens.hover-duration; easing: ease-out; }
         animate background { duration: ThemeTokens.hover-duration; }
 
         if root.has-icon : Image {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
-            width: ta.has-hover ? root.box-size - 8px : root.box-size - 12px;
-            height: ta.has-hover ? root.box-size - 8px : root.box-size - 12px;
+            width: ta.has-hover ? root.box-size + 2px : root.box-size - 6px;
+            height: ta.has-hover ? root.box-size + 2px : root.box-size - 6px;
             source: root.icon;
             image-fit: contain;
             animate width { duration: ThemeTokens.hover-duration; easing: ease-out; }
@@ -68,13 +68,13 @@ export component DockIcon inherits Rectangle {
             width: root.box-size - 12px;
             height: root.box-size - 12px;
             border-radius: 8px;
-            background: ThemeTokens.surface-elevated;
+            background: @linear-gradient(150deg, #6584ba, #344977);
             border-width: 1px;
             border-color: ThemeTokens.border-subtle;
 
             Text {
                 text: root.initial;
-                color: ThemeTokens.text-primary;
+                color: white;
                 font-size: 14px;
                 font-weight: 700;
                 horizontal-alignment: center;
@@ -87,17 +87,23 @@ export component DockIcon inherits Rectangle {
     Rectangle {
         x: (parent.width - self.width) / 2;
         y: parent.height - 3px;
-        width: ta.has-hover ? 14px : (root.is-accent-trigger ? 6px : 0px);
-        height: 2.5px;
+        width: root.active ? 14px : root.running ? 4px : 0px;
+        height: 4px;
         border-radius: 1.5px;
-        background: ThemeTokens.accent;
+        background: root.active ? ThemeTokens.accent : ThemeTokens.text-secondary;
         animate width { duration: ThemeTokens.hover-duration; easing: ease-out; }
     }
 
-    ta := TouchArea {
-        mouse-cursor: pointer;
-        clicked => {
-            root.activated();
+    ContextMenuArea {
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.activated(); }
+        }
+        Menu {
+            for window-title[index] in root.windows : MenuItem {
+                title: window-title;
+                activated => { root.window-activated(index); }
+            }
         }
     }
 }

@@ -29,7 +29,7 @@ Pengguna desktop Windows yang menginginkan **Floating Dock** minimalis (ala Muel
 - Sistem plugin/ekstensi pihak ketiga atau runtime scripting (Lua/JS/WASM).
 - Pengindeksan seluruh berkas hard-disk (seperti pembacaan tabel NTFS MFT ala Everything); pencarian difokuskan pada aplikasi terinstal (`.lnk`), aplikasi pin, kalkulator, dan perintah sistem.
 - Pencarian web, cuaca, AI chat, atau fitur apa pun yang membutuhkan soket jaringan.
-- Jendela pengaturan berbasis GUI (pengaturan dilakukan lewat `config.toml` yang bisa dimuat ulang langsung dari Launcher lewat perintah `Reload Config`).
+- Editor visual untuk semua opsi `config.toml`. Pengaturan Quayra menyediakan pengaturan bar atas dan indikator Dock. Perintah `Reload Quayra Config` memuat pengaturan lain dari berkas lokal.
 - Multi-dock serentak di banyak monitor sekaligus (v1 menargetkan monitor utama dengan dukungan DPI scaling penuh).
 
 ### Anti-Goals (Kondisi Gagal Walau Secara Teknis Berjalan)
@@ -179,9 +179,10 @@ Quayra/
 ## 6. Spesifikasi Teknis Tiap Sub-Sistem
 
 ### 6.1 Manajemen Jendela Win32, Transparansi Glassmorphism, & Fokus (`src/os/windows/`)
+- **Tata letak desktop:** Dock Quayra mengambang di bawah dan bar tipis Quayra mengambang di tepi atas. Pengaturan Quayra menempatkan nama aplikasi aktif, pencarian, pengaturan, dan jam di kiri, tengah atau kanan. Jendela terbuka dikelompokkan di ikon aplikasi pada Dock. Klik kanan ikon untuk memilih jendela. Kedua panel membaca area kerja Windows dan bergeser jika bertumpang tindih dengan panel mengambang yang terdeteksi.
 - **Ekstraksi `HWND`:** Menggunakan `slint::winit_030::WinitWindowAccessor::with_winit_window` lalu membaca `RawWindowHandle::Win32` untuk mendapatkan `HWND` sesaat setelah `.show()` pertama atau pembuatan window.
 - **Strategi Transparansi Bebas Artefak Kotak DWM (Engineering Call):**
-  - Kedua window Slint menggunakan `no-frame: true;` dan `background: transparent;`.
+  - Jendela Slint menggunakan `no-frame: true;` dan `background: transparent;`.
   - Pada Windows 11, DWM secara bawaan menambahkan *rounded border & rectangular drop shadow* di sekeliling batas luar `HWND`. Untuk `DockWindow` (tinggi logis `92px`: bar kaca `56px` di bawah + `36px` ruang transparan di atas untuk ikon membesar & tooltip saat hover), border DWM pada batas `HWND` akan merusak tampilan karena menggambar kotak di area kosong atas. Oleh karena itu, `DwmSetWindowAttribute(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND)` diterapkan pada outer `HWND` transparan, dan permukaan kaca bundar (*Dark Graphite Glass*: fill translusen berlapis `rgba(18, 20, 26, 0.86)` + highlight tepi atas/border spekular `1px` `rgba(255, 255, 255, 0.14)` + bayangan lembut) dirender langsung oleh GPU via FemtoVG di dalam kanvas Slint. Teknik yang sama dipakai pada `LauncherWindow` sehingga tampilannya konsisten 100% di Windows 10 maupun Windows 11 tanpa kebocoran bayangan kotak DWM.
 - **Flag `DockWindow`:**
   - `GWL_EXSTYLE`: Tambahkan `WS_EX_TOOLWINDOW`, hapus `WS_EX_APPWINDOW` (wajib dihapus karena `winit` sering menyetel flag ini sehingga jendela tetap bocor ke Taskbar), dan tambahkan `WS_EX_NOACTIVATE` (klik pada Dock meluncurkan aplikasi tanpa merebut fokus aktif secara kasar, sementara event hover & klik mouse tetap diterima penuh).
@@ -237,6 +238,14 @@ icon_size_px = 44
 margin_bottom_px = 10
 respect_taskbar_work_area = true
 hide_on_fullscreen = true
+show_running_indicators = true
+
+[taskbar]
+enabled = true
+margin_top_px = 0
+left = ["foreground"]
+center = []
+right = ["launcher", "settings", "clock"]
 
 [launcher]
 max_results = 8

@@ -7,6 +7,9 @@ export struct DockItemData {
     initial: string,
     icon: image,
     has-icon: bool,
+    running: bool,
+    active: bool,
+    windows: [string],
 }
 
 export component DockWindow inherits Window {
@@ -20,26 +23,40 @@ export component DockWindow inherits Window {
     in property <length> icon-box-size: 44px;
     in property <length> window-width: 340px;
 
+    in property <length> content-size: 340px;
+
     callback pin-activated(int);
+    callback window-activated(int, int);
     callback toggle-launcher();
 
     width: root.window-width;
-    height: 98px;
+    height: root.icon-box-size + 62px;
 
-    // 32px top headroom reserved for hover magnification & tooltip pill;
-    // 8px outer margin around bottom glass pill so drop shadow never clips
     GlassSurface {
         x: 8px;
-        y: 32px;
+        y: 40px;
         width: parent.width - 16px;
-        height: 58px;
+        height: root.icon-box-size + 14px;
+        border-radius: 18px;
+        background: ThemeTokens.dark-mode ? #191f2bea : #d6dfede6;
+        border-color: ThemeTokens.dark-mode ? #ffffff40 : #ffffffde;
+    }
 
+    Flickable {
+        content-width: max(self.width, root.content-size);
+        content-height: self.height;
+        interactive: self.content-width > self.width;
+        changed content-width => {
+            self.content-x = clamp(self.content-x, self.width - self.content-width, 0px);
+        }
         HorizontalLayout {
-            padding-left: 10px;
-            padding-right: 10px;
-            padding-top: 3px;
-            padding-bottom: 3px;
-            spacing: 6px;
+            x: 0px;
+            y: 43px;
+            height: root.icon-box-size + 8px;
+            width: root.content-size;
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 3px;
             alignment: center;
 
             for item[idx] in root.items : DockIcon {
@@ -47,10 +64,15 @@ export component DockWindow inherits Window {
                 initial: item.initial;
                 icon: item.icon;
                 has-icon: item.has-icon;
+                running: item.running;
+                active: item.active;
+                windows: item.windows;
                 box-size: root.icon-box-size;
+                strip-width: root.content-size;
                 activated => {
                     root.pin-activated(idx);
                 }
+                window-activated(window-index) => { root.window-activated(idx, window-index); }
             }
 
             // 1px vertical separator before Quayra Launcher button
@@ -63,7 +85,7 @@ export component DockWindow inherits Window {
                     y: 11px;
                     width: 1px;
                     height: parent.height - 22px;
-                    background: ThemeTokens.border-subtle;
+                    background: ThemeTokens.dark-mode ? #ffffff45 : #25324a38;
                 }
             }
 
@@ -73,7 +95,7 @@ export component DockWindow inherits Window {
                 icon: root.brand-icon;
                 has-icon: true;
                 box-size: root.icon-box-size;
-                is-accent-trigger: true;
+                strip-width: root.content-size;
                 activated => {
                     root.toggle-launcher();
                 }

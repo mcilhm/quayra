@@ -56,7 +56,43 @@ pub struct DockConfig {
     pub margin_bottom_px: i32,
     pub respect_taskbar_work_area: bool,
     pub hide_on_fullscreen: bool,
+    pub show_running_indicators: bool,
     pub pins: Vec<PinConfig>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TaskbarConfig {
+    pub enabled: bool,
+    pub margin_top_px: u32,
+    pub left: Vec<TaskbarItem>,
+    pub center: Vec<TaskbarItem>,
+    pub right: Vec<TaskbarItem>,
+}
+
+impl Default for TaskbarConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            margin_top_px: 0,
+            left: vec![TaskbarItem::Foreground],
+            center: Vec::new(),
+            right: vec![
+                TaskbarItem::Launcher,
+                TaskbarItem::Settings,
+                TaskbarItem::Clock,
+            ],
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskbarItem {
+    Foreground,
+    Launcher,
+    Settings,
+    Clock,
 }
 
 impl Default for DockConfig {
@@ -66,6 +102,7 @@ impl Default for DockConfig {
             margin_bottom_px: 10,
             respect_taskbar_work_area: true,
             hide_on_fullscreen: true,
+            show_running_indicators: true,
             pins: vec![
                 PinConfig {
                     name: "File Explorer".to_string(),
@@ -120,5 +157,6 @@ impl Default for LauncherConfig {
 pub struct AppConfig {
     pub general: GeneralConfig,
     pub dock: DockConfig,
+    pub taskbar: TaskbarConfig,
     pub launcher: LauncherConfig,
 }

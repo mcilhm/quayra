@@ -5,6 +5,7 @@ pub enum SystemCommandId {
     RestartWindows,
     ToggleTheme,
     ReloadConfig,
+    OpenSettings,
     QuitQuayra,
 }
 
@@ -16,7 +17,7 @@ impl SystemCommandId {
     pub fn is_quayra_brand(self) -> bool {
         matches!(
             self,
-            Self::ToggleTheme | Self::ReloadConfig | Self::QuitQuayra
+            Self::ToggleTheme | Self::ReloadConfig | Self::OpenSettings | Self::QuitQuayra
         )
     }
 }
@@ -65,6 +66,12 @@ const BUILTIN_COMMANDS: &[SystemCommandDef] = &[
         title: "Quit Quayra",
         subtitle: "Tutup proses Quayra sepenuhnya",
         keywords: "quit exit close keluar tutup quayra",
+    },
+    SystemCommandDef {
+        id: SystemCommandId::OpenSettings,
+        title: "Pengaturan Quayra",
+        subtitle: "Atur ikon bar atas dan indikator Dock",
+        keywords: "settings preferences options konfigurasi setelan menu bar dock",
     },
 ];
 

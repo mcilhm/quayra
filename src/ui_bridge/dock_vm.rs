@@ -7,15 +7,17 @@ use crate::os::traits::PlatformServices;
 use crate::ui_bridge::{extract_initial_glyph, rgba_icon_to_slint_image};
 use crate::{DockItemData, DockWindow};
 
-pub const DOCK_LOGICAL_HEIGHT: u32 = 98;
+pub fn dock_logical_height(icon_size_px: u32) -> u32 {
+    icon_size_px.clamp(32, 64) + 62
+}
 
 pub fn compute_dock_logical_width(pin_count: usize, icon_size_px: u32) -> u32 {
     let clamped_icon = icon_size_px.clamp(32, 64);
     let total_icons = (pin_count as u32) + 1;
-    let item_width = clamped_icon + 8;
+    let item_width = clamped_icon + 4;
     let separator_width = 9;
-    let gaps = (pin_count as u32 + 1) * 6;
-    let outer_and_inner_padding = 16 + 20;
+    let gaps = (pin_count as u32 + 1) * 3;
+    let outer_and_inner_padding = 16 + 16;
     outer_and_inner_padding + (total_icons * item_width) + separator_width + gaps
 }
 
@@ -36,6 +38,7 @@ pub fn build_dock_items_model(
                 initial: SharedString::from(extract_initial_glyph(&pin.name)),
                 icon: loaded.unwrap_or_default(),
                 has_icon,
+                ..Default::default()
             }
         })
         .collect();

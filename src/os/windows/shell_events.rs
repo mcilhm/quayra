@@ -1,15 +1,17 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::mem::size_of;
 
-use windows::core::PCWSTR;
+use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
-    SHAppBarMessage, ABM_NEW, ABM_REMOVE, ABN_FULLSCREENAPP, APPBARDATA,
+    SHAppBarMessage, ABM_NEW, ABM_REMOVE, ABN_FULLSCREENAPP, ABN_POSCHANGED, APPBARDATA,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassExW, WM_APP, WNDCLASSEXW,
-    WS_EX_TOOLWINDOW, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DeregisterShellHookWindow, DestroyWindow, RegisterClassExW,
+    RegisterShellHookWindow, RegisterWindowMessageW, HSHELL_HIGHBIT, HSHELL_REDRAW,
+    HSHELL_WINDOWACTIVATED, HSHELL_WINDOWCREATED, HSHELL_WINDOWDESTROYED, HSHELL_WINDOWREPLACED,
+    WM_APP, WM_DISPLAYCHANGE, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 pub const SHELL_RECEIVER_CLASS_NAME: &str = "QuayraShellEventReceiver";
@@ -20,12 +22,23 @@ pub const WM_QUAYRA_ACTIVATE_IPC: u32 = WM_APP + 2;
 pub enum ShellEvent {
     FullscreenChanged(bool),
     ActivateLauncherIpc,
+    WorkAreaChanged,
+    WindowTasksChanged,
 }
 
 type ShellCallbackSlot = Option<Box<dyn Fn(ShellEvent)>>;
 
 thread_local! {
     static SHELL_EVENT_CALLBACK: RefCell<ShellCallbackSlot> = const { RefCell::new(None) };
+    static SHELL_HOOK_MESSAGE: Cell<u32> = const { Cell::new(0) };
+}
+
+fn emit(event: ShellEvent) {
+    SHELL_EVENT_CALLBACK.with(|slot| {
+        if let Some(callback) = slot.borrow().as_ref() {
+            callback(event);
+        }
+    });
 }
 
 unsafe extern "system" fn shell_receiver_wnd_proc(
@@ -35,21 +48,30 @@ unsafe extern "system" fn shell_receiver_wnd_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     if msg == WM_QUAYRA_APPBAR && (wparam.0 as u32) == ABN_FULLSCREENAPP {
-        let is_fullscreen = lparam.0 != 0;
-        SHELL_EVENT_CALLBACK.with(|slot| {
-            if let Some(cb) = slot.borrow().as_ref() {
-                cb(ShellEvent::FullscreenChanged(is_fullscreen));
-            }
-        });
+        emit(ShellEvent::FullscreenChanged(lparam.0 != 0));
         return LRESULT(0);
     }
 
     if msg == WM_QUAYRA_ACTIVATE_IPC {
-        SHELL_EVENT_CALLBACK.with(|slot| {
-            if let Some(cb) = slot.borrow().as_ref() {
-                cb(ShellEvent::ActivateLauncherIpc);
-            }
-        });
+        emit(ShellEvent::ActivateLauncherIpc);
+        return LRESULT(0);
+    }
+
+    if msg == WM_DISPLAYCHANGE || (msg == WM_QUAYRA_APPBAR && wparam.0 as u32 == ABN_POSCHANGED) {
+        emit(ShellEvent::WorkAreaChanged);
+    }
+
+    if msg != 0 && SHELL_HOOK_MESSAGE.get() == msg {
+        if matches!(
+            wparam.0 as u32 & !HSHELL_HIGHBIT,
+            HSHELL_WINDOWCREATED
+                | HSHELL_WINDOWDESTROYED
+                | HSHELL_WINDOWACTIVATED
+                | HSHELL_REDRAW
+                | HSHELL_WINDOWREPLACED
+        ) {
+            emit(ShellEvent::WindowTasksChanged);
+        }
         return LRESULT(0);
     }
 
@@ -59,6 +81,7 @@ unsafe extern "system" fn shell_receiver_wnd_proc(
 pub struct ShellEventReceiver {
     hwnd: HWND,
     appbar_registered: bool,
+    shell_hook_registered: bool,
 }
 
 impl ShellEventReceiver {
@@ -66,10 +89,6 @@ impl ShellEventReceiver {
     where
         F: Fn(ShellEvent) + 'static,
     {
-        SHELL_EVENT_CALLBACK.with(|slot| {
-            *slot.borrow_mut() = Some(Box::new(callback));
-        });
-
         let class_w: Vec<u16> = SHELL_RECEIVER_CLASS_NAME
             .encode_utf16()
             .chain(std::iter::once(0))
@@ -108,6 +127,14 @@ impl ShellEventReceiver {
         }
         .map_err(|e| format!("CreateWindowExW helper gagal: {e}"))?;
 
+        SHELL_EVENT_CALLBACK.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(callback));
+        });
+        let shell_message = unsafe { RegisterWindowMessageW(w!("SHELLHOOK")) };
+        SHELL_HOOK_MESSAGE.set(shell_message);
+        let shell_hook_registered =
+            shell_message != 0 && unsafe { RegisterShellHookWindow(hwnd) }.as_bool();
+
         let mut abd = APPBARDATA {
             cbSize: size_of::<APPBARDATA>() as u32,
             hWnd: hwnd,
@@ -119,12 +146,21 @@ impl ShellEventReceiver {
         Ok(Self {
             hwnd,
             appbar_registered: registered,
+            shell_hook_registered,
         })
     }
 }
 
 impl Drop for ShellEventReceiver {
     fn drop(&mut self) {
+        SHELL_EVENT_CALLBACK.with(|slot| {
+            *slot.borrow_mut() = None;
+        });
+        if self.shell_hook_registered {
+            unsafe {
+                let _ = DeregisterShellHookWindow(self.hwnd);
+            }
+        }
         if self.appbar_registered && !self.hwnd.is_invalid() {
             let mut abd = APPBARDATA {
                 cbSize: size_of::<APPBARDATA>() as u32,
@@ -141,8 +177,5 @@ impl Drop for ShellEventReceiver {
                 let _ = DestroyWindow(self.hwnd);
             }
         }
-        SHELL_EVENT_CALLBACK.with(|slot| {
-            *slot.borrow_mut() = None;
-        });
     }
 }

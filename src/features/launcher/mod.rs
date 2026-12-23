@@ -27,6 +27,7 @@ pub enum LauncherEffect {
     HideWindow,
     ToggleTheme,
     ReloadConfig,
+    OpenSettings,
     QuitApp,
 }
 
@@ -209,6 +210,7 @@ impl LauncherState {
                         self.banner = None;
                         LauncherEffect::ReloadConfig
                     }
+                    SystemCommandId::OpenSettings => LauncherEffect::OpenSettings,
                     SystemCommandId::QuitQuayra => {
                         self.banner = None;
                         LauncherEffect::QuitApp

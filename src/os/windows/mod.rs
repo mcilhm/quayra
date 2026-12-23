@@ -9,6 +9,7 @@ pub mod shell_events;
 pub mod shortcuts;
 pub mod single_instance;
 pub mod window_style;
+pub mod window_tasks;
 
 use crate::os::traits::{IndexedApp, PlatformServices, PowerAction, RgbaIcon};
 use self::icons::{IconCache, LAUNCHER_ICON_CACHE_CAP};

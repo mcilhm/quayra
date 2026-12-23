@@ -12,12 +12,12 @@ use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 use crate::os::traits::IndexedApp;
 use crate::os::windows::process::expand_windows_env;
 
-struct ComGuard {
+pub(super) struct ComGuard {
     should_uninit: bool,
 }
 
 impl ComGuard {
-    fn init() -> Self {
+    pub(super) fn init() -> Self {
         let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         Self {
             should_uninit: hr.is_ok(),

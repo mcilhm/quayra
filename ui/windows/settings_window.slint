@@ -1,0 +1,122 @@
+import { Slider, Palette, Switch } from "std-widgets.slint";
+import { ThemeTokens } from "../theme/tokens.slint";
+
+export struct SettingsItemData {
+    label: string,
+    position: int,
+}
+
+export component SettingsWindow inherits Window {
+    title: "Pengaturan Quayra";
+    width: 600px;
+    height: 478px;
+    default-font-family: "Segoe UI";
+    default-font-size: 13px;
+    in property <int> icon-size;
+    in property <int> edge-margin;
+    callback size-edited(int);
+    callback margin-edited(int);
+    background: ThemeTokens.surface;
+    private property <bool> use-dark-theme: ThemeTokens.dark-mode;
+
+    in property <[SettingsItemData]> items;
+    in property <bool> taskbar-enabled;
+    in property <bool> dock-indicators;
+    in property <string> feedback;
+    callback taskbar-toggled(bool);
+    callback indicators-toggled(bool);
+    callback item-moved(int, int);
+
+    init => { root.sync-palette(); }
+    changed use-dark-theme => { root.sync-palette(); }
+
+    function sync-palette() {
+        Palette.color-scheme = root.use-dark-theme ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    VerticalLayout {
+        padding: 26px;
+        spacing: 12px;
+        HorizontalLayout {
+            height: 32px;
+            Text { text: "Bar atas"; color: ThemeTokens.text-primary; font-size: 21px; font-weight: 600; }
+            Rectangle { horizontal-stretch: 1; }
+            Switch {
+                accessible-label: "Tampilkan bar atas";
+                checked: root.taskbar-enabled;
+                toggled => { root.taskbar-toggled(self.checked); }
+            }
+        }
+        for item[index] in root.items : HorizontalLayout {
+            height: 34px;
+            Text {
+                text: item.label;
+                color: ThemeTokens.text-primary;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Rectangle {
+                width: 338px;
+                background: ThemeTokens.surface-elevated;
+                border-radius: 9px;
+                HorizontalLayout {
+                    padding: 3px;
+                    spacing: 2px;
+                    for name[pos] in ["Kiri", "Tengah", "Kanan", "Sembunyi"] : Rectangle {
+                        width: 81px;
+                        border-radius: 7px;
+                        background: item.position == pos ? ThemeTokens.surface
+                            : hover.has-hover ? ThemeTokens.surface-hover : transparent;
+                        border-width: item.position == pos ? 1px : 0px;
+                        border-color: ThemeTokens.border-subtle;
+                        Text {
+                            text: name;
+                            color: item.position == pos ? ThemeTokens.accent : ThemeTokens.text-secondary;
+                            font-weight: item.position == pos ? 600 : 400;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        hover := TouchArea {
+                            accessible-role: button;
+                            accessible-label: item.label + " " + name;
+                            mouse-cursor: pointer;
+                            clicked => { root.item-moved(index, pos); }
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle { height: 1px; background: ThemeTokens.border-subtle; }
+        Text { text: "Dock"; color: ThemeTokens.text-primary; font-size: 21px; font-weight: 600; }
+        for name[index] in ["Ukuran ikon", "Jarak dari bawah"] : HorizontalLayout {
+            height: 30px;
+            spacing: 12px;
+            Text { text: name; color: ThemeTokens.text-primary; vertical-alignment: center; horizontal-stretch: 1; }
+            slider := Slider {
+                width: 268px;
+                minimum: index == 0 ? 32 : 0;
+                maximum: index == 0 ? 64 : 100;
+                step: 1;
+                value: index == 0 ? root.icon-size : root.edge-margin;
+                released(value) => {
+                    if index == 0 { root.size-edited(round(value)); }
+                    else { root.margin-edited(round(value)); }
+                }
+            }
+            Text {
+                width: 58px; text: round(slider.value) + " px";
+                vertical-alignment: center; horizontal-alignment: right; color: ThemeTokens.text-secondary;
+            }
+        }
+        HorizontalLayout {
+            Text { text: "Indikator aplikasi terbuka"; color: ThemeTokens.text-primary; vertical-alignment: center; }
+            Rectangle { horizontal-stretch: 1; }
+            Switch {
+                accessible-label: "Indikator aplikasi terbuka";
+                checked: root.dock-indicators;
+                toggled => { root.indicators-toggled(self.checked); }
+            }
+        }
+        Text { text: root.feedback; color: ThemeTokens.text-secondary; font-size: 12px; height: 18px; overflow: elide; }
+    }
+}

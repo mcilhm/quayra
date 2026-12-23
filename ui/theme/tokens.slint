@@ -4,6 +4,7 @@ export global ThemeTokens {
     // Official Command Horizon Palette:
     // Light (Primary Default): Surface #FAF9F6, Border #D8D6CE, Foreground #141517, Accent #C94A22
     // Dark:                    Surface #141517, Border #2B2D33, Foreground #F5F4F0, Accent #DE5A30
+    out property <color> surface: root.dark-mode ? #141517 : #FAF9F6;
     out property <color> surface-glass: root.dark-mode ? #141517EA : #FAF9F6ED;
     out property <color> surface-elevated: root.dark-mode ? #1E2025 : #EFECE4;
     out property <color> surface-hover: root.dark-mode ? #F5F4F014 : #1415170F;
