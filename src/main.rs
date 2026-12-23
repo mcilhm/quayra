@@ -14,7 +14,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     slint::BackendSelector::new()
         .backend_name("winit".into())
-        .require_d3d()
+        .renderer_name("software".into())
         .with_winit_window_attributes_hook(|attributes| {
             attributes.with_active(false).with_skip_taskbar(true)
         })

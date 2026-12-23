@@ -1,12 +1,13 @@
 import { ThemeTokens } from "../theme/tokens.slint";
 import { GlassSurface } from "../components/glass_surface.slint";
-import { DockIcon } from "../components/dock_icon.slint";
+import { DockAction, DockIcon } from "../components/dock_icon.slint";
 
 export struct DockItemData {
     name: string,
     initial: string,
     icon: image,
     has-icon: bool,
+    pinned: bool,
     running: bool,
     active: bool,
     windows: [string],
@@ -19,23 +20,55 @@ export component DockWindow inherits Window {
     title: "Quayra Dock";
 
     in property <[DockItemData]> items;
+    in property <int> pin-count;
     in property <image> brand-icon;
     in property <length> icon-box-size: 44px;
+    in property <length> magnified-size: 60px;
     in property <length> window-width: 340px;
-
+    // Strip width at rest, and the widest it gets while magnified.
+    in property <length> rest-width: 300px;
     in property <length> content-size: 340px;
 
     callback pin-activated(int);
     callback window-activated(int, int);
+    callback item-action(int, DockAction);
+    callback pin-moved(int, int);
     callback toggle-launcher();
+    callback hover-changed(bool);
+
+    private property <length> pitch: root.icon-box-size + 7px;
+    private property <length> growth: (root.magnified-size - root.icon-box-size) * 2.5;
+    private property <length> rest-left: (root.content-size - root.rest-width) / 2;
+    private property <bool> hovered: strip.has-hover && abs((strip.mouse-x - root.content-size / 2) / 1px) < (root.rest-width + root.growth) / 2px;
+    private property <float> zoom: root.hovered && root.drag-from < 0 ? 1 : 0;
+    private property <length> pointer-pos: root.rest-width / 2 + (strip.mouse-x - root.content-size / 2) * (root.rest-width / (root.rest-width + root.growth * root.zoom));
+    animate zoom { duration: 120ms; easing: ease-out; }
+
+    private property <int> drag-from: -1;
+    private property <length> drag-offset: strip.mouse-x - root.rest-left - root.rest-center(root.drag-from);
+    private property <int> drag-to: clamp(round(root.drag-from + root.drag-offset / root.pitch), 0, root.pin-count - 1);
+
+    pure function rest-center(index: int) -> length {
+        return 18px + index * root.pitch + root.icon-box-size / 2;
+    }
+
+    pure function drag-shift(index: int) -> length {
+        if root.drag-from < 0 { return 0px; }
+        if index == root.drag-from { return root.drag-offset; }
+        if index > root.drag-from && index <= root.drag-to { return -root.pitch; }
+        if index < root.drag-from && index >= root.drag-to { return root.pitch; }
+        return 0px;
+    }
+
+    changed hovered => { root.hover-changed(root.hovered); }
 
     width: root.window-width;
-    height: root.icon-box-size + 62px;
+    height: root.magnified-size + 62px;
 
     GlassSurface {
-        x: 8px;
-        y: 40px;
-        width: parent.width - 16px;
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - 8px;
+        width: min(parent.width, row.preferred-width) - 16px;
         height: root.icon-box-size + 14px;
         border-radius: 18px;
         background: ThemeTokens.dark-mode ? #191f2bea : #d6dfede6;
@@ -46,58 +79,81 @@ export component DockWindow inherits Window {
         content-width: max(self.width, root.content-size);
         content-height: self.height;
         interactive: self.content-width > self.width;
+        mouse-drag-pan-enabled: false;
         changed content-width => {
             self.content-x = clamp(self.content-x, self.width - self.content-width, 0px);
         }
-        HorizontalLayout {
+
+        strip := TouchArea {
             x: 0px;
-            y: 43px;
-            height: root.icon-box-size + 8px;
+            y: root.height - self.height;
             width: root.content-size;
-            padding-left: 16px;
-            padding-right: 16px;
-            spacing: 3px;
-            alignment: center;
+            height: root.magnified-size + 22px;
 
-            for item[idx] in root.items : DockIcon {
-                label: item.name;
-                initial: item.initial;
-                icon: item.icon;
-                has-icon: item.has-icon;
-                running: item.running;
-                active: item.active;
-                windows: item.windows;
-                box-size: root.icon-box-size;
-                strip-width: root.content-size;
-                activated => {
-                    root.pin-activated(idx);
+            row := HorizontalLayout {
+                y: 0px;
+                height: parent.height - 11px;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 3px;
+                alignment: center;
+
+                for item[idx] in root.items : DockIcon {
+                    label: item.name;
+                    initial: item.initial;
+                    icon: item.icon;
+                    has-icon: item.has-icon;
+                    pinned: item.pinned;
+                    running: item.running;
+                    active: item.active;
+                    windows: item.windows;
+                    box-size: root.icon-box-size;
+                    magnified-size: root.magnified-size;
+                    strip-width: root.content-size;
+                    pointer-pos: root.pointer-pos;
+                    rest-center: root.rest-center(idx);
+                    zoom: root.zoom;
+                    shift: root.drag-shift(idx);
+                    activated => { root.pin-activated(idx); }
+                    window-activated(window-index) => { root.window-activated(idx, window-index); }
+                    action(action) => { root.item-action(idx, action); }
+                    drag-moved => { root.drag-from = idx; }
+                    drag-ended(accepted) => {
+                        if accepted && root.drag-to != root.drag-from {
+                            root.pin-moved(root.drag-from, root.drag-to);
+                        }
+                        root.drag-from = -1;
+                    }
                 }
-                window-activated(window-index) => { root.window-activated(idx, window-index); }
-            }
 
-            // 1px vertical separator before Quayra Launcher button
-            Rectangle {
-                width: 9px;
-                background: transparent;
-
+                // 1px separator before the Launcher button
                 Rectangle {
-                    x: 4px;
-                    y: 11px;
-                    width: 1px;
-                    height: parent.height - 22px;
-                    background: ThemeTokens.dark-mode ? #ffffff45 : #25324a38;
-                }
-            }
+                    width: 9px;
+                    background: transparent;
 
-            DockIcon {
-                label: "Quayra Launcher";
-                initial: "Q";
-                icon: root.brand-icon;
-                has-icon: true;
-                box-size: root.icon-box-size;
-                strip-width: root.content-size;
-                activated => {
-                    root.toggle-launcher();
+                    Rectangle {
+                        x: 4px;
+                        y: parent.height - self.height - 14px;
+                        width: 1px;
+                        height: root.icon-box-size - 14px;
+                        background: ThemeTokens.dark-mode ? #ffffff45 : #25324a38;
+                    }
+                }
+
+                DockIcon {
+                    label: "Quayra Launcher";
+                    initial: "Q";
+                    icon: root.brand-icon;
+                    has-icon: true;
+                    is-app: false;
+                    box-size: root.icon-box-size;
+                    magnified-size: root.magnified-size;
+                    strip-width: root.content-size;
+                    pointer-pos: root.pointer-pos;
+                    rest-center: root.rest-center(root.items.length) + 12px;
+                    zoom: root.zoom;
+                    activated => { root.toggle-launcher(); }
+                    action(action) => { root.item-action(-1, action); }
                 }
             }
         }

@@ -4,13 +4,16 @@ use std::path::{Path, PathBuf};
 
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
     COINIT_APARTMENTTHREADED, STGM_READ,
 };
-use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+use windows::Win32::UI::Shell::{
+    BHID_EnumItems, IEnumShellItems, IShellItem, IShellLinkW, SHCreateItemFromParsingName,
+    ShellLink, SIGDN, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
+};
 
 use crate::os::traits::IndexedApp;
-use crate::os::windows::process::expand_windows_env;
+use crate::os::windows::process::{expand_windows_env, packaged_target};
 
 pub(super) struct ComGuard {
     should_uninit: bool,
@@ -69,7 +72,52 @@ pub fn scan_default_start_menus() -> Vec<IndexedApp> {
     if let Some(progdata) = std::env::var_os("PROGRAMDATA") {
         dirs.push(PathBuf::from(progdata).join("Microsoft\\Windows\\Start Menu\\Programs"));
     }
-    scan_shortcut_dirs(&dirs)
+    let mut apps = scan_shortcut_dirs(&dirs);
+    apps.extend(scan_packaged_apps().unwrap_or_default());
+    deduplicate_apps(apps)
+}
+
+fn shell_item_name(item: &IShellItem, kind: SIGDN) -> Option<String> {
+    let raw = unsafe { item.GetDisplayName(kind) }.ok()?;
+    let name = unsafe { raw.to_string() }.ok();
+    unsafe { CoTaskMemFree(Some(raw.0 as *const _)) };
+    name.filter(|name| !name.trim().is_empty())
+}
+
+/// Store apps have no `.lnk`; the shell lists them in its virtual Apps folder.
+fn scan_packaged_apps() -> windows::core::Result<Vec<IndexedApp>> {
+    let _com = ComGuard::init();
+    let mut apps = Vec::new();
+    let folder: IShellItem =
+        unsafe { SHCreateItemFromParsingName(windows::core::w!("shell:AppsFolder"), None) }?;
+    let items: IEnumShellItems = unsafe { folder.BindToHandler(None, &BHID_EnumItems) }?;
+    loop {
+        let mut slot = [None];
+        let mut fetched = 0;
+        let next = unsafe { items.Next(&mut slot, Some(&mut fetched)) };
+        let Some(item) = slot[0].take().filter(|_| next.is_ok() && fetched == 1) else {
+            break;
+        };
+        let (Some(name), Some(id)) = (
+            shell_item_name(&item, SIGDN_NORMALDISPLAY),
+            shell_item_name(&item, SIGDN_PARENTRELATIVEPARSING),
+        ) else {
+            continue;
+        };
+        // Only packaged apps carry `Package_hash!App`; the rest are covered by `.lnk` files.
+        if id.contains('!') {
+            let target = packaged_target(&id);
+            apps.push(IndexedApp {
+                name,
+                subtitle: "Aplikasi Windows".to_string(),
+                launch_path: target.clone(),
+                args: String::new(),
+                working_dir: String::new(),
+                icon_source: target,
+            });
+        }
+    }
+    Ok(apps)
 }
 
 pub fn scan_shortcut_dirs(dirs: &[PathBuf]) -> Vec<IndexedApp> {
@@ -244,5 +292,9 @@ mod tests {
             "Windows Start Menu scan should find installed shortcuts"
         );
         assert!(apps.iter().all(|a| !a.name.is_empty() && !a.launch_path.is_empty()));
+        assert!(
+            apps.iter().any(|a| a.launch_path.starts_with("shell:AppsFolder")),
+            "Store apps should be listed next to .lnk shortcuts"
+        );
     }
 }

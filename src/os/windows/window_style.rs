@@ -7,6 +7,7 @@ use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
     DWM_WINDOW_CORNER_PREFERENCE,
 };
+use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn, HRGN};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowLongPtrW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow,
     GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_SHOW,
@@ -64,6 +65,19 @@ pub fn set_window_bounds_topmost(hwnd: HWND, bounds: PhysicalRect, no_activate: 
             bounds.height,
             flags,
         );
+    }
+}
+
+/// Limits where the window receives the mouse; `None` restores the whole window.
+pub fn set_window_hit_region(hwnd: HWND, region: Option<PhysicalRect>) {
+    unsafe {
+        let region = region.map_or(HRGN::default(), |r| {
+            CreateRectRgn(r.x, r.y, r.x + r.width, r.y + r.height)
+        });
+        // The system owns the region after a successful call.
+        if SetWindowRgn(hwnd, region, true) == 0 && !region.is_invalid() {
+            let _ = DeleteObject(region);
+        }
     }
 }
 

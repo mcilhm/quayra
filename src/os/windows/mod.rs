@@ -11,7 +11,7 @@ pub mod single_instance;
 pub mod window_style;
 pub mod window_tasks;
 
-use crate::os::traits::{IndexedApp, PlatformServices, PowerAction, RgbaIcon};
+use crate::os::traits::{PlatformServices, PowerAction, RgbaIcon};
 use self::icons::{IconCache, LAUNCHER_ICON_CACHE_CAP};
 
 pub struct WindowsPlatform {
@@ -51,10 +51,6 @@ impl PlatformServices for WindowsPlatform {
 
     fn copy_clipboard_text(&self, text: &str) -> Result<(), String> {
         clipboard::set_clipboard_unicode_text(text)
-    }
-
-    fn scan_start_menu_apps(&self) -> Vec<IndexedApp> {
-        shortcuts::scan_default_start_menus()
     }
 
     fn load_icon(&mut self, source_path: &str, size_px: u32) -> Option<RgbaIcon> {

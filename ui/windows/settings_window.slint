@@ -94,7 +94,7 @@ export component SettingsWindow inherits Window {
             Text { text: name; color: ThemeTokens.text-primary; vertical-alignment: center; horizontal-stretch: 1; }
             slider := Slider {
                 width: 268px;
-                minimum: index == 0 ? 32 : 0;
+                minimum: index == 0 ? 24 : 0;
                 maximum: index == 0 ? 64 : 100;
                 step: 1;
                 value: index == 0 ? root.icon-size : root.edge-margin;

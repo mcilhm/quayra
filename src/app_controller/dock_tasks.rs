@@ -1,12 +1,15 @@
 use std::path::Path;
+use std::rc::Rc;
 
 use slint::{Model, ModelRc, SharedString};
 
+use crate::features::config::schema::PinConfig;
 use crate::os::traits::PlatformServices;
+use crate::os::windows::process::{aliased_app_id, packaged_app_id};
 use crate::os::windows::window_tasks::list_window_tasks;
-use crate::ui_bridge::dock_vm::compute_dock_logical_width;
+use crate::ui_bridge::dock_vm::sync_dock_items;
 use crate::ui_bridge::{extract_initial_glyph, rgba_icon_to_slint_image};
-use crate::DockItemData;
+use crate::{DockAction, DockItemData};
 
 use super::{AppController, WindowTask, WindowTaskId};
 
@@ -32,25 +35,21 @@ impl AppController {
             .take(pins.len())
             .collect();
         let mut groups = vec![Vec::new(); rows.len()];
-        let pin_keys: Vec<_> = pins
-            .iter()
-            .map(|pin| app_key(Path::new(&pin.target)))
-            .collect();
+        let pin_keys: Vec<_> = pins.iter().map(|pin| target_keys(&pin.target)).collect();
         let mut running_keys = Vec::new();
         let mut foreground = String::from("Desktop");
 
         for task in tasks.iter() {
-            let key = task.executable.as_deref().and_then(app_key);
-            let matching_pin = key
-                .as_ref()
-                .and_then(|key| pin_keys.iter().position(|pin| pin.as_ref() == Some(key)));
+            let keys = task_keys(task);
+            let matching_pin = pin_keys
+                .iter()
+                .position(|pin| pin.iter().any(|key| keys.contains(key)));
             let index = if let Some(index) = matching_pin {
                 index
             } else {
                 let identity = task
-                    .executable
-                    .as_deref()
-                    .map(|path| path.to_string_lossy().to_lowercase())
+                    .launch_target()
+                    .map(|target| target.to_lowercase())
                     .unwrap_or_else(|| task.id.process_id().to_string());
                 let group = running_keys
                     .iter()
@@ -69,12 +68,16 @@ impl AppController {
                     let icon = cached.or_else(|| {
                         let file = task.executable.as_deref().and_then(Path::to_str);
                         let icon = task
-                            .id
                             .icon()
                             .or_else(|| file.and_then(|path| domain.platform.load_icon(path, 48)));
                         icon.map(|icon| rgba_icon_to_slint_image(&icon))
                     });
-                    let name = application_name(task);
+                    let name = task
+                        .app_id
+                        .as_ref()
+                        .and_then(|_| task.launch_target())
+                        .and_then(|target| domain.launcher_state.app_name(&target))
+                        .map_or_else(|| application_name(task), str::to_string);
                     let index = rows.len();
                     rows.push(DockItemData {
                         initial: extract_initial_glyph(&name).into(),
@@ -96,7 +99,7 @@ impl AppController {
 
         for (row, group) in rows.iter_mut().zip(&mut groups) {
             if !row.has_icon {
-                if let Some(icon) = group.iter().find_map(|task| task.id.icon()) {
+                if let Some(icon) = group.iter().find_map(|task| task.icon()) {
                     row.icon = rgba_icon_to_slint_image(&icon);
                     row.has_icon = true;
                 }
@@ -117,12 +120,11 @@ impl AppController {
             .map(|group| group.iter().map(|task| task.id).collect())
             .collect::<Vec<Vec<WindowTaskId>>>();
         self.taskbar_window.set_foreground_app(foreground.into());
-        let width = compute_dock_logical_width(rows.len(), domain.config.dock.icon_size_px);
-        let width_changed = width != domain.dock_logical_width;
-        domain.dock_logical_width = width;
+        let count_changed = rows.len() != domain.dock_item_count;
+        domain.dock_item_count = rows.len();
         drop(domain);
-        self.dock_window.set_items(ModelRc::from(rows.as_slice()));
-        if width_changed {
+        sync_dock_items(&self.dock_window, rows);
+        if count_changed {
             self.reposition_dock();
         }
     }
@@ -134,22 +136,127 @@ impl AppController {
             .get(index)
             .and_then(|tasks| tasks.first())
             .copied();
-        if let Some(task) = task {
-            task.activate();
-            true
+        let Some(task) = task else {
+            return false;
+        };
+        if task.is_foreground() {
+            task.minimize();
         } else {
-            false
+            task.activate();
         }
+        true
+    }
+
+    pub(super) fn run_dock_action(self: &Rc<Self>, index: i32, action: DockAction) {
+        match action {
+            DockAction::OpenNew => self.launch_dock_item(index as usize),
+            DockAction::TogglePin => self.toggle_pin(index as usize),
+            DockAction::CloseWindows => {
+                let group = self.dock_task_groups.borrow().get(index as usize).cloned();
+                for task in group.into_iter().flatten() {
+                    task.close();
+                }
+            }
+            DockAction::OpenSettings => self.show_settings(),
+            DockAction::Quit => {
+                let _ = slint::quit_event_loop();
+            }
+        }
+    }
+
+    pub(super) fn launch_dock_item(self: &Rc<Self>, index: usize) {
+        let result = {
+            let domain = self.domain.borrow();
+            if index < domain.dock_model.pins().len() {
+                domain.dock_model.launch_pin(index, &domain.platform)
+            } else if let Some((_, target)) = self.running_app(index) {
+                domain.platform.launch_target(&target, "", "")
+            } else {
+                Ok(())
+            }
+        };
+        if let Err(error) = result {
+            self.domain
+                .borrow_mut()
+                .launcher_state
+                .set_banner(Some(error));
+            self.show_launcher();
+        }
+    }
+
+    /// Name and launch target of an unpinned running app shown at `index`.
+    fn running_app(&self, index: usize) -> Option<(String, String)> {
+        let name = self.dock_window.get_items().row_data(index)?.name;
+        let groups = self.dock_task_groups.borrow();
+        let id = groups.get(index)?.first()?;
+        let tasks = self.window_tasks.borrow();
+        let task = tasks.iter().find(|task| task.id == *id)?;
+        Some((name.to_string(), task.launch_target()?))
+    }
+
+    fn toggle_pin(self: &Rc<Self>, index: usize) {
+        let pinned = self.domain.borrow().config.dock.pins.get(index).cloned();
+        if let Some(pin) = pinned {
+            self.update_settings(|config| config.dock.pins.retain(|other| *other != pin));
+        } else if let Some((name, target)) = self.running_app(index) {
+            // Some installers put the version in the path, so keep the Start Menu entry as backup.
+            let fallback_target = self
+                .domain
+                .borrow()
+                .launcher_state
+                .app_target(&name)
+                .filter(|other| *other != target)
+                .map(str::to_string);
+            self.update_settings(|config| {
+                config.dock.pins.push(PinConfig {
+                    name,
+                    target,
+                    fallback_target,
+                    args: String::new(),
+                    working_dir: String::new(),
+                })
+            });
+        }
+    }
+
+    pub(super) fn move_pin(self: &Rc<Self>, from: usize, to: usize) {
+        let Some(pin) = self.domain.borrow().config.dock.pins.get(from).cloned() else {
+            return;
+        };
+        self.update_settings(|config| {
+            let pins = &mut config.dock.pins;
+            // Locate by value: the file may have been edited since it was loaded.
+            if let Some(from) = pins.iter().position(|other| *other == pin) {
+                let pin = pins.remove(from);
+                pins.insert(to.min(pins.len()), pin);
+            }
+        });
     }
 }
 
-fn app_key(path: &Path) -> Option<String> {
-    let name = path.file_stem()?.to_str()?.to_lowercase();
-    Some(match name.as_str() {
-        "wt" => "windowsterminal".to_string(),
-        "calc" => "calculatorapp".to_string(),
-        _ => name,
-    })
+/// Lowercase identities a pin answers to: its packaged app id and its executable name.
+fn target_keys(target: &str) -> Vec<String> {
+    if let Some(id) = packaged_app_id(target) {
+        return vec![id.to_lowercase()];
+    }
+    aliased_app_id(target)
+        .map(str::to_lowercase)
+        .into_iter()
+        .chain(executable_key(Path::new(target)))
+        .collect()
+}
+
+fn task_keys(task: &WindowTask) -> Vec<String> {
+    task.app_id
+        .as_ref()
+        .map(|id| id.to_lowercase())
+        .into_iter()
+        .chain(task.executable.as_deref().and_then(executable_key))
+        .collect()
+}
+
+fn executable_key(path: &Path) -> Option<String> {
+    Some(path.file_stem()?.to_str()?.to_lowercase())
 }
 
 fn application_name(task: &WindowTask) -> String {
@@ -161,11 +268,8 @@ fn application_name(task: &WindowTask) -> String {
     else {
         return task.title.clone();
     };
-    match name.to_ascii_lowercase().as_str() {
-        "whatsapp.root" => return "WhatsApp".into(),
-        "taskmgr" => return "Task Manager".into(),
-        "windowsterminal" => return "Windows Terminal".into(),
-        _ => {}
+    if name.eq_ignore_ascii_case("taskmgr") {
+        return "Task Manager".into();
     }
     let mut chars = name.chars();
     let Some(first) = chars.next() else {

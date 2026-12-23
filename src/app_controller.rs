@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use slint::winit_030::{winit, WinitWindowAccessor};
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
@@ -10,7 +10,6 @@ use crate::features::config::schema::AppConfig;
 use crate::features::config::{load_or_init_config_at, resolve_config_path, save_config_at};
 use crate::features::dock::DockModel;
 use crate::features::launcher::{LauncherEffect, LauncherState};
-use crate::os::traits::PlatformServices;
 use crate::os::windows::hotkey::{register_global_hotkey, HotkeyGuard};
 use crate::os::windows::hwnd::extract_hwnd;
 use crate::os::windows::monitor::{
@@ -18,14 +17,17 @@ use crate::os::windows::monitor::{
     primary_monitor_metrics, PhysicalRect,
 };
 use crate::os::windows::shell_events::{ShellEvent, ShellEventReceiver};
+use crate::os::windows::shortcuts::scan_default_start_menus;
 use crate::os::windows::window_style::{
     apply_dock_window_style, apply_launcher_window_style, attach_brand_window_icon,
-    focus_launcher_window, set_window_bounds_topmost,
+    focus_launcher_window, set_window_bounds_topmost, set_window_hit_region,
 };
 use crate::os::windows::window_tasks::{clock_until_next_minute, WindowTask, WindowTaskId};
 use crate::os::windows::WindowsPlatform;
 use crate::ui_bridge::brand_slint_image_for_theme;
-use crate::ui_bridge::dock_vm::{apply_dock_view_state, dock_logical_height};
+use crate::ui_bridge::dock_vm::{
+    apply_dock_view_state, dock_full_width, dock_logical_height, dock_rest_width, dock_strip_height,
+};
 use crate::ui_bridge::launcher_vm::{
     sync_launcher_rows, LAUNCHER_LOGICAL_HEIGHT, LAUNCHER_LOGICAL_WIDTH,
 };
@@ -36,6 +38,9 @@ use crate::{
 mod dock_tasks;
 mod settings;
 
+/// Newly installed apps show up the next time the Launcher opens after this long.
+const APP_SCAN_MAX_AGE: Duration = Duration::from_secs(300);
+
 struct RuntimeDomain {
     config: AppConfig,
     config_path: PathBuf,
@@ -43,7 +48,7 @@ struct RuntimeDomain {
     launcher_state: LauncherState,
     platform: WindowsPlatform,
     brand_icon: slint::Image,
-    dock_logical_width: u32,
+    dock_item_count: usize,
 }
 
 pub struct AppController {
@@ -54,12 +59,14 @@ pub struct AppController {
     dock_task_groups: RefCell<Vec<Vec<WindowTaskId>>>,
     window_tasks: RefCell<Vec<WindowTask>>,
     window_tasks_refresh_pending: Cell<bool>,
+    dock_hovered: Cell<bool>,
     taskbar_visible: Cell<bool>,
     taskbar_clock: Timer,
     launcher_window: LauncherWindow,
     launcher_rows_model: Rc<VecModel<LauncherRowData>>,
     hotkey_guard: RefCell<Option<HotkeyGuard>>,
     _shell_receiver: RefCell<Option<ShellEventReceiver>>,
+    last_app_scan: Cell<Instant>,
     launcher_visible: Cell<bool>,
     launcher_styled: Cell<bool>,
     fullscreen_active: Cell<bool>,
@@ -76,10 +83,9 @@ impl AppController {
         let outcome = load_or_init_config_at(&config_path);
 
         let mut platform = WindowsPlatform::new();
-        let indexed_apps = platform.scan_start_menu_apps();
         let dock_model = DockModel::from_config(&outcome.config.dock.pins, &platform);
         let mut launcher_state =
-            LauncherState::new(indexed_apps, outcome.config.launcher.max_results);
+            LauncherState::new(Vec::new(), outcome.config.launcher.max_results);
         if let Some(warn) = &outcome.warning {
             launcher_state.set_banner(Some(warn.clone()));
         }
@@ -105,10 +111,11 @@ impl AppController {
             .global::<ThemeTokens>()
             .set_dark_mode(theme.is_dark());
 
-        let dock_logical_width = apply_dock_view_state(
+        let dock_item_count = dock_model.pins().len();
+        apply_dock_view_state(
             &dock_window,
             &dock_model,
-            outcome.config.dock.icon_size_px,
+            &outcome.config.dock,
             brand_icon.clone(),
             &mut platform,
         );
@@ -121,7 +128,7 @@ impl AppController {
                 launcher_state,
                 platform,
                 brand_icon,
-                dock_logical_width,
+                dock_item_count,
             }),
             dock_window,
             taskbar_window,
@@ -129,17 +136,23 @@ impl AppController {
             dock_task_groups: RefCell::new(Vec::new()),
             window_tasks: RefCell::new(Vec::new()),
             window_tasks_refresh_pending: Cell::new(false),
+            dock_hovered: Cell::new(false),
             taskbar_visible: Cell::new(false),
             taskbar_clock: Timer::default(),
             launcher_window,
             launcher_rows_model,
             hotkey_guard: RefCell::new(None),
             _shell_receiver: RefCell::new(None),
+            last_app_scan: Cell::new(Instant::now()),
             launcher_visible: Cell::new(false),
             launcher_styled: Cell::new(false),
             fullscreen_active: Cell::new(false),
         });
 
+        UI_THREAD_CONTROLLER.with(|slot| {
+            *slot.borrow_mut() = Some(Rc::downgrade(&controller));
+        });
+        controller.rescan_apps();
         controller.wire_dock_callbacks();
         controller.wire_settings_callbacks();
         controller.sync_settings_view();
@@ -188,34 +201,80 @@ impl AppController {
         Ok(())
     }
 
+    /// Reapplies pins and sizes from the config to the Dock window.
+    fn rebuild_dock(&self) {
+        {
+            let mut dom = self.domain.borrow_mut();
+            let dom = &mut *dom;
+            dom.dock_model = DockModel::from_config(&dom.config.dock.pins, &dom.platform);
+            dom.dock_item_count = dom.dock_model.pins().len();
+            apply_dock_view_state(
+                &self.dock_window,
+                &dom.dock_model,
+                &dom.config.dock,
+                dom.brand_icon.clone(),
+                &mut dom.platform,
+            );
+        }
+        self.dock_task_groups.borrow_mut().clear();
+        self.refresh_dock_tasks();
+        self.reposition_dock();
+    }
+
     fn reposition_dock(&self) {
-        let (logical_w, margin_bottom, respect_work_area) = {
-            let dom = self.domain.borrow();
-            (
-                dom.dock_logical_width,
-                dom.config.dock.margin_bottom_px,
-                dom.config.dock.respect_taskbar_work_area,
-            )
-        };
+        let dom = self.domain.borrow();
+        let dock = &dom.config.dock;
         let metrics = primary_monitor_metrics();
-        let available = if respect_work_area {
+        let available = if dock.respect_taskbar_work_area {
             metrics.work_rect
         } else {
             metrics.monitor_rect
         };
         let max_width = (f64::from(available.width) / metrics.scale_factor).floor() as u32;
-        let visible_width = logical_w.min(max_width.saturating_sub(16));
-        self.dock_window.set_content_size(logical_w as f32);
+        let full_width = dock_full_width(dom.dock_item_count, dock);
+        let visible_width = full_width.min(max_width.saturating_sub(16));
+        self.dock_window
+            .set_rest_width(dock_rest_width(dom.dock_item_count, dock) as f32);
+        self.dock_window.set_content_size(full_width as f32);
         self.dock_window.set_window_width(visible_width as f32);
         let bounds = compute_dock_bounds(
             &metrics,
             visible_width,
-            dock_logical_height(self.domain.borrow().config.dock.icon_size_px),
-            margin_bottom,
-            respect_work_area,
+            dock_logical_height(dock),
+            dock.margin_bottom_px,
+            dock.respect_taskbar_work_area,
         );
         let bounds = avoid_desktop_panels(bounds, available, metrics.scale_factor, false);
         position_passive_window(self.dock_window.window(), bounds);
+        drop(dom);
+        self.update_dock_hit_region();
+    }
+
+    /// The headroom above the strip only takes the mouse while the Dock is hovered.
+    fn update_dock_hit_region(&self) {
+        let Some(hwnd) = extract_hwnd(self.dock_window.window()) else {
+            return;
+        };
+        if self.dock_hovered.get() {
+            set_window_hit_region(hwnd, None);
+            return;
+        }
+        let dom = self.domain.borrow();
+        let scale = primary_monitor_metrics().scale_factor;
+        let px = |logical: f32| (f64::from(logical) * scale).round() as i32;
+        let window_width = self.dock_window.get_window_width();
+        let width = self.dock_window.get_rest_width().min(window_width);
+        let height = dock_logical_height(&dom.config.dock) as f32;
+        let strip = dock_strip_height(&dom.config.dock) as f32;
+        set_window_hit_region(
+            hwnd,
+            Some(PhysicalRect {
+                x: px((window_width - width) / 2.0),
+                y: px(height - strip),
+                width: px(width),
+                height: px(strip),
+            }),
+        );
     }
 
     fn reposition_taskbar(&self) {
@@ -333,19 +392,8 @@ impl AppController {
         *self.hotkey_guard.borrow_mut() = None;
 
         let hotkey_spec = self.domain.borrow().config.general.hotkey.clone();
-        UI_THREAD_CONTROLLER.with(|slot| {
-            *slot.borrow_mut() = Some(Rc::downgrade(self));
-        });
-
-        match register_global_hotkey(&hotkey_spec, move || {
-            let _ = slint::invoke_from_event_loop(|| {
-                UI_THREAD_CONTROLLER.with(|slot| {
-                    let maybe_ctrl = slot.borrow().as_ref().and_then(|w| w.upgrade());
-                    if let Some(ctrl) = maybe_ctrl {
-                        ctrl.toggle_launcher();
-                    }
-                });
-            });
+        match register_global_hotkey(&hotkey_spec, || {
+            on_ui_thread(|ctrl| ctrl.toggle_launcher());
         }) {
             Ok(guard) => {
                 *self.hotkey_guard.borrow_mut() = Some(guard);
@@ -356,25 +404,48 @@ impl AppController {
     }
 
     fn wire_dock_callbacks(self: &Rc<Self>) {
-        let weak_pin = Rc::downgrade(self);
-        self.dock_window.on_pin_activated(move |idx| {
-            let Some(ctrl) = weak_pin.upgrade() else {
-                return;
-            };
-            if ctrl.activate_running_dock_item(idx as usize) {
-                return;
+        let weak = Rc::downgrade(self);
+        self.dock_window.on_pin_activated(move |index| {
+            if let Some(ctrl) = weak.upgrade() {
+                if !ctrl.activate_running_dock_item(index as usize) {
+                    ctrl.launch_dock_item(index as usize);
+                }
             }
-            let launch_res = {
-                let dom = ctrl.domain.borrow();
-                dom.dock_model.launch_pin(idx as usize, &dom.platform)
-            };
-            if let Err(err) = launch_res {
-                ctrl.domain
-                    .borrow_mut()
-                    .launcher_state
-                    .set_banner(Some(err));
-                ctrl.refresh_launcher_view();
-                ctrl.show_launcher();
+        });
+
+        let weak = Rc::downgrade(self);
+        self.dock_window.on_item_action(move |index, action| {
+            if let Some(ctrl) = weak.upgrade() {
+                ctrl.run_dock_action(index, action);
+            }
+        });
+
+        let weak = Rc::downgrade(self);
+        self.dock_window.on_pin_moved(move |from, to| {
+            // Rebuilding the row that is still handling the drop has to wait for the event to end.
+            let weak = weak.clone();
+            Timer::single_shot(Duration::ZERO, move || {
+                if let Some(ctrl) = weak.upgrade() {
+                    ctrl.move_pin(from as usize, to as usize);
+                }
+            });
+        });
+
+        let weak = Rc::downgrade(self);
+        self.dock_window.on_hover_changed(move |hovered| {
+            if let Some(ctrl) = weak.upgrade() {
+                ctrl.dock_hovered.set(hovered);
+                if hovered {
+                    ctrl.update_dock_hit_region();
+                } else {
+                    // Let the icons shrink back before the headroom stops being drawn.
+                    let weak = weak.clone();
+                    Timer::single_shot(Duration::from_millis(160), move || {
+                        if let Some(ctrl) = weak.upgrade() {
+                            ctrl.update_dock_hit_region();
+                        }
+                    });
+                }
             }
         });
 
@@ -488,7 +559,27 @@ impl AppController {
         }
     }
 
+    /// Refreshes the app index on a worker thread: resolving shortcuts can take seconds.
+    fn rescan_apps(&self) {
+        self.last_app_scan.set(Instant::now());
+        std::thread::spawn(|| {
+            let apps = scan_default_start_menus();
+            on_ui_thread(move |ctrl| {
+                {
+                    let mut dom = ctrl.domain.borrow_mut();
+                    let max_results = dom.config.launcher.max_results;
+                    dom.launcher_state.replace_index(apps, max_results);
+                }
+                ctrl.refresh_launcher_view();
+                ctrl.refresh_dock_tasks();
+            });
+        });
+    }
+
     fn show_launcher(self: &Rc<Self>) {
+        if self.last_app_scan.get().elapsed() > APP_SCAN_MAX_AGE {
+            self.rescan_apps();
+        }
         self.launcher_visible.set(true);
         self.refresh_launcher_view();
 
@@ -510,24 +601,18 @@ impl AppController {
                 .window()
                 .on_winit_window_event(move |_winit_win, event| {
                     if let winit::event::WindowEvent::Focused(false) = event {
-                        let _ = slint::invoke_from_event_loop(|| {
-                            UI_THREAD_CONTROLLER.with(|slot| {
-                                let Some(ctrl) = slot.borrow().as_ref().and_then(|w| w.upgrade())
-                                else {
-                                    return;
-                                };
-                                if !ctrl.launcher_visible.get() {
-                                    return;
-                                }
-                                let lost_focus = ctrl
-                                    .launcher_window
-                                    .window()
-                                    .with_winit_window(|w| !w.has_focus())
-                                    .unwrap_or(true);
-                                if lost_focus {
-                                    ctrl.hide_launcher();
-                                }
-                            });
+                        on_ui_thread(|ctrl| {
+                            if !ctrl.launcher_visible.get() {
+                                return;
+                            }
+                            let lost_focus = ctrl
+                                .launcher_window
+                                .window()
+                                .with_winit_window(|w| !w.has_focus())
+                                .unwrap_or(true);
+                            if lost_focus {
+                                ctrl.hide_launcher();
+                            }
                         });
                     }
                     slint::winit_030::EventResult::Propagate
@@ -637,24 +722,12 @@ impl AppController {
 
         {
             let mut dom = self.domain.borrow_mut();
-            let apps = dom.platform.scan_start_menu_apps();
-            let dock_model = DockModel::from_config(&outcome.config.dock.pins, &dom.platform);
-            let max_res = outcome.config.launcher.max_results;
-            let icon_px = outcome.config.dock.icon_size_px;
-
-            dom.dock_logical_width = apply_dock_view_state(
-                &self.dock_window,
-                &dock_model,
-                icon_px,
-                new_brand.clone(),
-                &mut dom.platform,
-            );
-            dom.dock_model = dock_model;
             dom.config = outcome.config;
             dom.brand_icon = new_brand.clone();
-            dom.launcher_state.replace_index(apps, max_res);
             dom.launcher_state.set_banner(outcome.warning);
         }
+
+        self.rescan_apps();
 
         let is_dark = new_theme.is_dark();
         self.dock_window
@@ -664,8 +737,7 @@ impl AppController {
             .global::<ThemeTokens>()
             .set_dark_mode(is_dark);
         self.sync_settings_view();
-        self.dock_task_groups.borrow_mut().clear();
-        self.refresh_dock_tasks();
+        self.rebuild_dock();
         self.launcher_window
             .global::<ThemeTokens>()
             .set_dark_mode(is_dark);
@@ -711,6 +783,17 @@ fn position_passive_window(window: &slint::Window, bounds: PhysicalRect) {
             bounds.height as u32,
         ));
     }
+}
+
+/// Runs `action` on the UI thread; safe to call from hotkey, shell, and worker threads.
+fn on_ui_thread(action: impl FnOnce(&Rc<AppController>) + Send + 'static) {
+    let _ = slint::invoke_from_event_loop(move || {
+        let ctrl =
+            UI_THREAD_CONTROLLER.with(|slot| slot.borrow().as_ref().and_then(|weak| weak.upgrade()));
+        if let Some(ctrl) = ctrl {
+            action(&ctrl);
+        }
+    });
 }
 
 thread_local! {

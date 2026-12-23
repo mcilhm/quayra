@@ -57,6 +57,8 @@ pub struct DockConfig {
     pub respect_taskbar_work_area: bool,
     pub hide_on_fullscreen: bool,
     pub show_running_indicators: bool,
+    pub magnification: bool,
+    pub magnified_size_px: u32,
     pub pins: Vec<PinConfig>,
 }
 
@@ -95,6 +97,25 @@ pub enum TaskbarItem {
     Clock,
 }
 
+impl DockConfig {
+    pub const MIN_ICON_PX: u32 = 24;
+    pub const MAX_ICON_PX: u32 = 64;
+
+    pub fn icon_size(&self) -> u32 {
+        self.icon_size_px
+            .clamp(Self::MIN_ICON_PX, Self::MAX_ICON_PX)
+    }
+
+    /// Icon size under the pointer; equals `icon_size` when magnification is off.
+    pub fn magnified_size(&self) -> u32 {
+        if self.magnification {
+            self.magnified_size_px.clamp(self.icon_size(), 96)
+        } else {
+            self.icon_size()
+        }
+    }
+}
+
 impl Default for DockConfig {
     fn default() -> Self {
         Self {
@@ -103,6 +124,8 @@ impl Default for DockConfig {
             respect_taskbar_work_area: true,
             hide_on_fullscreen: true,
             show_running_indicators: true,
+            magnification: true,
+            magnified_size_px: 60,
             pins: vec![
                 PinConfig {
                     name: "File Explorer".to_string(),

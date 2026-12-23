@@ -68,6 +68,24 @@ impl LauncherState {
         self.rebuild_rows();
     }
 
+    /// Display name of an indexed app, looked up by its launch target.
+    pub fn app_name(&self, target: &str) -> Option<&str> {
+        self.engine
+            .apps()
+            .iter()
+            .find(|app| app.launch_path.eq_ignore_ascii_case(target))
+            .map(|app| app.name.as_str())
+    }
+
+    /// Launch target of the indexed app with this display name.
+    pub fn app_target(&self, name: &str) -> Option<&str> {
+        self.engine
+            .apps()
+            .iter()
+            .find(|app| app.name.eq_ignore_ascii_case(name))
+            .map(|app| app.launch_path.as_str())
+    }
+
     pub fn set_banner(&mut self, warning: Option<String>) {
         self.banner = warning;
     }
@@ -313,10 +331,6 @@ mod tests {
         fn copy_clipboard_text(&self, text: &str) -> Result<(), String> {
             *self.clipboard.borrow_mut() = Some(text.to_string());
             Ok(())
-        }
-
-        fn scan_start_menu_apps(&self) -> Vec<IndexedApp> {
-            Vec::new()
         }
 
         fn load_icon(&mut self, _source_path: &str, _size_px: u32) -> Option<RgbaIcon> {

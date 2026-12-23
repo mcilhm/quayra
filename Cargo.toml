@@ -11,7 +11,7 @@ slint = { version = "~1.19", default-features = false, features = [
     "compat-1-2",
     "backend-winit",
     "unstable-winit-030",
-    "renderer-femtovg-wgpu",
+    "renderer-software",
 ] }
 global-hotkey = "0.11"
 nucleo-matcher = "0.3"
@@ -24,6 +24,7 @@ windows = { version = "0.58", features = [
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Security",
+    "Win32_Storage_EnhancedStorage",
     "Win32_Storage_FileSystem",
     "Win32_Storage_Packaging_Appx",
     "Win32_System_Com",
@@ -39,6 +40,7 @@ windows = { version = "0.58", features = [
     "Win32_UI_HiDpi",
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",
+    "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
@@ -53,3 +55,10 @@ lto = true
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# The CPU renderer is the hot path of every animation; the rest stays optimized for size.
+[profile.release.package.i-slint-renderer-software]
+opt-level = 3
+
+[profile.dev]
+debug = "line-tables-only"

@@ -1,28 +1,47 @@
 import { ThemeTokens } from "../theme/tokens.slint";
 
+export enum DockAction { open-new, toggle-pin, close-windows, open-settings, quit }
+
 export component DockIcon inherits Rectangle {
     in property <string> label;
     in property <string> initial;
     in property <image> icon;
     in property <bool> has-icon: false;
     in property <length> box-size: 44px;
+    in property <length> magnified-size: self.box-size;
+    in property <bool> is-app: true;
+    in property <bool> pinned;
     in property <bool> running;
     in property <bool> active;
     in property <[string]> windows;
+    in property <length> strip-width;
+
+    // Magnification: `pointer-pos` and `rest-center` share the coordinates of the unmagnified strip,
+    // so the size never depends on the layout it changes.
+    in property <length> pointer-pos;
+    in property <length> rest-center;
+    in property <float> zoom;
+    // Horizontal displacement while pins are being reordered.
+    in property <length> shift;
 
     callback activated();
     callback window-activated(int);
+    callback action(DockAction);
+    callback drag-moved();
+    callback drag-ended(bool);
 
-    in property <length> strip-width;
-    width: root.box-size + 4px;
-    height: root.box-size + 8px;
+    private property <bool> dragging;
+    private property <float> closeness: cos(min(1, abs((root.pointer-pos - root.rest-center) / ((root.box-size + 7px) * 2.5))) * 90deg);
+    private property <length> size: root.box-size + (root.magnified-size - root.box-size) * root.zoom * root.closeness * root.closeness;
+    private property <bool> lift: root.magnified-size == root.box-size && ta.has-hover;
+
+    width: root.size + 4px;
     background: transparent;
 
-    // Tooltip pill shown above icon on hover
     Rectangle {
-        visible: ta.has-hover;
+        visible: ta.has-hover && !root.dragging;
         x: clamp((parent.width - self.width) / 2, 4px - root.x, root.strip-width - root.x - self.width - 4px);
-        y: -40px;
+        y: tile.y - 30px;
         width: min(tip-text.preferred-width + 18px, root.strip-width - 8px, 240px);
         height: 24px;
         border-radius: ThemeTokens.radius-badge;
@@ -42,31 +61,30 @@ export component DockIcon inherits Rectangle {
     }
 
     tile := Rectangle {
-        x: (parent.width - self.width) / 2;
-        y: ta.pressed ? 2px : ta.has-hover ? -7px : 3px;
-        width: root.box-size;
-        height: root.box-size;
+        x: (parent.width - self.width) / 2 + root.shift;
+        y: parent.height - 5px - self.height - (root.lift ? 6px : 0px) + (ta.pressed ? 2px : 0px);
+        width: root.size;
+        height: root.size;
         border-radius: ThemeTokens.radius-item;
         background: ta.pressed ? ThemeTokens.surface-hover : transparent;
+        opacity: root.dragging ? 0.8 : 1;
         animate y { duration: ThemeTokens.hover-duration; easing: ease-out; }
         animate background { duration: ThemeTokens.hover-duration; }
 
         if root.has-icon : Image {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            width: ta.has-hover ? root.box-size + 2px : root.box-size - 6px;
-            height: ta.has-hover ? root.box-size + 2px : root.box-size - 6px;
+            x: 3px;
+            y: 3px;
+            width: parent.width - 6px;
+            height: parent.height - 6px;
             source: root.icon;
             image-fit: contain;
-            animate width { duration: ThemeTokens.hover-duration; easing: ease-out; }
-            animate height { duration: ThemeTokens.hover-duration; easing: ease-out; }
         }
 
         if !root.has-icon : Rectangle {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            width: root.box-size - 12px;
-            height: root.box-size - 12px;
+            x: 6px;
+            y: 6px;
+            width: parent.width - 12px;
+            height: parent.height - 12px;
             border-radius: 8px;
             background: @linear-gradient(150deg, #6584ba, #344977);
             border-width: 1px;
@@ -83,9 +101,9 @@ export component DockIcon inherits Rectangle {
         }
     }
 
-    // Subtle bottom hover indicator
+    // Running indicator
     Rectangle {
-        x: (parent.width - self.width) / 2;
+        x: (parent.width - self.width) / 2 + root.shift;
         y: parent.height - 3px;
         width: root.active ? 14px : root.running ? 4px : 0px;
         height: 4px;
@@ -95,14 +113,55 @@ export component DockIcon inherits Rectangle {
     }
 
     ContextMenuArea {
+        y: parent.height - self.height;
+        height: root.size + 8px;
+
         ta := TouchArea {
             mouse-cursor: pointer;
-            clicked => { root.activated(); }
+            accessible-role: button;
+            accessible-label: root.label;
+            accessible-action-default => { root.activated(); }
+            clicked => {
+                if !root.dragging { root.activated(); }
+            }
+            moved => {
+                if root.pinned && (root.dragging || abs(self.mouse-x - self.pressed-x) > 8px) {
+                    root.dragging = true;
+                    root.drag-moved();
+                }
+            }
+            pointer-event(event) => {
+                if root.dragging && (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                    root.dragging = false;
+                    root.drag-ended(event.kind == PointerEventKind.up);
+                }
+            }
         }
         Menu {
             for window-title[index] in root.windows : MenuItem {
                 title: window-title;
                 activated => { root.window-activated(index); }
+            }
+            if root.windows.length > 0 : MenuSeparator { }
+            if root.is-app : MenuItem {
+                title: root.windows.length > 0 ? "Buka jendela baru" : "Buka";
+                activated => { root.action(DockAction.open-new); }
+            }
+            if root.is-app : MenuItem {
+                title: root.pinned ? "Lepas pin dari Dock" : "Pin ke Dock";
+                activated => { root.action(DockAction.toggle-pin); }
+            }
+            if root.windows.length > 0 : MenuItem {
+                title: root.windows.length > 1 ? "Tutup semua jendela" : "Tutup jendela";
+                activated => { root.action(DockAction.close-windows); }
+            }
+            if !root.is-app : MenuItem {
+                title: "Pengaturan Quayra";
+                activated => { root.action(DockAction.open-settings); }
+            }
+            if !root.is-app : MenuItem {
+                title: "Keluar dari Quayra";
+                activated => { root.action(DockAction.quit); }
             }
         }
     }

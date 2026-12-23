@@ -81,6 +81,16 @@ mod tests {
         assert_eq!(ui_row.initial.as_str(), "=");
         assert!(!ui_row.has_icon);
 
-        assert!(dock_vm::compute_dock_logical_width(4, 44) >= 280);
+        let mut dock = crate::features::config::schema::DockConfig::default();
+        assert_eq!(dock_vm::dock_rest_width(4, &dock), 32 + 5 * 48 + 9 + 5 * 3);
+        assert_eq!(
+            dock_vm::dock_full_width(4, &dock),
+            dock_vm::dock_rest_width(4, &dock) + 40
+        );
+        dock.magnification = false;
+        assert_eq!(
+            dock_vm::dock_full_width(4, &dock),
+            dock_vm::dock_rest_width(4, &dock)
+        );
     }
 }

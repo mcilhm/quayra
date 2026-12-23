@@ -5,6 +5,31 @@ use windows::core::PCWSTR;
 use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SHELLEXECUTEINFOW};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
+const APPS_FOLDER: &str = r"shell:AppsFolder\";
+
+/// Launch target for a packaged (Store) app, e.g. `shell:AppsFolder\Pkg_hash!App`.
+pub fn packaged_target(app_id: &str) -> String {
+    format!("{APPS_FOLDER}{app_id}")
+}
+
+pub fn packaged_app_id(target: &str) -> Option<&str> {
+    let prefix = target.get(..APPS_FOLDER.len())?;
+    prefix
+        .eq_ignore_ascii_case(APPS_FOLDER)
+        .then(|| &target[APPS_FOLDER.len()..])
+}
+
+/// Windows ships these commands as aliases of packaged apps.
+pub fn aliased_app_id(target: &str) -> Option<&'static str> {
+    let name = Path::new(target).file_name()?.to_str()?;
+    Some(match name.to_ascii_lowercase().as_str() {
+        "wt.exe" | "windowsterminal.exe" => "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App",
+        "calc.exe" | "calculatorapp.exe" => "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App",
+        "notepad.exe" => "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App",
+        _ => return None,
+    })
+}
+
 pub fn expand_windows_env(input: &str) -> String {
     let mut result = String::with_capacity(input.len());
     let chars: Vec<char> = input.chars().collect();
@@ -64,7 +89,7 @@ pub fn resolve_command_on_path(target: &str) -> Option<String> {
 
 pub fn check_executable_exists(target: &str) -> bool {
     let expanded = expand_windows_env(target);
-    resolve_command_on_path(&expanded).is_some()
+    packaged_app_id(&expanded).is_some() || resolve_command_on_path(&expanded).is_some()
 }
 
 pub fn shell_execute_detached(target: &str, args: &str, working_dir: &str) -> Result<(), String> {
@@ -135,5 +160,14 @@ mod tests {
         assert!(!check_executable_exists(
             "definitely_nonexistent_quayra_binary_12345.exe"
         ));
+    }
+
+    #[test]
+    fn packaged_targets_roundtrip_and_ignore_plain_paths() {
+        let target = packaged_target("Pkg_hash!App");
+        assert_eq!(packaged_app_id(&target), Some("Pkg_hash!App"));
+        assert!(check_executable_exists(&target));
+        assert_eq!(packaged_app_id("C:\\Windows\\explorer.exe"), None);
+        assert_eq!(packaged_app_id("é"), None);
     }
 }

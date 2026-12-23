@@ -21,7 +21,7 @@ impl AppController {
         let weak = Rc::downgrade(self);
         self.settings_window.on_size_edited(move |size| {
             if let Some(ctrl) = weak.upgrade() {
-                ctrl.update_settings(|config| config.dock.icon_size_px = size.clamp(32, 64) as u32);
+                ctrl.update_settings(|config| config.dock.icon_size_px = size.max(0) as u32);
             }
         });
         let weak = Rc::downgrade(self);
@@ -113,7 +113,7 @@ impl AppController {
             .set_items(ModelRc::from(rows.as_slice()));
         self.settings_window.set_taskbar_enabled(bar.enabled);
         self.settings_window
-            .set_icon_size(domain.config.dock.icon_size_px.clamp(32, 64) as i32);
+            .set_icon_size(domain.config.dock.icon_size() as i32);
         self.settings_window
             .set_edge_margin(domain.config.dock.margin_bottom_px);
         self.settings_window
@@ -148,7 +148,7 @@ impl AppController {
         }
     }
 
-    fn update_settings(self: &Rc<Self>, edit: impl FnOnce(&mut AppConfig)) {
+    pub(super) fn update_settings(self: &Rc<Self>, edit: impl FnOnce(&mut AppConfig)) {
         let path = self.domain.borrow().config_path.clone();
         let mut outcome = load_or_init_config_at(&path);
         let saved = match outcome.warning {
@@ -164,17 +164,11 @@ impl AppController {
                 {
                     let mut domain = self.domain.borrow_mut();
                     domain.config.taskbar = outcome.config.taskbar;
-                    domain.config.dock.icon_size_px = outcome.config.dock.icon_size_px;
-                    domain.config.dock.margin_bottom_px = outcome.config.dock.margin_bottom_px;
-                    self.dock_window
-                        .set_icon_box_size(domain.config.dock.icon_size_px.clamp(32, 64) as f32);
-                    domain.config.dock.show_running_indicators =
-                        outcome.config.dock.show_running_indicators;
+                    domain.config.dock = outcome.config.dock;
                 }
                 self.sync_settings_view();
                 self.update_taskbar_visibility();
-                self.refresh_dock_tasks();
-                self.reposition_dock();
+                self.rebuild_dock();
                 self.settings_window
                     .set_feedback("Perubahan tersimpan".into());
             }

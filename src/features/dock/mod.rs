@@ -72,7 +72,7 @@ impl DockModel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::os::traits::{IndexedApp, PowerAction, RgbaIcon};
+    use crate::os::traits::{PowerAction, RgbaIcon};
     use std::cell::RefCell;
 
     struct FakePlatform {
@@ -117,10 +117,6 @@ mod tests {
 
         fn copy_clipboard_text(&self, _text: &str) -> Result<(), String> {
             Ok(())
-        }
-
-        fn scan_start_menu_apps(&self) -> Vec<IndexedApp> {
-            Vec::new()
         }
 
         fn load_icon(&mut self, _source_path: &str, _size_px: u32) -> Option<RgbaIcon> {

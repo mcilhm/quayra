@@ -5,17 +5,20 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use windows::core::PWSTR;
-use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM};
+use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
+use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
+use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetForegroundWindow, GetShellWindow, GetWindow, GetWindowLongPtrW,
     GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-    SetForegroundWindow, ShowWindowAsync, GWL_EXSTYLE, GW_OWNER, SW_RESTORE, WS_EX_APPWINDOW,
-    WS_EX_TOOLWINDOW,
+    PostMessageW, SetForegroundWindow, ShowWindowAsync, GWL_EXSTYLE, GW_OWNER, SW_MINIMIZE,
+    SW_RESTORE, WM_CLOSE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,31 +33,28 @@ pub struct WindowTask {
     pub title: String,
     pub active: bool,
     pub executable: Option<PathBuf>,
+    /// Set for packaged apps only (`Package_hash!App`).
+    pub app_id: Option<String>,
+}
+
+impl WindowTask {
+    pub fn icon(&self) -> Option<crate::os::traits::RgbaIcon> {
+        self.app_id
+            .as_deref()
+            .and_then(|id| super::icons::packaged_icon(id, 48))
+            .or_else(|| super::icons::window_icon(self.id.hwnd, 48))
+    }
+
+    /// What to launch or pin to open this application again.
+    pub fn launch_target(&self) -> Option<String> {
+        match &self.app_id {
+            Some(id) => Some(super::process::packaged_target(id)),
+            None => Some(self.executable.as_deref()?.to_str()?.to_string()),
+        }
+    }
 }
 
 impl WindowTaskId {
-    pub fn icon(self) -> Option<crate::os::traits::RgbaIcon> {
-        use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
-        let mut id = [0u16; 256];
-        let mut len = id.len() as u32;
-        if let Ok(process) =
-            unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, self.process_id) }
-        {
-            let result = unsafe {
-                let result = GetApplicationUserModelId(process, &mut len, PWSTR(id.as_mut_ptr()));
-                let _ = CloseHandle(process);
-                result
-            };
-            if result.is_ok() && len > 1 {
-                let name = String::from_utf16_lossy(&id[..len as usize - 1]);
-                if let Some(icon) = super::icons::packaged_icon(&name, 48) {
-                    return Some(icon);
-                }
-            }
-        }
-        super::icons::window_icon(self.hwnd, 48)
-    }
-
     pub fn process_id(self) -> u32 {
         self.process_id
     }
@@ -69,6 +69,50 @@ impl WindowTaskId {
             }
             let _ = SetForegroundWindow(self.hwnd);
         }
+    }
+
+    pub fn is_foreground(self) -> bool {
+        unsafe { GetForegroundWindow() == self.hwnd }
+    }
+
+    pub fn minimize(self) {
+        if window_process_id(self.hwnd) == self.process_id {
+            unsafe {
+                let _ = ShowWindowAsync(self.hwnd, SW_MINIMIZE);
+            }
+        }
+    }
+
+    pub fn close(self) {
+        if window_process_id(self.hwnd) == self.process_id {
+            unsafe {
+                let _ = PostMessageW(self.hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
+
+    fn packaged_app_id(self) -> Option<String> {
+        let from_window = unsafe { SHGetPropertyStoreForWindow::<_, IPropertyStore>(self.hwnd) }
+            .and_then(|store| unsafe { store.GetValue(&PKEY_AppUserModel_ID) })
+            .map(|value| value.to_string())
+            .ok();
+        from_window
+            .filter(|id| id.contains('!'))
+            .or_else(|| self.process_app_id())
+    }
+
+    fn process_app_id(self) -> Option<String> {
+        let process =
+            unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, self.process_id) }
+                .ok()?;
+        let mut id = [0u16; 256];
+        let mut len = id.len() as u32;
+        let result = unsafe {
+            let result = GetApplicationUserModelId(process, &mut len, PWSTR(id.as_mut_ptr()));
+            let _ = CloseHandle(process);
+            result
+        };
+        (result.is_ok() && len > 1).then(|| String::from_utf16_lossy(&id[..len as usize - 1]))
     }
 
     pub fn executable(self) -> Option<PathBuf> {
@@ -108,6 +152,12 @@ pub fn list_window_tasks(previous: &[WindowTask]) -> Vec<WindowTask> {
             .find(|existing| existing.id.process_id == task.id.process_id)
             .map(|existing| existing.executable.clone())
             .unwrap_or_else(|| task.id.executable());
+        // Several packaged apps share one ApplicationFrameHost process, so cache per window.
+        task.app_id = previous
+            .iter()
+            .find(|existing| existing.id == task.id)
+            .map(|existing| existing.app_id.clone())
+            .unwrap_or_else(|| task.id.packaged_app_id());
     }
     windows.sort_by_key(|task| {
         previous
@@ -193,5 +243,6 @@ fn window_task(hwnd: HWND) -> Option<WindowTask> {
         title,
         active: false,
         executable: None,
+        app_id: None,
     })
 }

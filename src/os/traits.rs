@@ -28,6 +28,5 @@ pub trait PlatformServices {
     fn launch_target(&self, target: &str, args: &str, working_dir: &str) -> Result<(), String>;
     fn execute_power(&self, action: PowerAction) -> Result<(), String>;
     fn copy_clipboard_text(&self, text: &str) -> Result<(), String>;
-    fn scan_start_menu_apps(&self) -> Vec<IndexedApp>;
     fn load_icon(&mut self, source_path: &str, size_px: u32) -> Option<RgbaIcon>;
 }

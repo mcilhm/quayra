@@ -23,7 +23,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::os::traits::RgbaIcon;
-use crate::os::windows::process::{expand_windows_env, resolve_command_on_path};
+use crate::os::windows::process::{
+    aliased_app_id, expand_windows_env, packaged_app_id, packaged_target, resolve_command_on_path,
+};
 
 pub const LAUNCHER_ICON_CACHE_CAP: usize = 32;
 
@@ -202,7 +204,7 @@ fn large_icon(index: i32, size: u32) -> Option<RgbaIcon> {
 
 pub(super) fn packaged_icon(id: &str, size: u32) -> Option<RgbaIcon> {
     let _com = super::shortcuts::ComGuard::init();
-    let name = windows::core::HSTRING::from(format!(r"shell:AppsFolder\{id}"));
+    let name = windows::core::HSTRING::from(packaged_target(id));
     let mut pidl = std::ptr::null_mut();
     unsafe { SHParseDisplayName(&name, None, &mut pidl, 0, None) }.ok()?;
     let mut info = SHFILEINFOW::default();
@@ -230,18 +232,10 @@ pub fn extract_file_rgba_icon(source_path: &str, size_px: u32) -> Option<RgbaIco
         return None;
     }
     let expanded = expand_windows_env(trimmed);
-    let app_id = match std::path::Path::new(&expanded)
-        .file_name()?
-        .to_str()?
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "wt.exe" | "windowsterminal.exe" => Some("Microsoft.WindowsTerminal_8wekyb3d8bbwe!App"),
-        "calc.exe" | "calculatorapp.exe" => Some("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"),
-        "notepad.exe" => Some("Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"),
-        _ => None,
-    };
-    if let Some(icon) = app_id.and_then(|id| packaged_icon(id, size_px)) {
+    if let Some(id) = packaged_app_id(&expanded) {
+        return packaged_icon(id, size_px);
+    }
+    if let Some(icon) = aliased_app_id(&expanded).and_then(|id| packaged_icon(id, size_px)) {
         return Some(icon);
     }
     let resolved = resolve_command_on_path(&expanded).unwrap_or(expanded);
