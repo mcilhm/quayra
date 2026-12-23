@@ -1,6 +1,10 @@
 pub mod calculator;
+pub mod clipboard_history;
 pub mod config;
 pub mod dock;
+pub mod files;
 pub mod launcher;
+pub mod quicklinks;
 pub mod search;
 pub mod system_commands;
+pub mod usage;

@@ -3,11 +3,14 @@ import { ThemeTokens } from "../theme/tokens.slint";
 export component SearchInput inherits Rectangle {
     in-out property <string> query-text;
     in property <image> brand-icon;
+    in property <string> placeholder;
 
     callback query-edited(string);
     callback move-up();
     callback move-down();
     callback submit-pressed();
+    callback alternative-pressed();
+    callback delete-pressed();
     callback escape-pressed();
 
     public function focus-input() {
@@ -47,7 +50,7 @@ export component SearchInput inherits Rectangle {
                 y: 0px;
                 width: 100%;
                 height: 100%;
-                text: "Cari aplikasi, hitung (mis. 125 * 48), atau ketik perintah sistem...";
+                text: root.placeholder;
                 color: ThemeTokens.text-secondary;
                 font-size: 15px;
                 vertical-alignment: center;
@@ -60,6 +63,7 @@ export component SearchInput inherits Rectangle {
                 width: 100%;
                 height: 100%;
                 single-line: true;
+                accessible-label: root.placeholder;
                 text <=> root.query-text;
                 color: ThemeTokens.text-primary;
                 font-size: 15px;
@@ -82,6 +86,14 @@ export component SearchInput inherits Rectangle {
                     }
                     if (event.text == Key.Escape) {
                         root.escape-pressed();
+                        return EventResult.accept;
+                    }
+                    if (event.text == Key.Delete && event.modifiers.control) {
+                        root.delete-pressed();
+                        return EventResult.accept;
+                    }
+                    if (event.text == Key.Return && event.modifiers.control) {
+                        root.alternative-pressed();
                         return EventResult.accept;
                     }
                     if (event.text == Key.Return) {

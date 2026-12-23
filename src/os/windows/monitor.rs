@@ -2,7 +2,8 @@ use std::mem::size_of;
 
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
+    GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForSystem, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -133,6 +134,24 @@ unsafe extern "system" fn collect_desktop_panel(hwnd: HWND, data: LPARAM) -> BOO
         }
     }
     true.into()
+}
+
+/// Usable area of the monitor that shows most of `hwnd`.
+pub(super) fn work_area_of(hwnd: HWND) -> PhysicalRect {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    if !unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
+        return primary_monitor_metrics().work_rect;
+    }
+    PhysicalRect {
+        x: info.rcWork.left,
+        y: info.rcWork.top,
+        width: info.rcWork.right - info.rcWork.left,
+        height: info.rcWork.bottom - info.rcWork.top,
+    }
 }
 
 pub fn primary_monitor_metrics() -> MonitorMetrics {

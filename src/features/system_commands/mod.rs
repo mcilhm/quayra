@@ -1,23 +1,37 @@
+use crate::os::traits::WindowPlacement;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SystemCommandId {
+    ClipboardHistory,
+    SearchFiles,
+    ArrangeWindow(WindowPlacement),
     LockScreen,
     Sleep,
     RestartWindows,
     ToggleTheme,
     ReloadConfig,
+    EditConfig,
+    ClearClipboardHistory,
     OpenSettings,
     QuitQuayra,
 }
 
 impl SystemCommandId {
     pub fn requires_confirmation(self) -> bool {
-        matches!(self, Self::Sleep | Self::RestartWindows | Self::QuitQuayra)
+        matches!(
+            self,
+            Self::Sleep | Self::RestartWindows | Self::QuitQuayra | Self::ClearClipboardHistory
+        )
     }
 
     pub fn is_quayra_brand(self) -> bool {
         matches!(
             self,
-            Self::ToggleTheme | Self::ReloadConfig | Self::OpenSettings | Self::QuitQuayra
+            Self::ToggleTheme
+                | Self::ReloadConfig
+                | Self::EditConfig
+                | Self::OpenSettings
+                | Self::QuitQuayra
         )
     }
 }
@@ -31,6 +45,24 @@ pub struct SystemCommandDef {
 }
 
 const BUILTIN_COMMANDS: &[SystemCommandDef] = &[
+    SystemCommandDef {
+        id: SystemCommandId::ClipboardHistory,
+        title: "Riwayat Clipboard",
+        subtitle: "Cari dan tempel teks yang pernah disalin",
+        keywords: "clipboard history copy paste salin tempel",
+    },
+    SystemCommandDef {
+        id: SystemCommandId::SearchFiles,
+        title: "Cari File",
+        subtitle: "Cari file dan folder berdasarkan nama",
+        keywords: "file search folder dokumen cari berkas",
+    },
+    SystemCommandDef {
+        id: SystemCommandId::OpenSettings,
+        title: "Pengaturan Quayra",
+        subtitle: "Atur Dock, bar atas, dan taskbar",
+        keywords: "settings preferences options konfigurasi setelan menu bar dock",
+    },
     SystemCommandDef {
         id: SystemCommandId::LockScreen,
         title: "Lock Screen",
@@ -68,10 +100,58 @@ const BUILTIN_COMMANDS: &[SystemCommandDef] = &[
         keywords: "quit exit close keluar tutup quayra",
     },
     SystemCommandDef {
-        id: SystemCommandId::OpenSettings,
-        title: "Pengaturan Quayra",
-        subtitle: "Atur ikon bar atas dan indikator Dock",
-        keywords: "settings preferences options konfigurasi setelan menu bar dock",
+        id: SystemCommandId::ArrangeWindow(WindowPlacement::LeftHalf),
+        title: "Jendela: Setengah Kiri",
+        subtitle: "Tempatkan jendela aktif di sisi kiri layar",
+        keywords: "window left half snap kiri",
+    },
+    SystemCommandDef {
+        id: SystemCommandId::ArrangeWindow(WindowPlacement::RightHalf),
+        title: "Jendela: Setengah Kanan",
+        subtitle: "Tempatkan jendela aktif di sisi kanan layar",
+        keywords: "window right half snap kanan",
+    },
+    SystemCommandDef {
+        id: SystemCommandId::ArrangeWindow(WindowPlacement::TopHalf),
+        title: "Jendela: Setengah Atas",
+        subtitle: "Tempatkan jendela aktif di bagian atas layar",
+        keywords: "window top half snap atas",
+    },
+    SystemCommandDef {
+        id: SystemCommandId::ArrangeWindow(WindowPlacement::BottomHalf),
+        title: "Jendela: Setengah Bawah",
+        subtitle: "Tempatkan jendela aktif di bagian bawah layar",
+        keywords: "window bottom half snap bawah",
+    },
+    SystemCommandDef {
+        id: SystemCommandId::ArrangeWindow(WindowPlacement::Maximize),
+        title: "Jendela: Maksimalkan",
+        subtitle: "Penuhi layar dengan jendela aktif",
+        keywords: "window maximize full besar",
+    },
+    SystemCommandDef {
+        id: SystemCommandId::ArrangeWindow(WindowPlacement::Center),
+        title: "Jendela: Tengah",
+        subtitle: "Pindahkan jendela aktif ke tengah layar",
+        keywords: "window center middle tengah",
+    },
+    SystemCommandDef {
+        id: SystemCommandId::ArrangeWindow(WindowPlacement::Restore),
+        title: "Jendela: Pulihkan",
+        subtitle: "Kembalikan ukuran sebelum dimaksimalkan",
+        keywords: "window restore pulihkan kembali",
+    },
+    SystemCommandDef {
+        id: SystemCommandId::EditConfig,
+        title: "Edit config.toml",
+        subtitle: "Buka berkas konfigurasi untuk quicklinks dan snippets",
+        keywords: "edit config quicklink snippet konfigurasi buka",
+    },
+    SystemCommandDef {
+        id: SystemCommandId::ClearClipboardHistory,
+        title: "Hapus Riwayat Clipboard",
+        subtitle: "Hapus semua teks yang tersimpan",
+        keywords: "clear clipboard history hapus bersihkan",
     },
 ];
 

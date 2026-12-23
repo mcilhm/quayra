@@ -111,6 +111,10 @@ mod tests {
             Ok(())
         }
 
+        fn reveal_file(&self, _path: &str) -> Result<(), String> {
+            Ok(())
+        }
+
         fn execute_power(&self, _action: PowerAction) -> Result<(), String> {
             Ok(())
         }

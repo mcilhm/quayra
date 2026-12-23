@@ -8,7 +8,7 @@ use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject, BITMAPINFO,
     BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ,
 };
-use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
+use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Controls::{IImageList, ILD_TRANSPARENT};
 use windows::Win32::UI::Shell::{
@@ -27,7 +27,7 @@ use crate::os::windows::process::{
     aliased_app_id, expand_windows_env, is_shell_target, packaged_target, resolve_command_on_path,
 };
 
-pub const LAUNCHER_ICON_CACHE_CAP: usize = 32;
+pub const LAUNCHER_ICON_CACHE_CAP: usize = 64;
 
 pub fn bgra_to_rgba_in_place(pixels: &mut [u8]) {
     let has_any_alpha = pixels.chunks_exact(4).any(|px| px[3] != 0);
@@ -230,7 +230,32 @@ fn shell_item_icon(target: &str, size: u32) -> Option<RgbaIcon> {
     large_icon(info.iIcon, size).or_else(|| render_hicon_to_rgba(icon.0, size))
 }
 
+/// The icon registered for a file extension such as `.pdf`, or for `folder`.
+fn type_icon(kind: &str, size: u32) -> Option<RgbaIcon> {
+    let attributes = if kind == "folder" {
+        FILE_ATTRIBUTE_DIRECTORY
+    } else {
+        FILE_ATTRIBUTE_NORMAL
+    };
+    let name = windows::core::HSTRING::from(kind);
+    let mut info = SHFILEINFOW::default();
+    unsafe {
+        SHGetFileInfoW(
+            &name,
+            attributes,
+            Some(&mut info),
+            size_of::<SHFILEINFOW>() as u32,
+            SHGFI_USEFILEATTRIBUTES | SHGFI_ICON | SHGFI_LARGEICON,
+        );
+    }
+    let icon = IconHandleGuard(info.hIcon);
+    render_hicon_to_rgba(icon.0, size)
+}
+
 pub fn extract_file_rgba_icon(source_path: &str, size_px: u32) -> Option<RgbaIcon> {
+    if let Some(kind) = source_path.strip_prefix("type:") {
+        return type_icon(kind, size_px);
+    }
     let trimmed = source_path.trim().trim_matches('"');
     if trimmed.is_empty() {
         return None;

@@ -3,6 +3,9 @@ use std::mem::size_of;
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::DataExchange::{
+    AddClipboardFormatListener, RemoveClipboardFormatListener,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
@@ -18,7 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW, EVENT_SYSTEM_FOREGROUND, HSHELL_HIGHBIT,
     HSHELL_REDRAW, HSHELL_WINDOWACTIVATED, HSHELL_WINDOWCREATED, HSHELL_WINDOWDESTROYED,
     HSHELL_WINDOWREPLACED, OBJID_WINDOW, PBT_APMPOWERSTATUSCHANGE, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_DISPLAYCHANGE, WM_ENDSESSION, WM_POWERBROADCAST,
+    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLIPBOARDUPDATE, WM_DISPLAYCHANGE, WM_ENDSESSION, WM_POWERBROADCAST,
     WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
@@ -44,6 +47,7 @@ pub enum ShellEvent {
     TaskbarCreated,
     PowerChanged,
     RecycleBinChanged,
+    ClipboardChanged,
 }
 
 type ShellCallbackSlot = Option<Box<dyn Fn(ShellEvent)>>;
@@ -80,6 +84,11 @@ unsafe extern "system" fn shell_receiver_wnd_proc(
 
     if msg == WM_QUAYRA_RECYCLE_BIN {
         emit(ShellEvent::RecycleBinChanged);
+        return LRESULT(0);
+    }
+
+    if msg == WM_CLIPBOARDUPDATE {
+        emit(ShellEvent::ClipboardChanged);
         return LRESULT(0);
     }
 
@@ -271,6 +280,16 @@ impl ShellEventReceiver {
         });
     }
 
+    pub fn watch_clipboard(&self, enabled: bool) {
+        unsafe {
+            // Registering twice would deliver every change twice.
+            let _ = RemoveClipboardFormatListener(self.hwnd);
+            if enabled {
+                let _ = AddClipboardFormatListener(self.hwnd);
+            }
+        }
+    }
+
     pub fn watch_taskbar(&mut self, enabled: bool) {
         self.taskbar_hook = taskbar_host::main_taskbar()
             .filter(|_| enabled)
@@ -303,6 +322,7 @@ fn watch_recycle_bin(hwnd: HWND) -> u32 {
 
 impl Drop for ShellEventReceiver {
     fn drop(&mut self) {
+        self.watch_clipboard(false);
         SHELL_EVENT_CALLBACK.with(|slot| {
             *slot.borrow_mut() = None;
         });

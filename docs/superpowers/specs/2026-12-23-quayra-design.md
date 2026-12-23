@@ -2,8 +2,10 @@
 
 - **Tanggal:** 2026-12-23
 - **Target Platform:** Windows 10 / Windows 11 (x86_64)
-- **Bahasa & UI:** Rust + Slint `~1.19` (`renderer-femtovg-wgpu` di atas Direct3D)
+- **Bahasa & UI:** Rust + Slint `~1.19` (`renderer-software`, dirender oleh CPU)
 - **Sifat Aplikasi:** 100% Offline, Single Binary (`quayra.exe`), Konsumsi RAM & CPU Minimal
+
+> **Pembaruan 2026-12-24.** Quayra kini ditujukan untuk menggantikan Muelle dan Raycast sepenuhnya. Bagian 8 mencatat keputusan yang mengubah rancangan awal. Jika bagian lain berbeda dengan bagian 8, bagian 8 yang berlaku.
 
 ---
 
@@ -309,3 +311,38 @@ target = "calc.exe"
 - Pemilihan struktur internal LRU sederhana (cukup `VecDeque<(PathBuf, Image)>` berukuran tetap 32 entri tanpa menambah crate eksternal).
 - Detail kurva easing animasi hover ikon di `dock_icon.slint` (selama durasi berkisar `120ms-160ms` dan tidak berjalan terus-menerus saat diam).
 - Pemformatan presisi angka desimal kalkulator (memangkas trailing zero seperti `4.000000` menjadi `4`, dan membulatkan floating-point noise seperti `0.1 + 0.2` menjadi `0.3`).
+
+---
+
+## 8. Keputusan yang Mengubah Rancangan Awal (2026-12-24)
+
+### 8.1 Renderer CPU menggantikan Direct3D
+Pengukuran pada Ryzen 5 PRO 4650U dengan empat jendela Slint:
+
+| Renderer | Memori privat | Dock tampil |
+|---|---|---|
+| `femtovg-wgpu` (Direct3D 12) | 527 MB | 13,9 detik |
+| `femtovg` (OpenGL) | 279 MB | 7,0 detik |
+| `software` | 11 MB | 1,9 detik |
+
+Backend Direct3D membuat perangkat GPU dan mengompilasi shader untuk setiap jendela. Renderer `software` Slint 1.19 mendukung transparansi dan bayangan di Windows, dengan tampilan yang setara. Bagian 3.1, 3.2, dan alasan Direct3D di bagian 4 tidak berlaku lagi.
+
+### 8.2 Menggantikan taskbar Windows
+- `taskbar.hide_windows_taskbar = true` (bawaan) menyembunyikan taskbar selama Quayra berjalan. Setelan auto-hide asli dicatat di `%LOCALAPPDATA%\Quayra\taskbar-state` sebelum taskbar disentuh.
+- Rilis memakai `panic = "abort"` dan proses bisa dimatikan kapan saja. Karena itu proses kedua, `quayra --watch <pid>`, menunggu proses utama berakhir lalu mengembalikan taskbar. `quayra --restore` melakukan hal yang sama secara manual.
+- Bar atas dan Dock memesan ruang layar lewat `ABM_SETPOS`. Aturan "tidak mengubah area kerja" di bagian 6.1 dan 7 hanya berlaku untuk Dock saat `hide_windows_taskbar = false`.
+- Ikon tray dibuka lewat tombol di bar atas, yang menampilkan taskbar sampai fokus berpindah.
+
+### 8.3 Dock
+- Sembunyi otomatis memakai `SetWinEventHook` pada thread jendela aktif, tanpa polling.
+- Pratinjau memakai `DwmRegisterThumbnail`. Windows yang menggambar, jadi Quayra tidak menyimpan gambar jendela.
+- Aplikasi Store dibaca dari `shell:AppsFolder` dan dicocokkan lewat AppUserModelID.
+
+### 8.4 Launcher
+- **Riwayat clipboard:** teks saja, maksimal 200 entri dan 2 MB, dienkripsi dengan DPAPI di `clipboard.bin`. Format `ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory = 0`, dan `Clipboard Viewer Ignore` dihormati.
+- **Pencarian file:** hanya nama, dari folder pribadi pengguna dan `files.folders`, maksimal 100.000 entri di memori. Pengindeksan seluruh disk tetap di luar cakupan.
+- **Quicklinks:** membuka URL di browser. Quayra sendiri tetap tidak membuka koneksi jaringan.
+- **Urutan hasil** memakai hitungan pemakaian lokal di `usage.toml`. Teks yang diketik atau disalin tidak pernah dicatat di sana.
+
+### 8.5 Dependensi tambahan
+`windows-core 0.58` ditulis sebagai dependensi langsung karena makro `implement` memerlukannya untuk notifikasi volume. Crate ini sudah menjadi bagian dari `windows`.

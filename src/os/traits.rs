@@ -49,10 +49,24 @@ pub enum PowerAction {
     Restart,
 }
 
+/// Placement of another application's window within its monitor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowPlacement {
+    LeftHalf,
+    RightHalf,
+    TopHalf,
+    BottomHalf,
+    Maximize,
+    Center,
+    Restore,
+}
+
 pub trait PlatformServices {
     fn expand_env(&self, input: &str) -> String;
     fn executable_exists(&self, target: &str) -> bool;
     fn launch_target(&self, target: &str, args: &str, working_dir: &str) -> Result<(), String>;
+    /// Opens the containing folder with the file selected.
+    fn reveal_file(&self, path: &str) -> Result<(), String>;
     fn execute_power(&self, action: PowerAction) -> Result<(), String>;
     fn copy_clipboard_text(&self, text: &str) -> Result<(), String>;
     fn load_icon(&mut self, source_path: &str, size_px: u32) -> Option<RgbaIcon>;

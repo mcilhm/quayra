@@ -398,6 +398,7 @@ impl AppController {
             }
             ShellEvent::PowerChanged => self.refresh_status(),
             ShellEvent::RecycleBinChanged => self.queue_recycle_bin_refresh(),
+            ShellEvent::ClipboardChanged => self.clipboard_changed(),
         }
     }
 

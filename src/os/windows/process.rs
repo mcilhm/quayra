@@ -1,8 +1,13 @@
 use std::mem::size_of;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use windows::core::PCWSTR;
-use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SHELLEXECUTEINFOW};
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::UI::Shell::{
+    FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures,
+    FOLDERID_Videos, SHGetKnownFolderPath, ShellExecuteExW, KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI,
+    SHELLEXECUTEINFOW,
+};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 const APPS_FOLDER: &str = r"shell:AppsFolder\";
@@ -92,6 +97,26 @@ pub fn resolve_command_on_path(target: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// The folders people keep their own files in, wherever they were moved to.
+pub fn personal_folders() -> Vec<PathBuf> {
+    [
+        FOLDERID_Desktop,
+        FOLDERID_Documents,
+        FOLDERID_Downloads,
+        FOLDERID_Pictures,
+        FOLDERID_Music,
+        FOLDERID_Videos,
+    ]
+    .iter()
+    .filter_map(|id| unsafe {
+        let raw = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
+        let path = raw.to_string().ok();
+        CoTaskMemFree(Some(raw.0 as *const _));
+        path.map(PathBuf::from)
+    })
+    .collect()
 }
 
 pub fn check_executable_exists(target: &str) -> bool {

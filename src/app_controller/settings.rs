@@ -5,8 +5,10 @@ use slint::{ComponentHandle, ModelRc};
 
 use crate::features::config::schema::{AppConfig, TaskbarItem};
 use crate::features::config::{load_or_init_config_at, save_config_at};
+use crate::features::launcher::LauncherEffect;
+use crate::os::windows::autostart;
 use crate::os::windows::window_ops::{open_notification_center, open_quick_settings};
-use crate::{SettingsItemData, TaskbarItemKind, ThemeTokens};
+use crate::{SettingsItemData, SettingsToggle, SettingsToggleData, TaskbarItemKind, ThemeTokens};
 
 use super::AppController;
 
@@ -48,16 +50,9 @@ impl AppController {
         });
 
         let weak = Rc::downgrade(self);
-        self.settings_window.on_taskbar_toggled(move |enabled| {
+        self.settings_window.on_toggled(move |toggle, enabled| {
             if let Some(ctrl) = weak.upgrade() {
-                ctrl.update_settings(|config| config.taskbar.enabled = enabled);
-            }
-        });
-
-        let weak = Rc::downgrade(self);
-        self.settings_window.on_indicators_toggled(move |enabled| {
-            if let Some(ctrl) = weak.upgrade() {
-                ctrl.update_settings(|config| config.dock.show_running_indicators = enabled);
+                ctrl.apply_toggle(toggle, enabled);
             }
         });
 
@@ -119,13 +114,38 @@ impl AppController {
             .collect();
         self.settings_window
             .set_items(ModelRc::from(rows.as_slice()));
-        self.settings_window.set_taskbar_enabled(bar.enabled);
+        let toggles = |ids: &[SettingsToggle]| -> ModelRc<SettingsToggleData> {
+            let rows: Vec<_> = ids
+                .iter()
+                .map(|id| SettingsToggleData {
+                    id: *id,
+                    label: toggle_label(*id).into(),
+                    checked: toggle_value(&domain.config, *id),
+                })
+                .collect();
+            ModelRc::from(rows.as_slice())
+        };
+        self.settings_window.set_general_toggles(toggles(&[
+            SettingsToggle::Autostart,
+            SettingsToggle::DarkMode,
+            SettingsToggle::Clipboard,
+        ]));
+        self.settings_window.set_bar_toggles(toggles(&[
+            SettingsToggle::ReplaceTaskbar,
+            SettingsToggle::TopBar,
+        ]));
+        self.settings_window.set_dock_toggles(toggles(&[
+            SettingsToggle::AutoHide,
+            SettingsToggle::Magnification,
+            SettingsToggle::Previews,
+            SettingsToggle::Indicators,
+            SettingsToggle::Downloads,
+            SettingsToggle::RecycleBin,
+        ]));
         self.settings_window
             .set_icon_size(domain.config.dock.icon_size() as i32);
         self.settings_window
-            .set_edge_margin(domain.config.dock.margin_bottom_px);
-        self.settings_window
-            .set_dock_indicators(domain.config.dock.show_running_indicators);
+            .set_edge_margin(domain.config.dock.margin_bottom() as i32);
         self.settings_window
             .global::<ThemeTokens>()
             .set_dark_mode(domain.config.general.theme.is_dark());
@@ -138,7 +158,7 @@ impl AppController {
             let metrics = crate::os::windows::monitor::primary_monitor_metrics();
             let area = metrics.work_rect;
             let width = (600.0 * metrics.scale_factor).round() as i32;
-            let height = (512.0 * metrics.scale_factor).round() as i32;
+            let height = (640.0 * metrics.scale_factor).round() as i32;
             window.set_position(slint::PhysicalPosition::new(
                 area.x + (area.width - width).max(0) / 2,
                 area.y + (area.height - height).max(0) / 2,
@@ -156,6 +176,28 @@ impl AppController {
         }
     }
 
+    fn apply_toggle(self: &Rc<Self>, toggle: SettingsToggle, enabled: bool) {
+        match toggle {
+            SettingsToggle::Autostart => {
+                let feedback = match autostart::set_enabled(enabled) {
+                    Ok(()) => "Perubahan tersimpan".to_string(),
+                    Err(error) => error,
+                };
+                self.sync_settings_view();
+                self.settings_window.set_feedback(feedback.into());
+            }
+            SettingsToggle::DarkMode => {
+                self.handle_launcher_effect(LauncherEffect::ToggleTheme);
+                self.sync_settings_view();
+            }
+            _ => self.update_settings(|config| {
+                if let Some(value) = config_toggle(config, toggle) {
+                    *value = enabled;
+                }
+            }),
+        }
+    }
+
     pub(super) fn update_settings(self: &Rc<Self>, edit: impl FnOnce(&mut AppConfig)) {
         let path = self.domain.borrow().config_path.clone();
         let mut outcome = load_or_init_config_at(&path);
@@ -169,10 +211,18 @@ impl AppController {
 
         match saved {
             Ok(()) => {
-                {
+                let clipboard_changed = {
                     let mut domain = self.domain.borrow_mut();
+                    let changed = domain.config.clipboard != outcome.config.clipboard;
                     domain.config.taskbar = outcome.config.taskbar;
                     domain.config.dock = outcome.config.dock;
+                    domain.config.clipboard = outcome.config.clipboard;
+                    changed
+                };
+                if clipboard_changed {
+                    self.apply_launcher_config();
+                    let error = self.rebind_hotkeys();
+                    self.domain.borrow_mut().launcher_state.set_banner(error);
                 }
                 self.sync_settings_view();
                 self.sync_windows_taskbar();
@@ -188,4 +238,44 @@ impl AppController {
             }
         }
     }
+}
+
+fn toggle_label(toggle: SettingsToggle) -> &'static str {
+    match toggle {
+        SettingsToggle::Autostart => "Jalankan saat Windows menyala",
+        SettingsToggle::DarkMode => "Mode gelap",
+        SettingsToggle::Clipboard => "Simpan riwayat clipboard di komputer ini",
+        SettingsToggle::ReplaceTaskbar => "Sembunyikan taskbar Windows selama Quayra berjalan",
+        SettingsToggle::TopBar => "Tampilkan bar atas",
+        SettingsToggle::AutoHide => "Sembunyikan Dock saat tertutup jendela",
+        SettingsToggle::Magnification => "Perbesar ikon di bawah kursor",
+        SettingsToggle::Previews => "Pratinjau jendela saat kursor di atas ikon",
+        SettingsToggle::Indicators => "Indikator aplikasi terbuka",
+        SettingsToggle::Downloads => "Tampilkan Downloads",
+        SettingsToggle::RecycleBin => "Tampilkan Recycle Bin",
+    }
+}
+
+fn toggle_value(config: &AppConfig, toggle: SettingsToggle) -> bool {
+    match toggle {
+        SettingsToggle::Autostart => autostart::is_enabled(),
+        SettingsToggle::DarkMode => config.general.theme.is_dark(),
+        _ => config_toggle(&mut config.clone(), toggle).is_some_and(|value| *value),
+    }
+}
+
+/// The config field behind a toggle; `None` for the ones stored elsewhere.
+fn config_toggle(config: &mut AppConfig, toggle: SettingsToggle) -> Option<&mut bool> {
+    Some(match toggle {
+        SettingsToggle::Autostart | SettingsToggle::DarkMode => return None,
+        SettingsToggle::Clipboard => &mut config.clipboard.enabled,
+        SettingsToggle::ReplaceTaskbar => &mut config.taskbar.hide_windows_taskbar,
+        SettingsToggle::TopBar => &mut config.taskbar.enabled,
+        SettingsToggle::AutoHide => &mut config.dock.auto_hide,
+        SettingsToggle::Magnification => &mut config.dock.magnification,
+        SettingsToggle::Previews => &mut config.dock.window_previews,
+        SettingsToggle::Indicators => &mut config.dock.show_running_indicators,
+        SettingsToggle::Downloads => &mut config.dock.show_downloads,
+        SettingsToggle::RecycleBin => &mut config.dock.show_recycle_bin,
+    })
 }

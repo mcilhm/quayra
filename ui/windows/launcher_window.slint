@@ -24,11 +24,17 @@ export component LauncherWindow inherits Window {
     in property <int> selected-index: 0;
     in property <string> banner-text: "";
     in property <image> brand-icon;
+    in property <string> placeholder;
+    in property <string> hints;
+    in property <string> empty-title;
+    in property <string> empty-hint;
 
     callback query-edited(string);
     callback move-up();
     callback move-down();
     callback submit-pressed();
+    callback alternative-pressed();
+    callback delete-pressed();
     callback escape-pressed();
     callback row-activated(int);
 
@@ -38,6 +44,16 @@ export component LauncherWindow inherits Window {
 
     width: 656px;
     height: 484px;
+
+    changed query-text => { list.content-y = 0px; }
+    changed selected-index => {
+        // Rows are 44px high with 2px between them, after 6px of padding.
+        if root.selected-index * 46px + list.content-y < 0px {
+            list.content-y = -root.selected-index * 46px;
+        } else if root.selected-index * 46px + 56px + list.content-y > list.height {
+            list.content-y = list.height - root.selected-index * 46px - 56px;
+        }
+    }
 
     GlassSurface {
         x: 8px;
@@ -51,10 +67,13 @@ export component LauncherWindow inherits Window {
             search := SearchInput {
                 query-text <=> root.query-text;
                 brand-icon: root.brand-icon;
+                placeholder: root.placeholder;
                 query-edited(val) => { root.query-edited(val); }
                 move-up => { root.move-up(); }
                 move-down => { root.move-down(); }
                 submit-pressed => { root.submit-pressed(); }
+                alternative-pressed => { root.alternative-pressed(); }
+                delete-pressed => { root.delete-pressed(); }
                 escape-pressed => { root.escape-pressed(); }
             }
 
@@ -96,7 +115,7 @@ export component LauncherWindow inherits Window {
                     padding: 24px;
 
                     Text {
-                        text: "Tidak ditemukan aplikasi atau perintah yang cocok";
+                        text: root.empty-title;
                         color: ThemeTokens.text-primary;
                         font-size: 14px;
                         font-weight: 600;
@@ -104,32 +123,38 @@ export component LauncherWindow inherits Window {
                     }
 
                     Text {
-                        text: "Coba kata kunci lain, ekspresi matematika (mis. 125 * 48), atau perintah sistem";
+                        text: root.empty-hint;
                         color: ThemeTokens.text-secondary;
                         font-size: 12px;
                         horizontal-alignment: center;
                     }
                 }
 
-                if root.rows.length > 0 : VerticalLayout {
-                    padding-left: 8px;
-                    padding-right: 8px;
-                    padding-top: 6px;
-                    padding-bottom: 6px;
-                    spacing: 2px;
-                    alignment: start;
+                list := Flickable {
+                    visible: root.rows.length > 0;
+                    mouse-drag-pan-enabled: false;
+                    content-height: root.rows.length * 46px + 10px;
 
-                    for row[idx] in root.rows : ResultItem {
-                        title: row.title;
-                        subtitle: row.subtitle;
-                        category-badge: row.category-badge;
-                        initial: row.initial;
-                        icon: row.icon;
-                        has-icon: row.has-icon;
-                        pending-confirm: row.pending-confirm;
-                        selected: idx == root.selected-index;
-                        clicked => {
-                            root.row-activated(idx);
+                    VerticalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        padding-top: 6px;
+                        padding-bottom: 6px;
+                        spacing: 2px;
+                        alignment: start;
+
+                        for row[idx] in root.rows : ResultItem {
+                            title: row.title;
+                            subtitle: row.subtitle;
+                            category-badge: row.category-badge;
+                            initial: row.initial;
+                            icon: row.icon;
+                            has-icon: row.has-icon;
+                            pending-confirm: row.pending-confirm;
+                            selected: idx == root.selected-index;
+                            clicked => {
+                                root.row-activated(idx);
+                            }
                         }
                     }
                 }
@@ -160,7 +185,7 @@ export component LauncherWindow inherits Window {
                     Rectangle { horizontal-stretch: 1; background: transparent; }
 
                     Text {
-                        text: "↑↓ Navigasi  ·  Enter Eksekusi  ·  Esc Tutup";
+                        text: root.hints;
                         color: ThemeTokens.text-secondary;
                         font-size: 11px;
                         vertical-alignment: center;

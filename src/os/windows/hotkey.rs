@@ -3,9 +3,9 @@ use std::sync::{Arc, Mutex, Once};
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 
-type HandlerSlot = Option<(u32, Arc<dyn Fn() + Send + Sync>)>;
+type Handlers = Vec<(u32, Arc<dyn Fn() + Send + Sync>)>;
 
-static ACTIVE_HOTKEY_HANDLER: Mutex<HandlerSlot> = Mutex::new(None);
+static HANDLERS: Mutex<Handlers> = Mutex::new(Vec::new());
 static HANDLER_INIT: Once = Once::new();
 
 pub struct HotkeyGuard {
@@ -16,10 +16,8 @@ pub struct HotkeyGuard {
 impl Drop for HotkeyGuard {
     fn drop(&mut self) {
         let _ = self.manager.unregister(self.hotkey);
-        if let Ok(mut guard) = ACTIVE_HOTKEY_HANDLER.lock() {
-            if guard.as_ref().is_some_and(|(id, _)| *id == self.hotkey.id()) {
-                *guard = None;
-            }
+        if let Ok(mut handlers) = HANDLERS.lock() {
+            handlers.retain(|(id, _)| *id != self.hotkey.id());
         }
     }
 }
@@ -141,10 +139,9 @@ where
             if event.state != HotKeyState::Pressed {
                 return;
             }
-            let cb = ACTIVE_HOTKEY_HANDLER.lock().ok().and_then(|slot| {
-                slot.as_ref()
-                    .filter(|(id, _)| *id == event.id)
-                    .map(|(_, f)| Arc::clone(f))
+            let cb = HANDLERS.lock().ok().and_then(|handlers| {
+                let (_, handler) = handlers.iter().find(|(id, _)| *id == event.id)?;
+                Some(Arc::clone(handler))
             });
             if let Some(handler) = cb {
                 handler();
@@ -160,8 +157,8 @@ where
         )
     })?;
 
-    if let Ok(mut guard) = ACTIVE_HOTKEY_HANDLER.lock() {
-        *guard = Some((hotkey.id(), Arc::new(on_pressed)));
+    if let Ok(mut handlers) = HANDLERS.lock() {
+        handlers.push((hotkey.id(), Arc::new(on_pressed)));
     }
 
     Ok(HotkeyGuard { manager, hotkey })

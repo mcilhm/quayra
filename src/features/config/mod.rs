@@ -69,7 +69,14 @@ pub fn save_config_at(path: &Path, config: &AppConfig) -> Result<(), String> {
                 .map_err(|e| format!("Gagal membuat direktori {}: {e}", parent.display()))?;
         }
     }
-    std::fs::write(path, serialized)
+    replace_file(path, serialized.as_bytes())
+}
+
+/// Writes next to the old file first, so a crash never leaves half a file behind.
+pub fn replace_file(path: &Path, content: &[u8]) -> Result<(), String> {
+    let temporary = path.with_extension("tmp");
+    std::fs::write(&temporary, content)
+        .and_then(|()| std::fs::rename(&temporary, path))
         .map_err(|e| format!("Gagal menyimpan {}: {e}", path.display()))
 }
 

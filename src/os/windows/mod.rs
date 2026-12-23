@@ -1,3 +1,4 @@
+pub mod autostart;
 pub mod clipboard;
 pub mod hotkey;
 pub mod hwnd;
@@ -5,6 +6,7 @@ pub mod icons;
 pub mod monitor;
 pub mod power;
 pub mod process;
+pub mod protect;
 pub mod shell_events;
 pub mod shortcuts;
 pub mod single_instance;
@@ -47,6 +49,10 @@ impl PlatformServices for WindowsPlatform {
 
     fn launch_target(&self, target: &str, args: &str, working_dir: &str) -> Result<(), String> {
         process::shell_execute_detached(target, args, working_dir)
+    }
+
+    fn reveal_file(&self, path: &str) -> Result<(), String> {
+        process::shell_execute_detached("explorer.exe", &format!("/select,\"{path}\""), "")
     }
 
     fn execute_power(&self, action: PowerAction) -> Result<(), String> {

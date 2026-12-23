@@ -1,6 +1,12 @@
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::features::clipboard_history::ClipboardHistory;
+use crate::features::config::schema::{QuicklinkConfig, SnippetConfig};
+use crate::features::files::FileIndex;
 use crate::features::search::{CandidateAction, MatchCandidate, SearchEngine};
 use crate::features::system_commands::SystemCommandId;
-use crate::os::traits::{IndexedApp, PlatformServices, PowerAction};
+use crate::features::usage::UsageStats;
+use crate::os::traits::{IndexedApp, PlatformServices, PowerAction, WindowPlacement};
 
 const CONFIRM_PROMPT: &str = "Tekan Enter sekali lagi untuk konfirmasi (Esc untuk batal)";
 
@@ -9,6 +15,18 @@ pub enum RowCategory {
     Calculator,
     System,
     App,
+    File,
+    Link,
+    Text,
+}
+
+/// What the list searches.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LauncherMode {
+    #[default]
+    Everything,
+    Clipboard,
+    Files,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,47 +43,120 @@ pub struct LauncherRow {
 pub enum LauncherEffect {
     None,
     HideWindow,
+    /// The mode changed, so the search field has to be emptied.
+    ClearQuery,
+    /// The text is on the clipboard; paste it into the previous window.
+    Paste,
+    ArrangeWindow(WindowPlacement),
+    SaveClipboardHistory,
     ToggleTheme,
     ReloadConfig,
+    EditConfig,
     OpenSettings,
     QuitApp,
 }
 
 pub struct LauncherState {
     engine: SearchEngine,
+    history: ClipboardHistory,
+    mode: LauncherMode,
+    /// Whether Esc returns to the full search instead of closing.
+    mode_is_nested: bool,
     query: String,
     candidates: Vec<MatchCandidate>,
     rows: Vec<LauncherRow>,
+    /// Changes whenever `rows` does, so unchanged lists are not drawn again.
+    revision: u64,
     selected_index: usize,
     pending_confirm_index: Option<usize>,
     banner: Option<String>,
+    usage_changed: bool,
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
 }
 
 impl LauncherState {
     pub fn new(apps: Vec<IndexedApp>, max_results: usize) -> Self {
-        let mut engine = SearchEngine::new(apps, max_results);
-        let candidates = engine.query("");
         let mut state = Self {
-            engine,
+            engine: SearchEngine::new(apps, max_results),
+            history: ClipboardHistory::default(),
+            mode: LauncherMode::Everything,
+            mode_is_nested: false,
             query: String::new(),
-            candidates,
+            candidates: Vec::new(),
             rows: Vec::new(),
+            revision: 0,
             selected_index: 0,
             pending_confirm_index: None,
             banner: None,
+            usage_changed: false,
         };
-        state.rebuild_rows();
+        state.search();
         state
     }
 
-    pub fn replace_index(&mut self, apps: Vec<IndexedApp>, max_results: usize) {
+    pub fn replace_index(&mut self, apps: Vec<IndexedApp>, files: FileIndex, max_results: usize) {
         self.engine.replace_index(apps, max_results);
-        self.pending_confirm_index = None;
-        self.candidates = self.engine.query(&self.query);
-        if self.selected_index >= self.candidates.len() {
-            self.selected_index = 0;
+        self.engine.files = files;
+        self.search();
+    }
+
+    pub fn set_shortcuts(&mut self, quicklinks: Vec<QuicklinkConfig>, snippets: Vec<SnippetConfig>) {
+        self.engine.quicklinks = quicklinks;
+        self.engine.snippets = snippets;
+        self.search();
+    }
+
+    pub fn set_usage(&mut self, usage: UsageStats) {
+        self.engine.usage = usage;
+        self.search();
+    }
+
+    /// The statistics, if they changed since the last call.
+    pub fn take_changed_usage(&mut self) -> Option<&UsageStats> {
+        std::mem::take(&mut self.usage_changed).then_some(&self.engine.usage)
+    }
+
+    pub fn set_history(&mut self, history: ClipboardHistory) {
+        self.history = history;
+        self.search();
+    }
+
+    pub fn history(&self) -> &ClipboardHistory {
+        &self.history
+    }
+
+    /// Returns whether the history changed.
+    pub fn remember_copied_text(&mut self, text: String, max_items: usize) -> bool {
+        let changed = self.history.push(text, max_items);
+        if changed && self.mode == LauncherMode::Clipboard {
+            self.search();
         }
-        self.rebuild_rows();
+        changed
+    }
+
+    pub fn mode(&self) -> LauncherMode {
+        self.mode
+    }
+
+    /// Opens the launcher directly in `mode`, so Esc closes it.
+    pub fn open_mode(&mut self, mode: LauncherMode) {
+        self.enter_mode(mode, false);
+    }
+
+    fn enter_mode(&mut self, mode: LauncherMode, nested: bool) {
+        self.mode = mode;
+        self.mode_is_nested = nested;
+        self.banner = None;
+        self.on_query_changed("");
+    }
+
+    pub fn is_index_empty(&self) -> bool {
+        self.engine.apps().is_empty()
     }
 
     /// Display name of an indexed app, looked up by its launch target.
@@ -106,52 +197,105 @@ impl LauncherState {
         self.selected_index
     }
 
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     pub fn on_query_changed(&mut self, query: &str) {
         self.query.clear();
         self.query.push_str(query);
-        self.pending_confirm_index = None;
         self.selected_index = 0;
-        self.candidates = self.engine.query(&self.query);
+        self.search();
+    }
+
+    fn search(&mut self) {
+        self.pending_confirm_index = None;
+        self.candidates = match self.mode {
+            LauncherMode::Everything => self.engine.query(&self.query, unix_now()),
+            LauncherMode::Files => self.engine.query_files(&self.query, unix_now()),
+            LauncherMode::Clipboard => self.engine.query_clipboard(&self.history, &self.query),
+        };
+        if self.selected_index >= self.candidates.len() {
+            self.selected_index = 0;
+        }
         self.rebuild_rows();
+    }
+
+    fn cancel_confirmation(&mut self) -> bool {
+        let pending = self.pending_confirm_index.take().is_some();
+        if pending {
+            self.rebuild_rows();
+        }
+        pending
     }
 
     pub fn move_up(&mut self) {
-        if self.candidates.is_empty() {
-            self.selected_index = 0;
-            return;
+        self.cancel_confirmation();
+        let count = self.candidates.len();
+        if count > 0 {
+            self.selected_index = (self.selected_index + count - 1) % count;
         }
-        self.pending_confirm_index = None;
-        if self.selected_index == 0 {
-            self.selected_index = self.candidates.len() - 1;
-        } else {
-            self.selected_index -= 1;
-        }
-        self.rebuild_rows();
     }
 
     pub fn move_down(&mut self) {
-        if self.candidates.is_empty() {
-            self.selected_index = 0;
-            return;
+        self.cancel_confirmation();
+        let count = self.candidates.len();
+        if count > 0 {
+            self.selected_index = (self.selected_index + 1) % count;
         }
-        self.pending_confirm_index = None;
-        self.selected_index = (self.selected_index + 1) % self.candidates.len();
-        self.rebuild_rows();
     }
 
     pub fn on_escape(&mut self) -> LauncherEffect {
-        if self.pending_confirm_index.take().is_some() {
-            self.rebuild_rows();
+        if self.cancel_confirmation() {
             LauncherEffect::None
+        } else if self.mode_is_nested {
+            self.enter_mode(LauncherMode::Everything, false);
+            LauncherEffect::ClearQuery
         } else {
             LauncherEffect::HideWindow
         }
     }
 
     pub fn reset_on_hide(&mut self) {
-        self.pending_confirm_index = None;
-        self.banner = None;
-        self.on_query_changed("");
+        self.enter_mode(LauncherMode::Everything, false);
+    }
+
+    /// Removes the selected text from the clipboard history.
+    pub fn delete_selected(&mut self) -> LauncherEffect {
+        if self.mode != LauncherMode::Clipboard {
+            return LauncherEffect::None;
+        }
+        let Some(CandidateAction::Paste(text)) = self
+            .candidates
+            .get(self.selected_index)
+            .map(|candidate| &candidate.action)
+        else {
+            return LauncherEffect::None;
+        };
+        self.history.remove(text);
+        self.search();
+        LauncherEffect::SaveClipboardHistory
+    }
+
+    /// Ctrl+Enter: copy text without pasting it, or show a file in its folder.
+    pub fn activate_selected_alternative(
+        &mut self,
+        platform: &dyn PlatformServices,
+    ) -> LauncherEffect {
+        let action = self
+            .candidates
+            .get(self.selected_index)
+            .map(|candidate| candidate.action.clone());
+        match action {
+            Some(CandidateAction::Paste(text)) => self.finish(
+                platform.copy_clipboard_text(&text),
+                LauncherEffect::HideWindow,
+            ),
+            Some(CandidateAction::OpenFile(path)) => {
+                self.finish(platform.reveal_file(&path), LauncherEffect::HideWindow)
+            }
+            _ => self.activate_selected(platform),
+        }
     }
 
     pub fn activate_selected(&mut self, platform: &dyn PlatformServices) -> LauncherEffect {
@@ -164,104 +308,110 @@ impl LauncherState {
         index: usize,
         platform: &dyn PlatformServices,
     ) -> LauncherEffect {
-        if index >= self.candidates.len() {
+        let Some(candidate) = self.candidates.get(index).cloned() else {
             return LauncherEffect::None;
-        }
+        };
         if self.selected_index != index {
             self.selected_index = index;
-            self.pending_confirm_index = None;
+            self.cancel_confirmation();
         }
 
-        let action = self.candidates[index].action.clone();
-        match action {
-            CandidateAction::CopyCalculation(value) => match platform.copy_clipboard_text(&value) {
-                Ok(()) => {
-                    self.banner = None;
-                    LauncherEffect::HideWindow
-                }
-                Err(err) => {
-                    self.banner = Some(err);
-                    LauncherEffect::None
-                }
-            },
-            CandidateAction::LaunchApp(app_idx) => {
-                let Some(app) = self.engine.apps().get(app_idx) else {
-                    self.banner = Some("Entri aplikasi tidak lagi tersedia.".to_string());
-                    return LauncherEffect::None;
-                };
-                match platform.launch_target(&app.launch_path, &app.args, &app.working_dir) {
-                    Ok(()) => {
-                        self.banner = None;
-                        LauncherEffect::HideWindow
-                    }
-                    Err(err) => {
-                        self.banner = Some(err);
-                        LauncherEffect::None
-                    }
-                }
+        let effect = match &candidate.action {
+            CandidateAction::CopyCalculation(value) => self.finish(
+                platform.copy_clipboard_text(value),
+                LauncherEffect::HideWindow,
+            ),
+            CandidateAction::Paste(text) => {
+                self.finish(platform.copy_clipboard_text(text), LauncherEffect::Paste)
             }
-            CandidateAction::SystemCommand(cmd_id) => {
-                if cmd_id.requires_confirmation() && self.pending_confirm_index != Some(index) {
+            CandidateAction::OpenLink(target) | CandidateAction::OpenFile(target) => self.finish(
+                platform.launch_target(target, "", ""),
+                LauncherEffect::HideWindow,
+            ),
+            CandidateAction::LaunchApp(app_idx) => {
+                let result = match self.engine.apps().get(*app_idx) {
+                    Some(app) => {
+                        platform.launch_target(&app.launch_path, &app.args, &app.working_dir)
+                    }
+                    None => Err("Entri aplikasi tidak lagi tersedia.".to_string()),
+                };
+                self.finish(result, LauncherEffect::HideWindow)
+            }
+            CandidateAction::SystemCommand(command) => {
+                if command.requires_confirmation() && self.pending_confirm_index != Some(index) {
                     self.pending_confirm_index = Some(index);
                     self.rebuild_rows();
                     return LauncherEffect::None;
                 }
-
-                self.pending_confirm_index = None;
-                self.rebuild_rows();
-
-                match cmd_id {
-                    SystemCommandId::LockScreen => {
-                        self.run_power(PowerAction::Lock, platform)
-                    }
-                    SystemCommandId::Sleep => {
-                        self.run_power(PowerAction::Sleep, platform)
-                    }
-                    SystemCommandId::RestartWindows => {
-                        self.run_power(PowerAction::Restart, platform)
-                    }
-                    SystemCommandId::ToggleTheme => {
-                        self.banner = None;
-                        LauncherEffect::ToggleTheme
-                    }
-                    SystemCommandId::ReloadConfig => {
-                        self.banner = None;
-                        LauncherEffect::ReloadConfig
-                    }
-                    SystemCommandId::OpenSettings => LauncherEffect::OpenSettings,
-                    SystemCommandId::QuitQuayra => {
-                        self.banner = None;
-                        LauncherEffect::QuitApp
-                    }
-                }
+                self.cancel_confirmation();
+                self.run_command(*command, platform)
+            }
+        };
+        if effect != LauncherEffect::None {
+            if let Some(key) = candidate.usage_key(self.engine.apps()) {
+                let key = key.to_string();
+                self.engine.usage.record(&key, unix_now());
+                self.usage_changed = true;
             }
         }
+        effect
     }
 
-    fn run_power(
+    fn run_command(
         &mut self,
-        action: PowerAction,
+        command: SystemCommandId,
         platform: &dyn PlatformServices,
     ) -> LauncherEffect {
-        match platform.execute_power(action) {
-            Ok(()) => {
-                self.banner = None;
-                LauncherEffect::HideWindow
+        let power = |action| (platform.execute_power(action), LauncherEffect::HideWindow);
+        let (result, effect) = match command {
+            SystemCommandId::LockScreen => power(PowerAction::Lock),
+            SystemCommandId::Sleep => power(PowerAction::Sleep),
+            SystemCommandId::RestartWindows => power(PowerAction::Restart),
+            SystemCommandId::ClipboardHistory => {
+                self.enter_mode(LauncherMode::Clipboard, true);
+                (Ok(()), LauncherEffect::ClearQuery)
             }
-            Err(err) => {
-                self.banner = Some(err);
-                LauncherEffect::None
+            SystemCommandId::SearchFiles => {
+                self.enter_mode(LauncherMode::Files, true);
+                (Ok(()), LauncherEffect::ClearQuery)
             }
+            SystemCommandId::ClearClipboardHistory => {
+                self.history.clear();
+                (Ok(()), LauncherEffect::SaveClipboardHistory)
+            }
+            SystemCommandId::ArrangeWindow(placement) => {
+                (Ok(()), LauncherEffect::ArrangeWindow(placement))
+            }
+            SystemCommandId::ToggleTheme => (Ok(()), LauncherEffect::ToggleTheme),
+            SystemCommandId::ReloadConfig => (Ok(()), LauncherEffect::ReloadConfig),
+            SystemCommandId::EditConfig => (Ok(()), LauncherEffect::EditConfig),
+            SystemCommandId::OpenSettings => (Ok(()), LauncherEffect::OpenSettings),
+            SystemCommandId::QuitQuayra => (Ok(()), LauncherEffect::QuitApp),
+        };
+        self.finish(result, effect)
+    }
+
+    /// Reports a failure in the banner and keeps the launcher open.
+    fn finish(&mut self, result: Result<(), String>, effect: LauncherEffect) -> LauncherEffect {
+        self.banner = result.err();
+        if self.banner.is_some() {
+            LauncherEffect::None
+        } else {
+            effect
         }
     }
 
     fn rebuild_rows(&mut self) {
+        self.revision += 1;
         self.rows.clear();
         for (idx, candidate) in self.candidates.iter().enumerate() {
             let category = match candidate.action {
                 CandidateAction::CopyCalculation(_) => RowCategory::Calculator,
                 CandidateAction::SystemCommand(_) => RowCategory::System,
                 CandidateAction::LaunchApp(_) => RowCategory::App,
+                CandidateAction::OpenFile(_) => RowCategory::File,
+                CandidateAction::OpenLink(_) => RowCategory::Link,
+                CandidateAction::Paste(_) => RowCategory::Text,
             };
             let pending_confirm = self.pending_confirm_index == Some(idx);
             let subtitle = if pending_confirm {
@@ -321,6 +471,10 @@ mod tests {
                 self.launched.borrow_mut().push(target.to_string());
                 Ok(())
             }
+        }
+
+        fn reveal_file(&self, _path: &str) -> Result<(), String> {
+            Ok(())
         }
 
         fn execute_power(&self, action: PowerAction) -> Result<(), String> {
@@ -442,5 +596,64 @@ mod tests {
         let effect = state.activate_selected(&platform);
         assert_eq!(effect, LauncherEffect::None);
         assert!(state.banner().is_some());
+    }
+    #[test]
+    fn clipboard_mode_pastes_copies_deletes_and_returns_with_escape() {
+        let platform = MockPlatform::new();
+        let mut state = LauncherState::new(test_apps(), 8);
+        state.remember_copied_text("pertama".into(), 10);
+        state.remember_copied_text("kedua".into(), 10);
+
+        state.on_query_changed("Riwayat Clipboard");
+        assert_eq!(state.activate_selected(&platform), LauncherEffect::ClearQuery);
+        assert_eq!(state.mode(), LauncherMode::Clipboard);
+        assert_eq!(state.rows()[0].title, "kedua");
+
+        state.move_down();
+        assert_eq!(state.activate_selected(&platform), LauncherEffect::Paste);
+        assert_eq!(platform.clipboard.borrow().as_deref(), Some("pertama"));
+        state.move_up();
+        assert_eq!(
+            state.activate_selected_alternative(&platform),
+            LauncherEffect::HideWindow
+        );
+        assert_eq!(platform.clipboard.borrow().as_deref(), Some("kedua"));
+
+        assert_eq!(state.delete_selected(), LauncherEffect::SaveClipboardHistory);
+        assert_eq!(state.rows().len(), 1);
+        assert_eq!(state.on_escape(), LauncherEffect::ClearQuery);
+        assert_eq!(state.mode(), LauncherMode::Everything);
+        assert_eq!(state.on_escape(), LauncherEffect::HideWindow);
+
+        state.open_mode(LauncherMode::Clipboard);
+        assert_eq!(state.on_escape(), LauncherEffect::HideWindow);
+    }
+
+    #[test]
+    fn launches_are_counted_but_copied_text_never_reaches_the_statistics() {
+        let platform = MockPlatform::new();
+        let mut state = LauncherState::new(test_apps(), 8);
+        state.on_query_changed("Notepad");
+        assert_eq!(state.activate_selected(&platform), LauncherEffect::HideWindow);
+        assert!(state.take_changed_usage().is_some());
+        assert!(state.take_changed_usage().is_none());
+        state.on_query_changed("");
+        assert_eq!(state.rows()[0].title, "Notepad");
+
+        state.remember_copied_text("rahasia".into(), 10);
+        state.open_mode(LauncherMode::Clipboard);
+        assert_eq!(state.activate_selected(&platform), LauncherEffect::Paste);
+        assert!(state.take_changed_usage().is_none());
+    }
+
+    #[test]
+    fn moving_the_selection_does_not_redraw_the_list() {
+        let mut state = LauncherState::new(test_apps(), 8);
+        let revision = state.revision();
+        state.move_down();
+        state.move_up();
+        assert_eq!(state.revision(), revision);
+        state.on_query_changed("note");
+        assert_ne!(state.revision(), revision);
     }
 }

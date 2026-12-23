@@ -197,11 +197,100 @@ impl Default for LauncherConfig {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClipboardConfig {
+    /// Keep a local, encrypted history of copied text.
+    pub enabled: bool,
+    pub hotkey: String,
+    pub max_items: usize,
+}
+
+impl Default for ClipboardConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            hotkey: "Ctrl+Alt+V".to_string(),
+            max_items: 200,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FilesConfig {
+    pub enabled: bool,
+    /// Searched in addition to Desktop, Documents, Downloads, Pictures, Music, and Videos.
+    pub folders: Vec<String>,
+}
+
+impl Default for FilesConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            folders: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuicklinkConfig {
+    pub name: String,
+    #[serde(default)]
+    pub keyword: String,
+    /// A URL or folder; `{query}` is replaced by the text typed after the keyword.
+    pub url: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnippetConfig {
+    pub name: String,
+    #[serde(default)]
+    pub keyword: String,
+    pub text: String,
+}
+
+fn default_quicklinks() -> Vec<QuicklinkConfig> {
+    [
+        ("Google", "g", "https://www.google.com/search?q={query}"),
+        (
+            "YouTube",
+            "yt",
+            "https://www.youtube.com/results?search_query={query}",
+        ),
+    ]
+    .map(|(name, keyword, url)| QuicklinkConfig {
+        name: name.to_string(),
+        keyword: keyword.to_string(),
+        url: url.to_string(),
+    })
+    .into()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
     pub general: GeneralConfig,
     pub dock: DockConfig,
     pub taskbar: TaskbarConfig,
     pub launcher: LauncherConfig,
+    pub clipboard: ClipboardConfig,
+    pub files: FilesConfig,
+    pub quicklinks: Vec<QuicklinkConfig>,
+    pub snippets: Vec<SnippetConfig>,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            general: GeneralConfig::default(),
+            dock: DockConfig::default(),
+            taskbar: TaskbarConfig::default(),
+            launcher: LauncherConfig::default(),
+            clipboard: ClipboardConfig::default(),
+            files: FilesConfig::default(),
+            quicklinks: default_quicklinks(),
+            snippets: Vec::new(),
+        }
+    }
 }

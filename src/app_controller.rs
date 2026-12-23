@@ -9,16 +9,18 @@ use slint::{ComponentHandle, ModelRc, SharedString, Timer, VecModel};
 use crate::features::config::schema::AppConfig;
 use crate::features::config::{load_or_init_config_at, resolve_config_path, save_config_at};
 use crate::features::dock::DockModel;
-use crate::features::launcher::{LauncherEffect, LauncherState};
+use crate::features::files::FileIndex;
+use crate::features::launcher::{LauncherEffect, LauncherMode, LauncherState};
+use crate::os::traits::{IndexedApp, PlatformServices};
 use crate::os::windows::hotkey::{register_global_hotkey, HotkeyGuard};
 use crate::os::windows::hwnd::extract_hwnd;
 use crate::os::windows::monitor::{
     compute_launcher_bounds, primary_monitor_metrics, PhysicalRect,
 };
 use crate::os::windows::shell_events::ShellEventReceiver;
-use crate::os::windows::shortcuts::scan_default_start_menus;
 use crate::os::windows::status::StatusMonitor;
 use crate::os::windows::taskbar_host::{self, EdgeReservation};
+use crate::os::windows::window_ops::ActiveWindow;
 use crate::os::windows::window_style::{
     apply_launcher_window_style, attach_brand_window_icon, focus_launcher_window,
     set_window_bounds_topmost,
@@ -28,7 +30,7 @@ use crate::os::windows::WindowsPlatform;
 use crate::ui_bridge::brand_slint_image_for_theme;
 use crate::ui_bridge::dock_vm::apply_dock_view_state;
 use crate::ui_bridge::launcher_vm::{
-    sync_launcher_rows, LAUNCHER_LOGICAL_HEIGHT, LAUNCHER_LOGICAL_WIDTH,
+    sync_launcher_mode, sync_launcher_rows, LAUNCHER_LOGICAL_HEIGHT, LAUNCHER_LOGICAL_WIDTH,
 };
 use crate::{
     DockWindow, LauncherRowData, LauncherWindow, PreviewWindow, SettingsWindow, TaskbarWindow,
@@ -36,14 +38,12 @@ use crate::{
 };
 
 mod dock_tasks;
+mod launcher_data;
 mod panels;
 mod previews;
 mod settings;
 
 use previews::PreviewState;
-
-/// Newly installed apps show up the next time the Launcher opens after this long.
-const APP_SCAN_MAX_AGE: Duration = Duration::from_secs(300);
 
 struct RuntimeDomain {
     config: AppConfig,
@@ -78,9 +78,14 @@ pub struct AppController {
     taskbar_clock: Timer,
     launcher_window: LauncherWindow,
     launcher_rows_model: Rc<VecModel<LauncherRowData>>,
-    hotkey_guard: RefCell<Option<HotkeyGuard>>,
+    hotkey_guards: RefCell<Vec<HotkeyGuard>>,
     shell_receiver: RefCell<Option<ShellEventReceiver>>,
-    last_app_scan: Cell<Instant>,
+    last_index_scan: Cell<Instant>,
+    pending_index: RefCell<Option<(Vec<IndexedApp>, FileIndex)>>,
+    history_timer: Timer,
+    previous_window: Cell<Option<ActiveWindow>>,
+    /// `LauncherState::revision` of the rows on screen.
+    drawn_revision: Cell<Option<u64>>,
     launcher_visible: Cell<bool>,
     launcher_styled: Cell<bool>,
     fullscreen_active: Cell<bool>,
@@ -169,9 +174,13 @@ impl AppController {
             taskbar_clock: Timer::default(),
             launcher_window,
             launcher_rows_model,
-            hotkey_guard: RefCell::new(None),
+            hotkey_guards: RefCell::default(),
             shell_receiver: RefCell::new(None),
-            last_app_scan: Cell::new(Instant::now()),
+            last_index_scan: Cell::new(Instant::now()),
+            pending_index: RefCell::default(),
+            history_timer: Timer::default(),
+            previous_window: Cell::default(),
+            drawn_revision: Cell::default(),
             launcher_visible: Cell::new(false),
             launcher_styled: Cell::new(false),
             fullscreen_active: Cell::new(false),
@@ -180,7 +189,8 @@ impl AppController {
         UI_THREAD_CONTROLLER.with(|slot| {
             *slot.borrow_mut() = Some(Rc::downgrade(&controller));
         });
-        controller.rescan_apps();
+        controller.load_launcher_data();
+        controller.rescan_index();
         controller.wire_dock_callbacks();
         controller.wire_settings_callbacks();
         controller.sync_settings_view();
@@ -188,10 +198,11 @@ impl AppController {
         controller.wire_preview_callbacks();
         controller.refresh_window_tasks();
         controller.setup_shell_events();
+        controller.apply_launcher_config();
         controller.realize_and_position_dock()?;
         controller.update_taskbar_visibility();
         controller.watch_foreground();
-        let hotkey_err = controller.rebind_hotkey();
+        let hotkey_err = controller.rebind_hotkeys();
 
         if let Some(err_msg) = hotkey_err {
             {
@@ -209,23 +220,41 @@ impl AppController {
 
         let result = slint::run_event_loop_until_quit();
         taskbar_host::restore();
+        controller.flush_launcher_data();
         Ok(result?)
     }
 
-    fn rebind_hotkey(self: &Rc<Self>) -> Option<String> {
-        // Drop previous guard first so Windows releases the old shortcut before re-registering
-        *self.hotkey_guard.borrow_mut() = None;
+    /// Returns what went wrong, if a shortcut is invalid or taken.
+    fn rebind_hotkeys(&self) -> Option<String> {
+        // Windows has to release the old shortcuts before they can be registered again.
+        self.hotkey_guards.borrow_mut().clear();
 
-        let hotkey_spec = self.domain.borrow().config.general.hotkey.clone();
-        match register_global_hotkey(&hotkey_spec, || {
+        let (launcher, clipboard) = {
+            let dom = self.domain.borrow();
+            let clipboard = &dom.config.clipboard;
+            (
+                dom.config.general.hotkey.clone(),
+                (clipboard.enabled && !clipboard.hotkey.trim().is_empty())
+                    .then(|| clipboard.hotkey.clone()),
+            )
+        };
+        let mut results = vec![register_global_hotkey(&launcher, || {
             on_ui_thread(|ctrl| ctrl.toggle_launcher());
-        }) {
-            Ok(guard) => {
-                *self.hotkey_guard.borrow_mut() = Some(guard);
-                None
+        })];
+        results.extend(clipboard.map(|spec| {
+            register_global_hotkey(&spec, || {
+                on_ui_thread(|ctrl| ctrl.toggle_clipboard_history());
+            })
+        }));
+
+        let mut errors = Vec::new();
+        for result in results {
+            match result {
+                Ok(guard) => self.hotkey_guards.borrow_mut().push(guard),
+                Err(error) => errors.push(error),
             }
-            Err(err) => Some(err),
         }
+        (!errors.is_empty()).then(|| errors.join(" | "))
     }
 
     fn wire_dock_callbacks(self: &Rc<Self>) {
@@ -353,6 +382,29 @@ impl AppController {
             ctrl.handle_launcher_effect(effect);
         });
 
+        let weak = Rc::downgrade(self);
+        self.launcher_window.on_alternative_pressed(move || {
+            let Some(ctrl) = weak.upgrade() else {
+                return;
+            };
+            let effect = {
+                let mut dom = ctrl.domain.borrow_mut();
+                let dom = &mut *dom;
+                dom.launcher_state
+                    .activate_selected_alternative(&dom.platform)
+            };
+            ctrl.refresh_launcher_view();
+            ctrl.handle_launcher_effect(effect);
+        });
+
+        let weak = Rc::downgrade(self);
+        self.launcher_window.on_delete_pressed(move || {
+            if let Some(ctrl) = weak.upgrade() {
+                let effect = ctrl.domain.borrow_mut().launcher_state.delete_selected();
+                ctrl.handle_launcher_effect(effect);
+            }
+        });
+
         let weak_row = Rc::downgrade(self);
         self.launcher_window.on_row_activated(move |idx| {
             let Some(ctrl) = weak_row.upgrade() else {
@@ -380,26 +432,10 @@ impl AppController {
         }
     }
 
-    /// Refreshes the app index on a worker thread: resolving shortcuts can take seconds.
-    fn rescan_apps(&self) {
-        self.last_app_scan.set(Instant::now());
-        std::thread::spawn(|| {
-            let apps = scan_default_start_menus();
-            on_ui_thread(move |ctrl| {
-                {
-                    let mut dom = ctrl.domain.borrow_mut();
-                    let max_results = dom.config.launcher.max_results;
-                    dom.launcher_state.replace_index(apps, max_results);
-                }
-                ctrl.refresh_launcher_view();
-                ctrl.refresh_dock_tasks();
-            });
-        });
-    }
-
     fn show_launcher(self: &Rc<Self>) {
-        if self.last_app_scan.get().elapsed() > APP_SCAN_MAX_AGE {
-            self.rescan_apps();
+        self.refresh_index_if_stale();
+        if let Some(window) = ActiveWindow::current() {
+            self.previous_window.set(Some(window));
         }
         self.launcher_visible.set(true);
         self.refresh_launcher_view();
@@ -464,6 +500,7 @@ impl AppController {
         self.launcher_window.set_query_text(SharedString::new());
         self.refresh_launcher_view();
         let _ = self.launcher_window.hide();
+        self.install_pending_index();
     }
 
     fn refresh_launcher_view(&self) {
@@ -474,16 +511,21 @@ impl AppController {
             platform,
             ..
         } = &mut *dom;
-        sync_launcher_rows(
-            &self.launcher_window,
-            &self.launcher_rows_model,
-            launcher_state,
-            brand_icon,
-            platform,
-        );
+        if self.drawn_revision.replace(Some(launcher_state.revision()))
+            != Some(launcher_state.revision())
+        {
+            sync_launcher_rows(
+                &self.launcher_rows_model,
+                launcher_state,
+                brand_icon,
+                platform,
+            );
+        }
+        sync_launcher_mode(&self.launcher_window, launcher_state);
     }
 
     fn handle_launcher_effect(self: &Rc<Self>, effect: LauncherEffect) {
+        self.save_usage_if_changed();
         match effect {
             LauncherEffect::None => {}
             LauncherEffect::HideWindow => {
@@ -503,6 +545,7 @@ impl AppController {
 
                 let is_dark = new_theme.is_dark();
                 self.apply_theme(is_dark);
+                self.drawn_revision.set(None);
                 self.dock_window.set_brand_icon(new_brand.clone());
                 self.launcher_window.set_brand_icon(new_brand);
                 attach_brand_window_icon(self.dock_window.window(), is_dark);
@@ -510,6 +553,35 @@ impl AppController {
                     attach_brand_window_icon(self.launcher_window.window(), is_dark);
                 }
                 self.refresh_launcher_view();
+            }
+            LauncherEffect::ClearQuery => {
+                self.launcher_window.set_query_text(SharedString::new());
+            }
+            LauncherEffect::Paste => self.paste_into_previous_window(),
+            LauncherEffect::ArrangeWindow(placement) => self.arrange_previous_window(placement),
+            LauncherEffect::SaveClipboardHistory => {
+                self.save_clipboard_history();
+                {
+                    let mut dom = self.domain.borrow_mut();
+                    let state = &mut dom.launcher_state;
+                    if state.mode() == LauncherMode::Everything && state.banner().is_none() {
+                        state.set_banner(Some("Riwayat clipboard dihapus.".to_string()));
+                    }
+                }
+                self.refresh_launcher_view();
+            }
+            LauncherEffect::EditConfig => {
+                let result = {
+                    let dom = self.domain.borrow();
+                    let path = format!("\"{}\"", dom.config_path.display());
+                    // `.toml` often has no associated program.
+                    dom.platform.launch_target("notepad.exe", &path, "")
+                };
+                self.domain
+                    .borrow_mut()
+                    .launcher_state
+                    .set_banner(result.err());
+                self.hide_launcher();
             }
             LauncherEffect::ReloadConfig => {
                 self.reload_configuration();
@@ -553,13 +625,15 @@ impl AppController {
             dom.launcher_state.set_banner(outcome.warning);
         }
 
-        self.rescan_apps();
+        self.apply_launcher_config();
+        self.rescan_index();
 
         let is_dark = new_theme.is_dark();
         self.apply_theme(is_dark);
         self.sync_settings_view();
         self.rebuild_dock();
         self.launcher_window.set_brand_icon(new_brand);
+        self.drawn_revision.set(None);
         attach_brand_window_icon(self.dock_window.window(), is_dark);
         if self.launcher_styled.get() {
             attach_brand_window_icon(self.launcher_window.window(), is_dark);
@@ -570,7 +644,7 @@ impl AppController {
         self.update_taskbar_visibility();
         self.watch_foreground();
 
-        if let Some(hk_err) = self.rebind_hotkey() {
+        if let Some(hk_err) = self.rebind_hotkeys() {
             let mut dom = self.domain.borrow_mut();
             let msg = match dom.launcher_state.banner() {
                 Some(existing) => format!("{existing} | {hk_err}"),
