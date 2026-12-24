@@ -4,6 +4,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use slint::winit_030::{winit, WinitWindowAccessor};
+use windows::Win32::Foundation::HWND;
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, VecModel};
 
 use crate::features::config::schema::AppConfig;
@@ -12,6 +13,7 @@ use crate::features::dock::DockModel;
 use crate::features::files::FileIndex;
 use crate::features::launcher::{LauncherEffect, LauncherMode, LauncherState};
 use crate::os::traits::{IndexedApp, PlatformServices};
+use crate::os::windows::backdrop::Backdrop;
 use crate::os::windows::hotkey::{register_global_hotkey, HotkeyGuard};
 use crate::os::windows::hwnd::extract_hwnd;
 use crate::os::windows::monitor::{
@@ -20,29 +22,33 @@ use crate::os::windows::monitor::{
 use crate::os::windows::shell_events::ShellEventReceiver;
 use crate::os::windows::status::StatusMonitor;
 use crate::os::windows::taskbar_host::{self, EdgeReservation};
-use crate::os::windows::window_ops::ActiveWindow;
+use crate::os::windows::tray_host::TrayHost;
+use crate::os::windows::window_ops::{open_start_menu, ActiveWindow};
 use crate::os::windows::window_style::{
-    apply_launcher_window_style, attach_brand_window_icon, focus_launcher_window,
-    set_window_bounds_topmost,
+    attach_brand_window_icon, focus_launcher_window, has_fluent_fonts, set_window_bounds_topmost,
+    use_dark_title_bar,
 };
 use crate::os::windows::window_tasks::{WindowTask, WindowTaskId};
+use crate::os::windows::windows_key::WindowsKeyHook;
 use crate::os::windows::WindowsPlatform;
-use crate::ui_bridge::brand_slint_image_for_theme;
+use crate::ui_bridge::brand_image;
 use crate::ui_bridge::dock_vm::apply_dock_view_state;
 use crate::ui_bridge::launcher_vm::{
     sync_launcher_mode, sync_launcher_rows, LAUNCHER_LOGICAL_HEIGHT, LAUNCHER_LOGICAL_WIDTH,
 };
 use crate::{
-    DockWindow, LauncherRowData, LauncherWindow, PreviewWindow, SettingsWindow, TaskbarWindow,
-    ThemeTokens,
+    DockWindow, FlyoutWindow, LauncherRowData, LauncherWindow, PreviewWindow, SettingsWindow,
+    TaskbarWindow, ThemeTokens,
 };
 
 mod dock_tasks;
+mod flyouts;
 mod launcher_data;
 mod panels;
 mod previews;
 mod settings;
 
+use flyouts::FlyoutState;
 use previews::PreviewState;
 
 struct RuntimeDomain {
@@ -51,7 +57,6 @@ struct RuntimeDomain {
     dock_model: DockModel,
     launcher_state: LauncherState,
     platform: WindowsPlatform,
-    brand_icon: slint::Image,
     dock_item_count: usize,
 }
 
@@ -70,6 +75,18 @@ pub struct AppController {
     dock_reservation: RefCell<Option<EdgeReservation>>,
     taskbar_reservation: RefCell<Option<EdgeReservation>>,
     taskbar_peeking: Cell<bool>,
+    taskbar_bounds: Cell<PhysicalRect>,
+    /// Tells a restart of Explorer from messages Quayra sends itself.
+    explorer_taskbar: Cell<Option<HWND>>,
+    tray_host: RefCell<Option<TrayHost>>,
+    windows_key: RefCell<Option<WindowsKeyHook>>,
+    dock_backdrop: RefCell<Option<Backdrop>>,
+    /// The glass strip in logical window coordinates: x, y, width, height.
+    dock_strip: Cell<[f32; 4]>,
+    /// Physical pixels per logical pixel on the primary monitor.
+    scale: Cell<f64>,
+    flyout_window: FlyoutWindow,
+    flyouts: FlyoutState,
     preview_window: PreviewWindow,
     previews: PreviewState,
     recycle_bin_timer: Timer,
@@ -110,36 +127,24 @@ impl AppController {
         }
 
         let theme = outcome.config.general.theme;
-        let brand_icon = brand_slint_image_for_theme(theme);
+        let scale = primary_monitor_metrics().scale_factor;
 
         let dock_window = DockWindow::new()?;
         let taskbar_window = TaskbarWindow::new()?;
         let settings_window = SettingsWindow::new()?;
         let preview_window = PreviewWindow::new()?;
-        preview_window
-            .global::<ThemeTokens>()
-            .set_dark_mode(theme.is_dark());
-        taskbar_window
-            .global::<ThemeTokens>()
-            .set_dark_mode(theme.is_dark());
+        let flyout_window = FlyoutWindow::new()?;
         let launcher_window = LauncherWindow::new()?;
         let launcher_rows_model = Rc::new(VecModel::<LauncherRowData>::default());
         launcher_window.set_rows(ModelRc::from(launcher_rows_model.clone()));
-        launcher_window.set_brand_icon(brand_icon.clone());
-
-        dock_window
-            .global::<ThemeTokens>()
-            .set_dark_mode(theme.is_dark());
-        launcher_window
-            .global::<ThemeTokens>()
-            .set_dark_mode(theme.is_dark());
 
         let dock_item_count = dock_model.pins().len();
         apply_dock_view_state(
             &dock_window,
             &dock_model,
             &outcome.config.dock,
-            brand_icon.clone(),
+            theme.is_dark(),
+            scale,
             &mut platform,
         );
 
@@ -150,7 +155,6 @@ impl AppController {
                 dock_model,
                 launcher_state,
                 platform,
-                brand_icon,
                 dock_item_count,
             }),
             dock_window,
@@ -166,6 +170,15 @@ impl AppController {
             dock_reservation: RefCell::default(),
             taskbar_reservation: RefCell::default(),
             taskbar_peeking: Cell::new(false),
+            taskbar_bounds: Cell::default(),
+            explorer_taskbar: Cell::new(taskbar_host::main_taskbar()),
+            tray_host: RefCell::default(),
+            windows_key: RefCell::default(),
+            dock_backdrop: RefCell::default(),
+            dock_strip: Cell::default(),
+            scale: Cell::new(scale),
+            flyout_window,
+            flyouts: FlyoutState::default(),
             preview_window,
             previews: PreviewState::default(),
             recycle_bin_timer: Timer::default(),
@@ -189,6 +202,8 @@ impl AppController {
         UI_THREAD_CONTROLLER.with(|slot| {
             *slot.borrow_mut() = Some(Rc::downgrade(&controller));
         });
+        controller.apply_theme(theme.is_dark());
+        controller.show_brand_images();
         controller.load_launcher_data();
         controller.rescan_index();
         controller.wire_dock_callbacks();
@@ -196,12 +211,15 @@ impl AppController {
         controller.sync_settings_view();
         controller.wire_launcher_callbacks();
         controller.wire_preview_callbacks();
+        controller.wire_flyout_callbacks();
         controller.refresh_window_tasks();
         controller.setup_shell_events();
         controller.apply_launcher_config();
         controller.realize_and_position_dock()?;
         controller.update_taskbar_visibility();
         controller.watch_foreground();
+        controller.sync_windows_key();
+        controller.start_bar_services();
         let hotkey_err = controller.rebind_hotkeys();
 
         if let Some(err_msg) = hotkey_err {
@@ -273,6 +291,16 @@ impl AppController {
                 ctrl.run_dock_action(index, action);
             }
         });
+
+        self.dock_window.on_start_activated(open_start_menu);
+        let weak = Rc::downgrade(self);
+        self.dock_window
+            .on_strip_changed(move |x, y, width, height| {
+                if let Some(ctrl) = weak.upgrade() {
+                    ctrl.dock_strip.set([x, y, width, height]);
+                    ctrl.place_dock_backdrop();
+                }
+            });
 
         let weak = Rc::downgrade(self);
         self.dock_window.on_extra_activated(move |index| {
@@ -433,6 +461,7 @@ impl AppController {
     }
 
     fn show_launcher(self: &Rc<Self>) {
+        self.close_flyout();
         self.refresh_index_if_stale();
         if let Some(window) = ActiveWindow::current() {
             self.previous_window.set(Some(window));
@@ -450,9 +479,7 @@ impl AppController {
         if !self.launcher_styled.get() {
             self.launcher_styled.set(true);
             attach_brand_window_icon(self.launcher_window.window(), is_dark);
-            if let Some(hwnd) = extract_hwnd(self.launcher_window.window()) {
-                apply_launcher_window_style(hwnd);
-            }
+            self.style_panels();
 
             self.launcher_window
                 .window()
@@ -507,7 +534,6 @@ impl AppController {
         let mut dom = self.domain.borrow_mut();
         let RuntimeDomain {
             launcher_state,
-            brand_icon,
             platform,
             ..
         } = &mut *dom;
@@ -517,7 +543,7 @@ impl AppController {
             sync_launcher_rows(
                 &self.launcher_rows_model,
                 launcher_state,
-                brand_icon,
+                self.scale.get(),
                 platform,
             );
         }
@@ -532,26 +558,17 @@ impl AppController {
                 self.hide_launcher();
             }
             LauncherEffect::ToggleTheme => {
-                let (new_theme, new_brand) = {
+                let is_dark = {
                     let mut dom = self.domain.borrow_mut();
                     let next = dom.config.general.theme.toggled();
                     dom.config.general.theme = next;
                     let save_warn = save_config_at(&dom.config_path, &dom.config).err();
                     dom.launcher_state.set_banner(save_warn);
-                    let icon = brand_slint_image_for_theme(next);
-                    dom.brand_icon = icon.clone();
-                    (next, icon)
+                    next.is_dark()
                 };
-
-                let is_dark = new_theme.is_dark();
                 self.apply_theme(is_dark);
-                self.drawn_revision.set(None);
-                self.dock_window.set_brand_icon(new_brand.clone());
-                self.launcher_window.set_brand_icon(new_brand);
-                attach_brand_window_icon(self.dock_window.window(), is_dark);
-                if self.launcher_styled.get() {
-                    attach_brand_window_icon(self.launcher_window.window(), is_dark);
-                }
+                self.show_brand_images();
+                self.rebuild_dock();
                 self.refresh_launcher_view();
             }
             LauncherEffect::ClearQuery => {
@@ -597,31 +614,63 @@ impl AppController {
     }
 
     fn apply_theme(&self, dark: bool) {
-        self.dock_window.global::<ThemeTokens>().set_dark_mode(dark);
-        self.taskbar_window
-            .global::<ThemeTokens>()
-            .set_dark_mode(dark);
-        self.preview_window
-            .global::<ThemeTokens>()
-            .set_dark_mode(dark);
-        self.settings_window
-            .global::<ThemeTokens>()
-            .set_dark_mode(dark);
-        self.launcher_window
-            .global::<ThemeTokens>()
-            .set_dark_mode(dark);
+        let themes = [
+            self.dock_window.global::<ThemeTokens>(),
+            self.taskbar_window.global::<ThemeTokens>(),
+            self.flyout_window.global::<ThemeTokens>(),
+            self.preview_window.global::<ThemeTokens>(),
+            self.settings_window.global::<ThemeTokens>(),
+            self.launcher_window.global::<ThemeTokens>(),
+        ];
+        for theme in themes {
+            theme.set_dark_mode(dark);
+            // Windows 10 only has the older fonts.
+            if !has_fluent_fonts() {
+                theme.set_icon_font("Segoe MDL2 Assets".into());
+                theme.set_text_font("Segoe UI".into());
+                theme.set_display_font("Segoe UI".into());
+            }
+        }
+        self.style_panels();
+        for window in [
+            self.dock_window.window(),
+            self.launcher_window.window(),
+            self.settings_window.window(),
+        ] {
+            attach_brand_window_icon(window, dark);
+        }
+        if let Some(hwnd) = extract_hwnd(self.settings_window.window()) {
+            use_dark_title_bar(hwnd, dark);
+        }
+    }
+
+    /// Draws Quayra's mark for the current theme and scale in the sizes the windows use.
+    fn show_brand_images(&self) {
+        let dark = self.domain.borrow().config.general.theme.is_dark();
+        let image = |logical| brand_image(dark, logical, self.scale.get());
+        self.taskbar_window.set_brand_icon(image(18.0));
+        self.launcher_window.set_brand_icon(image(18.0));
+        self.settings_window.set_brand_icon(image(28.0));
+    }
+
+    fn sync_windows_key(&self) {
+        let enabled = self.domain.borrow().config.launcher.windows_key;
+        let mut hook = self.windows_key.borrow_mut();
+        if !enabled {
+            *hook = None;
+        } else if hook.is_none() {
+            *hook = WindowsKeyHook::start(|| on_ui_thread(|ctrl| ctrl.toggle_launcher()));
+        }
     }
 
     fn reload_configuration(self: &Rc<Self>) {
         let config_path = self.domain.borrow().config_path.clone();
         let outcome = load_or_init_config_at(&config_path);
         let new_theme = outcome.config.general.theme;
-        let new_brand = brand_slint_image_for_theme(new_theme);
 
         {
             let mut dom = self.domain.borrow_mut();
             dom.config = outcome.config;
-            dom.brand_icon = new_brand.clone();
             dom.launcher_state.set_banner(outcome.warning);
         }
 
@@ -632,13 +681,9 @@ impl AppController {
         self.apply_theme(is_dark);
         self.sync_settings_view();
         self.rebuild_dock();
-        self.launcher_window.set_brand_icon(new_brand);
+        self.show_brand_images();
         self.drawn_revision.set(None);
-        attach_brand_window_icon(self.dock_window.window(), is_dark);
-        if self.launcher_styled.get() {
-            attach_brand_window_icon(self.launcher_window.window(), is_dark);
-        }
-
+        self.sync_windows_key();
         self.sync_windows_taskbar();
         self.update_dock_visibility();
         self.update_taskbar_visibility();

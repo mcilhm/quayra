@@ -1,9 +1,10 @@
 import { ThemeTokens } from "../theme/tokens.slint";
+import { Glyph } from "controls.slint";
 
 export component SearchInput inherits Rectangle {
     in-out property <string> query-text;
-    in property <image> brand-icon;
     in property <string> placeholder;
+    in property <string> glyph;
 
     callback query-edited(string);
     callback move-up();
@@ -17,116 +18,57 @@ export component SearchInput inherits Rectangle {
         input.focus();
     }
 
-    height: 54px;
-    background: transparent;
+    height: 60px;
 
-    HorizontalLayout {
-        padding-left: 16px;
-        padding-right: 16px;
-        spacing: 12px;
-        alignment: stretch;
+    Glyph {
+        x: 20px;
+        width: 20px;
+        text: root.glyph;
+        font-size: 18px;
+        color: ThemeTokens.text-secondary;
+    }
 
-        Rectangle {
-            width: 24px;
-            background: transparent;
+    Rectangle {
+        x: 54px;
+        width: parent.width - 74px;
+        clip: true;
 
-            Image {
-                x: 0px;
-                y: (parent.height - self.height) / 2;
-                width: 24px;
-                height: 24px;
-                source: root.brand-icon;
-                image-fit: contain;
-            }
+        if root.query-text == "" : Text {
+            x: 0px;
+            width: 100%;
+            height: 100%;
+            text: root.placeholder;
+            font-family: ThemeTokens.display-font;
+            color: ThemeTokens.text-secondary;
+            font-size: 18px;
+            vertical-alignment: center;
+            overflow: elide;
         }
 
-        Rectangle {
-            horizontal-stretch: 1;
-            background: transparent;
-            clip: true;
+        input := TextInput {
+            x: 0px;
+            width: 100%;
+            height: 100%;
+            single-line: true;
+            accessible-label: root.placeholder;
+            text <=> root.query-text;
+            font-family: ThemeTokens.display-font;
+            color: ThemeTokens.text-primary;
+            font-size: 18px;
+            vertical-alignment: center;
+            selection-background-color: ThemeTokens.accent;
+            selection-foreground-color: ThemeTokens.on-accent;
 
-            if root.query-text == "" : Text {
-                x: 0px;
-                y: 0px;
-                width: 100%;
-                height: 100%;
-                text: root.placeholder;
-                color: ThemeTokens.text-secondary;
-                font-size: 15px;
-                vertical-alignment: center;
-                overflow: elide;
-            }
+            edited => { root.query-edited(self.text); }
 
-            input := TextInput {
-                x: 0px;
-                y: 0px;
-                width: 100%;
-                height: 100%;
-                single-line: true;
-                accessible-label: root.placeholder;
-                text <=> root.query-text;
-                color: ThemeTokens.text-primary;
-                font-size: 15px;
-                vertical-alignment: center;
-                selection-background-color: ThemeTokens.row-selected-bg;
-                selection-foreground-color: ThemeTokens.text-primary;
-
-                edited => {
-                    root.query-edited(self.text);
-                }
-
-                key-pressed(event) => {
-                    if (event.text == Key.UpArrow) {
-                        root.move-up();
-                        return EventResult.accept;
-                    }
-                    if (event.text == Key.DownArrow) {
-                        root.move-down();
-                        return EventResult.accept;
-                    }
-                    if (event.text == Key.Escape) {
-                        root.escape-pressed();
-                        return EventResult.accept;
-                    }
-                    if (event.text == Key.Delete && event.modifiers.control) {
-                        root.delete-pressed();
-                        return EventResult.accept;
-                    }
-                    if (event.text == Key.Return && event.modifiers.control) {
-                        root.alternative-pressed();
-                        return EventResult.accept;
-                    }
-                    if (event.text == Key.Return) {
-                        root.submit-pressed();
-                        return EventResult.accept;
-                    }
-                    return EventResult.reject;
-                }
-            }
-        }
-
-        Rectangle {
-            width: 40px;
-            background: transparent;
-
-            Rectangle {
-                x: 0px;
-                y: (parent.height - self.height) / 2;
-                width: 40px;
-                height: 22px;
-                border-radius: ThemeTokens.radius-badge;
-                background: ThemeTokens.surface-elevated;
-                border-width: 1px;
-                border-color: ThemeTokens.border-subtle;
-
-                Text {
-                    text: "ESC";
-                    color: ThemeTokens.text-secondary;
-                    font-size: 10.5px;
-                    font-weight: 700;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
+            key-pressed(event) => {
+                if event.text == Key.UpArrow { root.move-up(); return EventResult.accept; }
+                if event.text == Key.DownArrow { root.move-down(); return EventResult.accept; }
+                if event.text == Key.Escape { root.escape-pressed(); return EventResult.accept; }
+                if event.text == Key.Delete && event.modifiers.control { root.delete-pressed(); return EventResult.accept; }
+                if event.text == Key.Return && event.modifiers.control { root.alternative-pressed(); return EventResult.accept; }
+                if event.text == Key.Return { root.submit-pressed(); return EventResult.accept; }
+                return EventResult.reject;
             }
         }
     }

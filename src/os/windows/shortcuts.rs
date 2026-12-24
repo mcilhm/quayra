@@ -109,7 +109,7 @@ fn scan_packaged_apps() -> windows::core::Result<Vec<IndexedApp>> {
             let target = packaged_target(&id);
             apps.push(IndexedApp {
                 name,
-                subtitle: "Aplikasi Windows".to_string(),
+                subtitle: String::new(),
                 launch_path: target.clone(),
                 args: String::new(),
                 working_dir: String::new(),
@@ -194,16 +194,6 @@ pub fn scan_shortcut_dirs(dirs: &[PathBuf]) -> Vec<IndexedApp> {
             lnk_str.clone()
         };
 
-        let subtitle = if !target_path.is_empty() {
-            Path::new(&target_path)
-                .file_name()
-                .and_then(|f| f.to_str())
-                .map(|f| format!("Aplikasi ({f})"))
-                .unwrap_or_else(|| "Aplikasi".to_string())
-        } else {
-            "Aplikasi Windows".to_string()
-        };
-
         let final_args = if launch_path == lnk_str {
             String::new()
         } else {
@@ -212,7 +202,7 @@ pub fn scan_shortcut_dirs(dirs: &[PathBuf]) -> Vec<IndexedApp> {
 
         raw_apps.push(IndexedApp {
             name: name.to_string(),
-            subtitle,
+            subtitle: String::new(),
             launch_path,
             args: final_args,
             working_dir,

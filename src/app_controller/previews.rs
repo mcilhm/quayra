@@ -7,7 +7,6 @@ use slint::{ComponentHandle, ModelRc, Timer, TimerMode};
 use crate::os::windows::hwnd::extract_hwnd;
 use crate::os::windows::monitor::{primary_monitor_metrics, PhysicalRect};
 use crate::os::windows::thumbnail::Thumbnail;
-use crate::os::windows::window_style::apply_dock_window_style;
 use crate::PreviewItemData;
 
 use super::{position_passive_window, AppController, WindowTaskId};
@@ -18,11 +17,11 @@ const SWITCH_DELAY: Duration = Duration::from_millis(80);
 const CLOSE_DELAY: Duration = Duration::from_millis(250);
 
 // Logical geometry of `preview_window.slint`.
-const CARD_PITCH: f64 = 212.0;
-const CARD_WIDTH: f64 = 200.0;
-const WINDOW_PADDING: f64 = 28.0;
-const WINDOW_HEIGHT: f64 = 184.0;
-const THUMB_TOP: f64 = 44.0;
+const CARD_PITCH: f64 = 216.0;
+const CARD_WIDTH: f64 = 212.0;
+const WINDOW_PADDING: f64 = 8.0;
+const WINDOW_HEIGHT: f64 = 168.0;
+const THUMB_TOP: f64 = 36.0;
 const THUMB_HEIGHT: f64 = 118.0;
 
 #[derive(Default)]
@@ -170,7 +169,7 @@ impl AppController {
             let _ = self.preview_window.hide();
             return;
         };
-        apply_dock_window_style(host);
+        self.style_panels();
 
         let metrics = primary_monitor_metrics();
         let px = |logical: f64| (logical * metrics.scale_factor).round() as i32;
@@ -184,7 +183,7 @@ impl AppController {
             PhysicalRect {
                 x: x.clamp(screen.x, (screen.x + screen.width - width).max(screen.x)),
                 // The Dock window has 32 px of headroom above a fully magnified icon.
-                y: dock.y + px(28.0) - height,
+                y: dock.y + px(30.0) - height,
                 width,
                 height,
             },
@@ -194,9 +193,9 @@ impl AppController {
             .enumerate()
             .filter_map(|(slot, task)| {
                 let area = PhysicalRect {
-                    x: px(20.0 + slot as f64 * CARD_PITCH + 6.0),
+                    x: px(6.0 + slot as f64 * CARD_PITCH + 8.0),
                     y: px(THUMB_TOP),
-                    width: px(CARD_WIDTH - 12.0),
+                    width: px(CARD_WIDTH - 16.0),
                     height: px(THUMB_HEIGHT),
                 };
                 Thumbnail::show(host, task.hwnd(), area)

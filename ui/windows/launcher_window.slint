@@ -1,17 +1,19 @@
 import { ThemeTokens } from "../theme/tokens.slint";
-import { GlassSurface } from "../components/glass_surface.slint";
+import { Divider, Label } from "../components/controls.slint";
 import { SearchInput } from "../components/search_input.slint";
 import { ResultItem } from "../components/result_item.slint";
 
 export struct LauncherRowData {
     title: string,
     subtitle: string,
-    category-badge: string,
-    initial: string,
+    category: string,
+    glyph: string,
     icon: image,
     has-icon: bool,
     pending-confirm: bool,
 }
+
+export struct KeyHint { keys: string, action: string }
 
 export component LauncherWindow inherits Window {
     no-frame: true;
@@ -24,8 +26,10 @@ export component LauncherWindow inherits Window {
     in property <int> selected-index: 0;
     in property <string> banner-text: "";
     in property <image> brand-icon;
+    in property <string> mode-name;
+    in property <string> glyph;
     in property <string> placeholder;
-    in property <string> hints;
+    in property <[KeyHint]> hints;
     in property <string> empty-title;
     in property <string> empty-hint;
 
@@ -42,32 +46,28 @@ export component LauncherWindow inherits Window {
         search.focus-input();
     }
 
-    width: 656px;
-    height: 484px;
+    width: 700px;
+    height: 516px;
 
     changed query-text => { list.content-y = 0px; }
     changed selected-index => {
-        // Rows are 44px high with 2px between them, after 6px of padding.
-        if root.selected-index * 46px + list.content-y < 0px {
-            list.content-y = -root.selected-index * 46px;
-        } else if root.selected-index * 46px + 56px + list.content-y > list.height {
-            list.content-y = list.height - root.selected-index * 46px - 56px;
+        // Rows are 48px high with 2px between them, after 8px of padding.
+        if root.selected-index * 50px + list.content-y < 0px {
+            list.content-y = -root.selected-index * 50px;
+        } else if root.selected-index * 50px + 64px + list.content-y > list.height {
+            list.content-y = list.height - root.selected-index * 50px - 64px;
         }
     }
 
-    GlassSurface {
-        x: 8px;
-        y: 8px;
-        width: parent.width - 16px;
-        height: parent.height - 16px;
+    Rectangle {
+        background: ThemeTokens.panel;
+        border-radius: ThemeTokens.acrylic ? 0px : ThemeTokens.radius-panel;
 
         VerticalLayout {
-            spacing: 0px;
-
             search := SearchInput {
                 query-text <=> root.query-text;
-                brand-icon: root.brand-icon;
                 placeholder: root.placeholder;
+                glyph: root.glyph;
                 query-edited(val) => { root.query-edited(val); }
                 move-up => { root.move-up(); }
                 move-down => { root.move-down(); }
@@ -76,119 +76,85 @@ export component LauncherWindow inherits Window {
                 delete-pressed => { root.delete-pressed(); }
                 escape-pressed => { root.escape-pressed(); }
             }
+            Divider { }
 
-            // 1px header divider
-            Rectangle {
-                height: 1px;
-                background: ThemeTokens.border-subtle;
-            }
-
-            // Non-fatal warning/error state banner
             if root.banner-text != "" : Rectangle {
-                height: 32px;
-                background: ThemeTokens.row-selected-bg;
-
+                height: 36px;
+                background: ThemeTokens.card;
                 HorizontalLayout {
-                    padding-left: 16px;
-                    padding-right: 16px;
-
-                    Text {
-                        text: root.banner-text;
-                        color: ThemeTokens.accent;
-                        font-size: 11.5px;
-                        font-weight: 600;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    Label { text: root.banner-text; font-size: 12px; color: ThemeTokens.accent; }
                 }
             }
 
-            // Main content area (Results list or Empty state)
             Rectangle {
                 vertical-stretch: 1;
-                background: transparent;
                 clip: true;
 
                 if root.rows.length == 0 : VerticalLayout {
                     alignment: center;
-                    spacing: 6px;
+                    spacing: 4px;
                     padding: 24px;
-
-                    Text {
-                        text: root.empty-title;
-                        color: ThemeTokens.text-primary;
-                        font-size: 14px;
-                        font-weight: 600;
-                        horizontal-alignment: center;
-                    }
-
-                    Text {
-                        text: root.empty-hint;
-                        color: ThemeTokens.text-secondary;
-                        font-size: 12px;
-                        horizontal-alignment: center;
-                    }
+                    Label { text: root.empty-title; font-size: 14px; font-weight: 600; horizontal-alignment: center; }
+                    Label { text: root.empty-hint; font-size: 12px; color: ThemeTokens.text-secondary; horizontal-alignment: center; }
                 }
 
                 list := Flickable {
                     visible: root.rows.length > 0;
                     mouse-drag-pan-enabled: false;
-                    content-height: root.rows.length * 46px + 10px;
+                    content-height: root.rows.length * 50px + 14px;
 
                     VerticalLayout {
-                        padding-left: 8px;
-                        padding-right: 8px;
-                        padding-top: 6px;
-                        padding-bottom: 6px;
+                        padding: 8px;
                         spacing: 2px;
                         alignment: start;
 
                         for row[idx] in root.rows : ResultItem {
                             title: row.title;
                             subtitle: row.subtitle;
-                            category-badge: row.category-badge;
-                            initial: row.initial;
+                            category: row.category;
+                            glyph: row.glyph;
                             icon: row.icon;
                             has-icon: row.has-icon;
                             pending-confirm: row.pending-confirm;
                             selected: idx == root.selected-index;
-                            clicked => {
-                                root.row-activated(idx);
-                            }
+                            clicked => { root.row-activated(idx); }
                         }
                     }
                 }
             }
 
-            // Footer keyboard guide bar
-            Rectangle {
-                height: 1px;
-                background: ThemeTokens.border-subtle;
-            }
-
-            Rectangle {
-                height: 28px;
-                background: transparent;
+            Divider { }
+            HorizontalLayout {
+                height: 40px;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 16px;
 
                 HorizontalLayout {
-                    padding-left: 16px;
-                    padding-right: 16px;
-
-                    Text {
-                        text: "Quayra Offline";
-                        color: ThemeTokens.text-secondary;
-                        font-size: 11px;
-                        font-weight: 600;
-                        vertical-alignment: center;
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        Image { width: round(18px / 1phx) * 1phx; height: self.width; source: root.brand-icon; }
                     }
-
-                    Rectangle { horizontal-stretch: 1; background: transparent; }
-
-                    Text {
-                        text: root.hints;
-                        color: ThemeTokens.text-secondary;
-                        font-size: 11px;
-                        vertical-alignment: center;
+                    Label { text: root.mode-name; font-size: 12px; color: ThemeTokens.text-secondary; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                for hint in root.hints : HorizontalLayout {
+                    spacing: 6px;
+                    Label { text: hint.action; font-size: 12px; color: ThemeTokens.text-secondary; }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: keys.preferred-width + 12px;
+                            height: 20px;
+                            border-radius: ThemeTokens.radius-control;
+                            background: ThemeTokens.card;
+                            border-width: 1px;
+                            border-color: ThemeTokens.border;
+                            keys := Label { text: hint.keys; font-size: 11px; }
+                        }
                     }
                 }
             }

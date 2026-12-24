@@ -31,7 +31,6 @@ pub struct MatchCandidate {
     pub title: String,
     pub subtitle: String,
     pub icon_source: Option<String>,
-    pub use_brand_icon: bool,
     pub action: CandidateAction,
 }
 
@@ -104,7 +103,6 @@ impl SearchEngine {
                     calc.normalized_expr
                 ),
                 icon_source: None,
-                use_brand_icon: false,
                 action: CandidateAction::CopyCalculation(calc.formatted_result),
             });
         }
@@ -119,10 +117,7 @@ impl SearchEngine {
 
         for command in builtin_system_commands() {
             let title_score = self.score(&pattern, command.title);
-            // Keywords only help to find a command; a name that matches should come first.
-            let keyword_score = self
-                .score(&pattern, command.keywords)
-                .map(|score| score.saturating_sub(25));
+            let keyword_score = keyword_score(trimmed, command.keywords);
             if let Some(best) = title_score.max(keyword_score) {
                 let bonus = self.usage.bonus(command.title, now);
                 scored.push((best + bonus, command_row(command)));
@@ -149,8 +144,8 @@ impl SearchEngine {
             self.snippets.push(snippet);
         }
 
-        // Among equal matches the shortest title is the closest one: "Riwayat Clipboard"
-        // has to come before "Hapus Riwayat Clipboard".
+        // Among equal matches the shortest title is the closest one: "Riwayat clipboard"
+        // has to come before "Hapus riwayat clipboard".
         scored.sort_by(|a, b| {
             b.0.cmp(&a.0)
                 .then_with(|| a.1.title.len().cmp(&b.1.title.len()))
@@ -258,11 +253,20 @@ impl SearchEngine {
                 title: preview_line(text),
                 subtitle: describe(text),
                 icon_source: None,
-                use_brand_icon: false,
                 action: CandidateAction::Paste(text.to_string()),
             })
             .collect()
     }
+}
+
+/// Matches whole beginnings of keywords only: scattered letters in a list of words mean
+/// nothing. Scores a little below an equally long match in a name.
+fn keyword_score(query: &str, keywords: &str) -> Option<u32> {
+    let query = query.to_lowercase();
+    let matches = query
+        .split_whitespace()
+        .all(|word| keywords.split(' ').any(|keyword| keyword.starts_with(word)));
+    matches.then(|| query.chars().count() as u32 * 16)
 }
 
 fn app_row(index: usize, app: &IndexedApp) -> MatchCandidate {
@@ -270,7 +274,6 @@ fn app_row(index: usize, app: &IndexedApp) -> MatchCandidate {
         title: app.name.clone(),
         subtitle: app.subtitle.clone(),
         icon_source: Some(app.icon_source.clone()),
-        use_brand_icon: false,
         action: CandidateAction::LaunchApp(index),
     }
 }
@@ -280,7 +283,6 @@ fn command_row(command: &SystemCommandDef) -> MatchCandidate {
         title: command.title.to_string(),
         subtitle: command.subtitle.to_string(),
         icon_source: None,
-        use_brand_icon: command.id.is_quayra_brand(),
         action: CandidateAction::SystemCommand(command.id),
     }
 }
@@ -303,7 +305,6 @@ fn link_row(link: &QuicklinkConfig, query: &str) -> MatchCandidate {
         title,
         subtitle,
         icon_source: None,
-        use_brand_icon: false,
         action: CandidateAction::OpenLink(link.target(query)),
     }
 }
@@ -313,7 +314,6 @@ fn snippet_row(snippet: &SnippetConfig) -> MatchCandidate {
         title: snippet.name.clone(),
         subtitle: preview_line(&snippet.text),
         icon_source: None,
-        use_brand_icon: false,
         action: CandidateAction::Paste(snippet.text.clone()),
     }
 }
@@ -329,7 +329,6 @@ fn file_row(file: &FileRef<'_>) -> MatchCandidate {
             Some(extension) => format!("type:.{extension}"),
             None => "type:.".to_string(),
         }),
-        use_brand_icon: false,
         action: CandidateAction::OpenFile(file.path()),
     }
 }
@@ -383,6 +382,11 @@ mod tests {
         assert!(sleep
             .iter()
             .any(|c| c.action == CandidateAction::SystemCommand(SystemCommandId::Sleep)));
+
+        assert!(!engine
+            .query("note", 0)
+            .iter()
+            .any(|row| row.title.contains("tengah")));
 
         let lock = engine.query("kunci", 0);
         assert!(lock

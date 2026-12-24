@@ -153,7 +153,7 @@ where
         .map_err(|e| format!("Gagal menginisialisasi GlobalHotKeyManager: {e}"))?;
     manager.register(hotkey).map_err(|_| {
         format!(
-            "Shortcut '{spec}' sedang dipakai aplikasi lain. Ubah di config.toml lalu jalankan Reload Quayra Config, atau klik tombol Search di Dock."
+            "Shortcut '{spec}' sedang dipakai aplikasi lain. Ubah di config.toml, lalu jalankan perintah Muat ulang konfigurasi."
         )
     })?;
 

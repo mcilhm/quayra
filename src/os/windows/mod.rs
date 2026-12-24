@@ -1,21 +1,28 @@
 pub mod autostart;
+pub mod backdrop;
 pub mod clipboard;
 pub mod hotkey;
 pub mod hwnd;
 pub mod icons;
+pub mod keyboard;
 pub mod monitor;
+pub mod notifications;
 pub mod power;
+pub mod privacy;
 pub mod process;
 pub mod protect;
+pub mod quick_controls;
 pub mod shell_events;
 pub mod shortcuts;
 pub mod single_instance;
 pub mod status;
 pub mod taskbar_host;
 pub mod thumbnail;
+pub mod tray_host;
 pub mod window_ops;
 pub mod window_style;
 pub mod window_tasks;
+pub mod windows_key;
 
 use crate::os::traits::{PlatformServices, PowerAction, RgbaIcon};
 use self::icons::{IconCache, LAUNCHER_ICON_CACHE_CAP};
@@ -63,17 +70,24 @@ impl PlatformServices for WindowsPlatform {
         clipboard::set_clipboard_unicode_text(text)
     }
 
-    fn load_icon(&mut self, source_path: &str, size_px: u32) -> Option<RgbaIcon> {
-        if size_px <= 32 {
-            let cache_key = format!("{size_px}:{source_path}");
-            if let Some(hit) = self.launcher_icon_cache.get(&cache_key) {
-                return Some(hit);
-            }
-            let extracted = icons::extract_file_rgba_icon(source_path, size_px)?;
-            self.launcher_icon_cache.insert(cache_key, extracted.clone());
-            Some(extracted)
-        } else {
-            icons::extract_file_rgba_icon(source_path, size_px)
+    fn load_icon(&mut self, source_path: &str, sizes: &[u32]) -> Vec<RgbaIcon> {
+        // Only the Launcher asks for one size, and for the same icons again and again.
+        let cache_key = match sizes {
+            [size] => Some(format!("{size}:{source_path}")),
+            _ => None,
+        };
+        if let Some(hit) = cache_key
+            .as_deref()
+            .and_then(|key| self.launcher_icon_cache.get(key))
+        {
+            return vec![hit];
         }
+        let icons: Vec<RgbaIcon> = icons::extract_icon(source_path)
+            .map(|icon| sizes.iter().map(|size| icon.resized(*size)).collect())
+            .unwrap_or_default();
+        if let (Some(key), [icon]) = (cache_key, icons.as_slice()) {
+            self.launcher_icon_cache.insert(key, icon.clone());
+        }
+        icons
     }
 }

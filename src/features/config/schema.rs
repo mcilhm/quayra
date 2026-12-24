@@ -62,6 +62,8 @@ pub struct DockConfig {
     /// Slide away while the active window covers the Dock.
     pub auto_hide: bool,
     pub window_previews: bool,
+    /// A button for the Windows Start menu.
+    pub show_start: bool,
     pub show_downloads: bool,
     pub show_recycle_bin: bool,
     pub pins: Vec<PinConfig>,
@@ -85,13 +87,16 @@ impl Default for TaskbarConfig {
             enabled: true,
             hide_windows_taskbar: true,
             margin_top_px: 0,
-            left: vec![TaskbarItem::Foreground],
+            left: vec![TaskbarItem::System, TaskbarItem::Foreground],
             center: Vec::new(),
             right: vec![
+                TaskbarItem::Sensors,
                 TaskbarItem::Launcher,
+                TaskbarItem::TaskView,
                 TaskbarItem::Tray,
+                TaskbarItem::Language,
                 TaskbarItem::Status,
-                TaskbarItem::Settings,
+                TaskbarItem::Notifications,
                 TaskbarItem::Clock,
             ],
         }
@@ -101,12 +106,19 @@ impl Default for TaskbarConfig {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskbarItem {
+    /// Menu with settings and power options.
+    System,
     Foreground,
     Launcher,
-    /// Opens the hidden Windows taskbar for its tray icons.
+    TaskView,
     Tray,
+    /// Shown while an application uses the microphone or camera.
+    Sensors,
+    /// Shown with more than one keyboard layout.
+    Language,
     /// Network, volume, and battery.
     Status,
+    Notifications,
     Settings,
     Clock,
 }
@@ -146,6 +158,7 @@ impl Default for DockConfig {
             magnified_size_px: 60,
             auto_hide: false,
             window_previews: true,
+            show_start: true,
             show_downloads: true,
             show_recycle_bin: true,
             pins: vec![
@@ -189,11 +202,16 @@ impl Default for DockConfig {
 #[serde(default)]
 pub struct LauncherConfig {
     pub max_results: usize,
+    /// Tapping the Windows key opens Quayra instead of the Start menu.
+    pub windows_key: bool,
 }
 
 impl Default for LauncherConfig {
     fn default() -> Self {
-        Self { max_results: 8 }
+        Self {
+            max_results: 8,
+            windows_key: false,
+        }
     }
 }
 

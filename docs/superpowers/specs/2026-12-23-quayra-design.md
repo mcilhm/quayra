@@ -346,3 +346,23 @@ Backend Direct3D membuat perangkat GPU dan mengompilasi shader untuk setiap jend
 
 ### 8.5 Dependensi tambahan
 `windows-core 0.58` ditulis sebagai dependensi langsung karena makro `implement` memerlukannya untuk notifikasi volume. Crate ini sudah menjadi bagian dari `windows`.
+
+### 8.6 Ikon tajam
+Renderer CPU meregangkan gambar dengan kasar. Karena itu ikon diambil dari daftar gambar 256 px milik Windows, lalu diperkecil sekali dengan filter Lanczos ke ukuran piksel yang benar-benar dipakai. Dock menyiapkan lima ukuran per ikon, dari diam sampai diperbesar penuh.
+
+### 8.7 Bahasa desain
+- **Satu dasar netral, satu aksen.** Aksen terakota hanya menandai yang aktif atau dipilih.
+- **Permukaan** memakai blur akrilik Windows lewat `SetWindowCompositionAttribute`. Fungsi ini tidak didokumentasikan. Jika tidak tersedia, panel menjadi solid. Backdrop resmi (`DWMWA_SYSTEMBACKDROP_TYPE`) tidak dipakai karena menjadi polos pada jendela yang tidak aktif.
+- **Sudut** 8 px mengikuti sudut yang diberikan Windows, sehingga bayangan dan potongannya digambar oleh DWM. Dock memakai jendela blur terpisah di belakangnya, karena jendelanya lebih besar daripada permukaan kacanya.
+- **Huruf dan simbol:** Segoe UI Variable dan Segoe Fluent Icons, dengan Segoe UI dan Segoe MDL2 Assets di Windows 10.
+
+### 8.8 Tray
+`Shell_NotifyIcon` mengirim ikon ke jendela `Shell_TrayWnd` yang paling depan. Quayra membuat jendela tersembunyi dengan nama itu di depan milik Explorer, mencatat ikonnya, lalu meneruskan setiap pesan. Explorer tetap mutakhir dan mengambil alih saat Quayra berakhir. Permintaan ruang layar (`ABM_QUERYPOS`, `ABM_SETPOS`, `ABM_GETTASKBARPOS`) memakai memori bersama dengan pemilik taskbar, jadi untuk ketiganya taskbar asli dimajukan sebentar.
+
+### 8.9 Notifikasi dan kontrol cepat
+- Notifikasi dibaca lewat `UserNotificationListener`. Isinya tidak disimpan. Windows hanya mengizinkan aplikasinya sendiri menindaklanjuti notifikasi, jadi klik membuka aplikasinya.
+- Wi-Fi dan Bluetooth lewat `Windows.Devices.Radios`, media lewat `GlobalSystemMediaTransportControlsSessionManager`, kecerahan lewat `IOCTL_VIDEO_SET_DISPLAY_BRIGHTNESS`.
+- Tidur, mulai ulang, matikan, dan keluar akun butuh klik kedua.
+
+### 8.10 Tombol Windows
+Jika dinyalakan, hook keyboard di thread sendiri mengenali ketukan tombol Windows saja. Tombol hanya dibandingkan, tidak pernah dicatat. Bawaannya mati.

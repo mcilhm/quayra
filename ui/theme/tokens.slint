@@ -1,24 +1,35 @@
+// One neutral base, one accent. The accent marks what is active or chosen, nothing else.
 export global ThemeTokens {
-    in-out property <bool> dark-mode: false;
+    in property <bool> dark-mode: false;
+    // Set once Windows blurs the area behind a panel; without it panels are opaque.
+    in property <bool> acrylic: false;
+    // Windows 10 has neither of these; Rust falls back to the older families there.
+    in property <string> icon-font: "Segoe Fluent Icons";
+    in property <string> text-font: "Segoe UI Variable Text";
+    in property <string> display-font: "Segoe UI Variable Display";
 
-    // Official Command Horizon Palette:
-    // Light (Primary Default): Surface #FAF9F6, Border #D8D6CE, Foreground #141517, Accent #C94A22
-    // Dark:                    Surface #141517, Border #2B2D33, Foreground #F5F4F0, Accent #DE5A30
-    out property <color> surface: root.dark-mode ? #141517 : #FAF9F6;
-    out property <color> surface-glass: root.dark-mode ? #141517FA : #FAF9F6FA;
-    out property <color> surface-elevated: root.dark-mode ? #1E2025 : #EFECE4;
-    out property <color> surface-hover: root.dark-mode ? #F5F4F014 : #1415170F;
-    out property <color> border-subtle: root.dark-mode ? #2B2D33 : #D8D6CE;
-    out property <color> text-primary: root.dark-mode ? #F5F4F0 : #141517;
-    out property <color> text-secondary: root.dark-mode ? #A3A098 : #5C5A54;
-    out property <color> accent: root.dark-mode ? #DE5A30 : #C94A22;
-    out property <color> row-selected-bg: root.dark-mode ? #DE5A3029 : #C94A221F;
-    out property <color> shadow-color: root.dark-mode ? #00000066 : #14151722;
-    out property <color> tooltip-bg: root.dark-mode ? #22242AF5 : #141517F2;
-    out property <color> tooltip-fg: root.dark-mode ? #F5F4F0 : #FAF9F6;
+    out property <color> surface: root.dark-mode ? #1C1D20 : #F6F5F3;
+    out property <color> surface-raised: root.dark-mode ? #28292D : #FFFFFF;
+    out property <color> panel: root.acrylic ? transparent : root.surface;
+    // A card on top of a panel.
+    out property <color> card: root.dark-mode ? #FFFFFF0D : #FFFFFF99;
+    out property <color> card-hover: root.dark-mode ? #FFFFFF17 : #FFFFFFD9;
+    out property <color> hover: root.dark-mode ? #FFFFFF14 : #0000000F;
+    out property <color> pressed: root.dark-mode ? #FFFFFF0A : #0000001A;
+    out property <color> selected: root.dark-mode ? #FFFFFF1F : #00000014;
+    out property <color> border: root.dark-mode ? #FFFFFF1A : #0000001A;
+    out property <color> track: root.dark-mode ? #FFFFFF2E : #0000002B;
 
-    out property <length> radius-panel: 16px;
-    out property <length> radius-item: 10px;
-    out property <length> radius-badge: 6px;
-    out property <duration> hover-duration: 140ms;
+    out property <color> text-primary: root.dark-mode ? #F4F3F1 : #1A1B1E;
+    out property <color> text-secondary: root.dark-mode ? #B4B2AD : #5B5953;
+    out property <color> accent: root.dark-mode ? #E8693F : #C2441C;
+    out property <color> on-accent: root.dark-mode ? #1A1B1E : #FFFFFF;
+    out property <color> tooltip: root.dark-mode ? #323338 : #26272B;
+    out property <color> on-tooltip: #F4F3F1;
+
+    // Panels match the corner radius Windows gives them.
+    out property <length> radius-panel: 8px;
+    out property <length> radius-card: 6px;
+    out property <length> radius-control: 4px;
+    out property <duration> quick: 120ms;
 }

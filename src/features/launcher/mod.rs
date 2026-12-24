@@ -35,7 +35,7 @@ pub struct LauncherRow {
     pub title: String,
     pub subtitle: String,
     pub icon_source: Option<String>,
-    pub use_brand_icon: bool,
+    pub command: Option<SystemCommandId>,
     pub pending_confirm: bool,
 }
 
@@ -424,7 +424,10 @@ impl LauncherState {
                 title: candidate.title.clone(),
                 subtitle,
                 icon_source: candidate.icon_source.clone(),
-                use_brand_icon: candidate.use_brand_icon,
+                command: match candidate.action {
+                    CandidateAction::SystemCommand(command) => Some(command),
+                    _ => None,
+                },
                 pending_confirm,
             });
         }
@@ -487,8 +490,8 @@ mod tests {
             Ok(())
         }
 
-        fn load_icon(&mut self, _source_path: &str, _size_px: u32) -> Option<RgbaIcon> {
-            None
+        fn load_icon(&mut self, _source_path: &str, _sizes: &[u32]) -> Vec<RgbaIcon> {
+            Vec::new()
         }
     }
 
@@ -532,9 +535,9 @@ mod tests {
         let platform = MockPlatform::new();
         let mut state = LauncherState::new(test_apps(), 8);
 
-        state.on_query_changed("Restart Windows");
+        state.on_query_changed("Mulai ulang Windows");
         assert!(!state.rows().is_empty());
-        assert_eq!(state.rows()[0].title, "Restart Windows");
+        assert_eq!(state.rows()[0].title, "Mulai ulang Windows");
 
         // First Enter arms confirmation without firing power action
         let effect1 = state.activate_selected(&platform);
@@ -548,11 +551,11 @@ mod tests {
         assert!(state.rows().iter().all(|r| !r.pending_confirm));
 
         // Re-select Restart Windows, arm again, then edit query -> disarms
-        state.on_query_changed("Restart Windows");
+        state.on_query_changed("Mulai ulang Windows");
         let _ = state.activate_selected(&platform);
         assert!(state.rows()[0].pending_confirm);
 
-        state.on_query_changed("Lock Screen");
+        state.on_query_changed("Kunci layar");
         assert!(state.rows().iter().all(|r| !r.pending_confirm));
         // Lock Screen does NOT require double confirmation -> fires immediately on first Enter
         let lock_effect = state.activate_selected(&platform);
@@ -560,7 +563,7 @@ mod tests {
         assert_eq!(*platform.power_calls.borrow(), vec![PowerAction::Lock]);
 
         // Now test full 2-step Enter confirmation on Restart Windows
-        state.on_query_changed("Restart Windows");
+        state.on_query_changed("Mulai ulang Windows");
         assert_eq!(state.activate_selected(&platform), LauncherEffect::None);
         assert_eq!(state.activate_selected(&platform), LauncherEffect::HideWindow);
         assert_eq!(
@@ -574,7 +577,7 @@ mod tests {
         let platform = MockPlatform::new();
         let mut state = LauncherState::new(test_apps(), 8);
 
-        state.on_query_changed("Quit Quayra");
+        state.on_query_changed("Tutup Quayra");
         assert_eq!(state.activate_selected(&platform), LauncherEffect::None);
         assert!(state.rows()[0].pending_confirm);
 
@@ -604,7 +607,7 @@ mod tests {
         state.remember_copied_text("pertama".into(), 10);
         state.remember_copied_text("kedua".into(), 10);
 
-        state.on_query_changed("Riwayat Clipboard");
+        state.on_query_changed("Riwayat clipboard");
         assert_eq!(state.activate_selected(&platform), LauncherEffect::ClearQuery);
         assert_eq!(state.mode(), LauncherMode::Clipboard);
         assert_eq!(state.rows()[0].title, "kedua");

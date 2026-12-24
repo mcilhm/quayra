@@ -1,4 +1,5 @@
 pub mod calculator;
+pub mod calendar;
 pub mod clipboard_history;
 pub mod config;
 pub mod dock;

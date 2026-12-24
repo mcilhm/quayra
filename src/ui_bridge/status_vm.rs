@@ -15,8 +15,7 @@ pub fn status_icons(status: &SystemStatus) -> String {
     .into_iter()
     .flatten()
     .map(String::from)
-    .collect::<Vec<_>>()
-    .join("  ")
+    .collect()
 }
 
 pub fn battery_label(status: &SystemStatus) -> String {
@@ -36,7 +35,7 @@ fn volume_icon(volume: Volume) -> char {
     }
 }
 
-fn battery_icon(battery: Battery) -> char {
+pub fn battery_icon(battery: Battery) -> char {
     // The ten partial levels are consecutive; "full" was added to the font separately.
     let level = u32::from(battery.percent.min(100)) / 10;
     let glyph = match (battery.charging, level) {

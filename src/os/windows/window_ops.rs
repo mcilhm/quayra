@@ -5,7 +5,7 @@ use std::mem::size_of;
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP,
-    VIRTUAL_KEY, VK_A, VK_CONTROL, VK_LWIN, VK_N, VK_V,
+    VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_S, VK_SHIFT, VK_SPACE, VK_TAB, VK_V,
 };
 use windows::Win32::UI::Shell::SHEmptyRecycleBinW;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -150,12 +150,21 @@ pub fn empty_recycle_bin() {
     }
 }
 
-pub fn open_quick_settings() {
-    press_keys(&[VK_LWIN, VK_A]);
+pub fn open_start_menu() {
+    press_keys(&[VK_LWIN]);
 }
 
-pub fn open_notification_center() {
-    press_keys(&[VK_LWIN, VK_N]);
+pub fn open_task_view() {
+    press_keys(&[VK_LWIN, VK_TAB]);
+}
+
+pub fn switch_language() {
+    press_keys(&[VK_LWIN, VK_SPACE]);
+}
+
+/// The Windows snipping overlay.
+pub fn take_screenshot() {
+    press_keys(&[VK_LWIN, VK_SHIFT, VK_S]);
 }
 
 #[cfg(test)]

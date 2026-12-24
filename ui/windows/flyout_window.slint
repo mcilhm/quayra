@@ -1,0 +1,565 @@
+import { ScrollView, Palette } from "std-widgets.slint";
+import { ThemeTokens } from "../theme/tokens.slint";
+import { Divider, Glyph, Heading, IconButton, Label, LevelSlider, MenuRow } from "../components/controls.slint";
+
+export enum FlyoutPage { none, system, tray, controls, notifications }
+
+export enum SystemAction {
+    none, about, windows-settings, quayra-settings, task-manager, show-taskbar,
+    lock, sleep, restart, shut-down, sign-out, quit,
+}
+
+export struct TrayItemData { tip: string, icon: image }
+
+export struct NotificationData {
+    app: string,
+    title: string,
+    body: string,
+    time: string,
+    icon: image,
+    has-icon: bool,
+}
+
+export struct QuickData {
+    has-wifi: bool,
+    wifi: bool,
+    has-bluetooth: bool,
+    bluetooth: bool,
+    has-volume: bool,
+    volume: int,
+    muted: bool,
+    has-brightness: bool,
+    brightness: int,
+    has-media: bool,
+    media-title: string,
+    media-artist: string,
+    media-playing: bool,
+    has-battery: bool,
+    battery: string,
+    battery-glyph: string,
+}
+
+export enum QuickAction { wifi, bluetooth, dark-mode, screenshot, mute, previous, play-pause, next, settings, power }
+
+component SystemPage inherits VerticalLayout {
+    in property <SystemAction> pending;
+    callback chosen(SystemAction);
+    padding: 6px;
+    alignment: start;
+
+    MenuRow { glyph: "\u{e946}"; text: "Tentang PC ini"; clicked => { root.chosen(SystemAction.about); } }
+    MenuRow { glyph: "\u{e713}"; text: "Pengaturan Windows"; clicked => { root.chosen(SystemAction.windows-settings); } }
+    MenuRow { glyph: "\u{e771}"; text: "Pengaturan Quayra"; clicked => { root.chosen(SystemAction.quayra-settings); } }
+    MenuRow { glyph: "\u{e9d9}"; text: "Task Manager"; clicked => { root.chosen(SystemAction.task-manager); } }
+    MenuRow { glyph: "\u{e90e}"; text: "Tampilkan taskbar Windows"; clicked => { root.chosen(SystemAction.show-taskbar); } }
+    VerticalLayout { padding: 5px; Divider { } }
+    MenuRow { glyph: "\u{e72e}"; text: "Kunci layar"; clicked => { root.chosen(SystemAction.lock); } }
+    MenuRow {
+        glyph: "\u{e708}";
+        emphasized: root.pending == SystemAction.sleep;
+        text: self.emphasized ? "Klik lagi untuk tidur" : "Tidur";
+        clicked => { root.chosen(SystemAction.sleep); }
+    }
+    MenuRow {
+        glyph: "\u{e777}";
+        emphasized: root.pending == SystemAction.restart;
+        text: self.emphasized ? "Klik lagi untuk mulai ulang" : "Mulai ulang";
+        clicked => { root.chosen(SystemAction.restart); }
+    }
+    MenuRow {
+        glyph: "\u{e7e8}";
+        emphasized: root.pending == SystemAction.shut-down;
+        text: self.emphasized ? "Klik lagi untuk mematikan" : "Matikan";
+        clicked => { root.chosen(SystemAction.shut-down); }
+    }
+    MenuRow {
+        glyph: "\u{f3b1}";
+        emphasized: root.pending == SystemAction.sign-out;
+        text: self.emphasized ? "Klik lagi untuk keluar dari akun" : "Keluar dari akun";
+        clicked => { root.chosen(SystemAction.sign-out); }
+    }
+    VerticalLayout { padding: 5px; Divider { } }
+    MenuRow { glyph: "\u{e711}"; text: "Tutup Quayra"; clicked => { root.chosen(SystemAction.quit); } }
+}
+
+component TrayPage inherits Rectangle {
+    in property <[TrayItemData]> items;
+    callback clicked(int, bool, bool);
+    private property <int> hovered: -1;
+    private property <int> rows: max(1, ceil(root.items.length / 6));
+    preferred-width: 6 * 44px + 16px;
+    preferred-height: root.items.length == 0 ? 92px : root.rows * 44px + 46px;
+
+    if root.items.length == 0 : VerticalLayout {
+        padding: 16px;
+        spacing: 4px;
+        alignment: center;
+        Label { text: "Belum ada ikon tray"; font-weight: 600; horizontal-alignment: center; }
+        Label {
+            text: "Aplikasi yang berjalan di latar belakang muncul di sini.";
+            font-size: 12px;
+            color: ThemeTokens.text-secondary;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+
+    for item[index] in root.items : Rectangle {
+        x: 8px + mod(index, 6) * 44px;
+        y: 8px + floor(index / 6) * 44px;
+        width: 44px;
+        height: 44px;
+        border-radius: ThemeTokens.radius-control;
+        background: area.pressed ? ThemeTokens.pressed : area.has-hover ? ThemeTokens.hover : transparent;
+        Image {
+            width: round(20px / 1phx) * 1phx;
+            height: self.width;
+            source: item.icon;
+        }
+        area := TouchArea {
+            accessible-role: button;
+            accessible-label: item.tip;
+            accessible-action-default => { root.clicked(index, false, false); }
+            changed has-hover => {
+                if self.has-hover { root.hovered = index; }
+                else if root.hovered == index { root.hovered = -1; }
+            }
+            double-clicked => { root.clicked(index, false, true); }
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.up && self.has-hover {
+                    if event.button == PointerEventButton.left { root.clicked(index, false, false); }
+                    if event.button == PointerEventButton.right { root.clicked(index, true, false); }
+                }
+            }
+        }
+    }
+
+    if root.items.length > 0 : Label {
+        x: 14px;
+        y: parent.height - 34px;
+        width: parent.width - 28px;
+        height: 28px;
+        font-size: 12px;
+        color: ThemeTokens.text-secondary;
+        text: root.hovered >= 0 ? root.items[root.hovered].tip : root.items.length + " aplikasi di latar belakang";
+    }
+}
+
+component QuickTile inherits Rectangle {
+    in property <string> glyph;
+    in property <string> text;
+    in property <string> state;
+    in property <bool> on;
+    callback clicked();
+
+    height: 56px;
+    horizontal-stretch: 1;
+    border-radius: ThemeTokens.radius-card;
+    background: root.on ? ThemeTokens.accent : area.has-hover ? ThemeTokens.card-hover : ThemeTokens.card;
+    border-width: root.on ? 0px : 1px;
+    border-color: ThemeTokens.border;
+    animate background { duration: ThemeTokens.quick; }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 10px;
+        spacing: 12px;
+        Glyph {
+            width: 18px;
+            text: root.glyph;
+            font-size: 18px;
+            color: root.on ? ThemeTokens.on-accent : ThemeTokens.text-primary;
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Label { text: root.text; font-weight: 600; color: root.on ? ThemeTokens.on-accent : ThemeTokens.text-primary; }
+            Label { text: root.state; font-size: 11.5px; color: root.on ? ThemeTokens.on-accent : ThemeTokens.text-secondary; }
+        }
+    }
+    area := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        accessible-role: button;
+        accessible-label: root.text + ", " + root.state;
+        accessible-action-default => { root.clicked(); }
+        clicked => { root.clicked(); }
+    }
+}
+
+component ControlsPage inherits VerticalLayout {
+    in property <QuickData> quick;
+    callback action(QuickAction);
+    callback volume-changed(int);
+    callback brightness-changed(int);
+    padding: 12px;
+    spacing: 8px;
+    alignment: start;
+
+    if root.quick.has-wifi || root.quick.has-bluetooth : HorizontalLayout {
+        spacing: 8px;
+        if root.quick.has-wifi : QuickTile {
+            width: root.quick.has-bluetooth ? 154px : 316px;
+            glyph: "\u{e701}";
+            text: "Wi-Fi";
+            on: root.quick.wifi;
+            state: self.on ? "Aktif" : "Mati";
+            clicked => { root.action(QuickAction.wifi); }
+        }
+        if root.quick.has-bluetooth : QuickTile {
+            width: root.quick.has-wifi ? 154px : 316px;
+            glyph: "\u{e702}";
+            text: "Bluetooth";
+            on: root.quick.bluetooth;
+            state: self.on ? "Aktif" : "Mati";
+            clicked => { root.action(QuickAction.bluetooth); }
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        QuickTile {
+            width: 154px;
+            glyph: "\u{e708}";
+            text: "Mode gelap";
+            on: ThemeTokens.dark-mode;
+            state: self.on ? "Aktif" : "Mati";
+            clicked => { root.action(QuickAction.dark-mode); }
+        }
+        QuickTile {
+            width: 154px;
+            glyph: "\u{e7a8}";
+            text: "Cuplikan";
+            state: "Ambil layar";
+            clicked => { root.action(QuickAction.screenshot); }
+        }
+    }
+    if root.quick.has-volume || root.quick.has-brightness : Rectangle {
+        border-radius: ThemeTokens.radius-card;
+        background: ThemeTokens.card;
+        border-width: 1px;
+        border-color: ThemeTokens.border;
+        VerticalLayout {
+            padding-left: 8px;
+            padding-right: 16px;
+            padding-top: 6px;
+            padding-bottom: 6px;
+            if root.quick.has-volume : HorizontalLayout {
+                spacing: 8px;
+                IconButton {
+                    glyph: root.quick.muted ? "\u{e74f}" : root.quick.volume < 34 ? "\u{e993}" : root.quick.volume < 67 ? "\u{e994}" : "\u{e995}";
+                    glyph-size: 16px;
+                    label: root.quick.muted ? "Nyalakan suara" : "Bisukan";
+                    clicked => { root.action(QuickAction.mute); }
+                }
+                LevelSlider {
+                    label: "Volume";
+                    value: root.quick.volume;
+                    changed(value) => { root.volume-changed(value); }
+                    released(value) => { root.volume-changed(value); }
+                }
+            }
+            if root.quick.has-brightness : HorizontalLayout {
+                spacing: 8px;
+                Glyph { width: 32px; text: "\u{e706}"; }
+                LevelSlider {
+                    label: "Kecerahan";
+                    minimum: 1;
+                    value: root.quick.brightness;
+                    changed(value) => { root.brightness-changed(value); }
+                    released(value) => { root.brightness-changed(value); }
+                }
+            }
+        }
+    }
+    if root.quick.has-media : Rectangle {
+        height: 60px;
+        border-radius: ThemeTokens.radius-card;
+        background: ThemeTokens.card;
+        border-width: 1px;
+        border-color: ThemeTokens.border;
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 8px;
+            spacing: 2px;
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Label { text: root.quick.media-title; font-weight: 600; }
+                if root.quick.media-artist != "" : Label { text: root.quick.media-artist; font-size: 11.5px; color: ThemeTokens.text-secondary; }
+            }
+            VerticalLayout { alignment: center; IconButton { glyph: "\u{e892}"; label: "Sebelumnya"; clicked => { root.action(QuickAction.previous); } } }
+            VerticalLayout {
+                alignment: center;
+                IconButton {
+                    glyph: root.quick.media-playing ? "\u{e769}" : "\u{e768}";
+                    label: root.quick.media-playing ? "Jeda" : "Putar";
+                    glyph-size: 16px;
+                    clicked => { root.action(QuickAction.play-pause); }
+                }
+            }
+            VerticalLayout { alignment: center; IconButton { glyph: "\u{e893}"; label: "Berikutnya"; clicked => { root.action(QuickAction.next); } } }
+        }
+    }
+    HorizontalLayout {
+        height: 32px;
+        if root.quick.has-battery : HorizontalLayout {
+            padding-left: 6px;
+            spacing: 8px;
+            Glyph { text: root.quick.battery-glyph; }
+            Label { text: root.quick.battery; font-size: 12px; }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        IconButton { glyph: "\u{e713}"; label: "Pengaturan Windows"; clicked => { root.action(QuickAction.settings); } }
+        IconButton { glyph: "\u{e7e8}"; label: "Opsi daya"; clicked => { root.action(QuickAction.power); } }
+    }
+}
+
+component NotificationsPage inherits VerticalLayout {
+    in property <string> today;
+    in property <string> month;
+    in property <[string]> weekdays;
+    // Day numbers; 0 for cells outside the month.
+    in property <[int]> days;
+    // The day to highlight, or 0 in other months.
+    in property <int> current-day;
+    in property <[NotificationData]> items;
+    in property <bool> readable: true;
+    callback month-moved(int);
+    callback opened(int);
+    callback dismissed(int);
+    callback dismissed-all();
+    alignment: start;
+
+    VerticalLayout {
+        padding: 16px;
+        padding-bottom: 12px;
+        spacing: 6px;
+        Heading { text: root.today; }
+        HorizontalLayout {
+            height: 32px;
+            Label { text: root.month; font-weight: 600; horizontal-stretch: 1; }
+            IconButton { glyph: "\u{e76b}"; glyph-size: 11px; label: "Bulan sebelumnya"; clicked => { root.month-moved(-1); } }
+            IconButton { glyph: "\u{e76c}"; glyph-size: 11px; label: "Bulan berikutnya"; clicked => { root.month-moved(1); } }
+        }
+        Rectangle {
+            height: 24px + 6 * 30px;
+            for name[index] in root.weekdays : Label {
+                x: index * parent.width / 7;
+                y: 0px;
+                width: parent.width / 7;
+                height: 24px;
+                text: name;
+                font-size: 11.5px;
+                color: ThemeTokens.text-secondary;
+                horizontal-alignment: center;
+            }
+            for day[index] in root.days : Rectangle {
+                x: mod(index, 7) * parent.width / 7;
+                y: 24px + floor(index / 7) * 30px;
+                width: parent.width / 7;
+                height: 30px;
+                if day == root.current-day && day != 0 : Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 14px;
+                    background: ThemeTokens.accent;
+                }
+                if day != 0 : Label {
+                    text: day;
+                    horizontal-alignment: center;
+                    font-weight: day == root.current-day ? 600 : 400;
+                    color: day == root.current-day ? ThemeTokens.on-accent : ThemeTokens.text-primary;
+                }
+            }
+        }
+    }
+    Divider { }
+    HorizontalLayout {
+        height: 44px;
+        padding-left: 16px;
+        padding-right: 8px;
+        Label { text: "Notifikasi"; font-weight: 600; horizontal-stretch: 1; }
+        if root.items.length > 0 : VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: clear-label.preferred-width + 20px;
+                height: 28px;
+                border-radius: ThemeTokens.radius-control;
+                background: clear.pressed ? ThemeTokens.pressed : clear.has-hover ? ThemeTokens.hover : transparent;
+                clear-label := Label { text: "Hapus semua"; font-size: 12px; }
+                clear := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    accessible-role: button;
+                    accessible-label: "Hapus semua notifikasi";
+                    accessible-action-default => { root.dismissed-all(); }
+                    clicked => { root.dismissed-all(); }
+                }
+            }
+        }
+    }
+    if root.items.length == 0 : VerticalLayout {
+        height: 96px;
+        padding-left: 24px;
+        padding-right: 24px;
+        padding-bottom: 20px;
+        alignment: center;
+        spacing: 2px;
+        Label { text: root.readable ? "Tidak ada notifikasi baru" : "Notifikasi tidak bisa dibaca"; horizontal-alignment: center; }
+        if !root.readable : Label {
+            text: "Izinkan di Pengaturan Windows, Privasi, Notifikasi.";
+            font-size: 12px;
+            color: ThemeTokens.text-secondary;
+            horizontal-alignment: center;
+        }
+    }
+    if root.items.length > 0 : ScrollView {
+        height: min(root.items.length * 90px + 8px, 330px);
+        VerticalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            padding-bottom: 8px;
+            spacing: 6px;
+            alignment: start;
+            for item[index] in root.items : Rectangle {
+                height: 84px;
+                border-radius: ThemeTokens.radius-card;
+                background: card.has-hover ? ThemeTokens.card-hover : ThemeTokens.card;
+                border-width: 1px;
+                border-color: ThemeTokens.border;
+                card := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    accessible-role: button;
+                    accessible-label: item.app + ": " + item.title;
+                    accessible-action-default => { root.opened(index); }
+                    clicked => { root.opened(index); }
+                }
+                HorizontalLayout {
+                    padding: 10px;
+                    padding-right: 6px;
+                    spacing: 10px;
+                    VerticalLayout {
+                        width: 24px;
+                        alignment: start;
+                        if item.has-icon : Image { width: round(24px / 1phx) * 1phx; height: self.width; source: item.icon; }
+                        if !item.has-icon : Glyph { width: 24px; height: 24px; text: "\u{ea8f}"; }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: start;
+                        spacing: 1px;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            Label { text: item.app; font-size: 11.5px; color: ThemeTokens.text-secondary; horizontal-stretch: 1; }
+                            Label { text: item.time; font-size: 11.5px; color: ThemeTokens.text-secondary; }
+                        }
+                        Label { text: item.title; font-weight: 600; }
+                        Label { text: item.body; font-size: 12px; color: ThemeTokens.text-secondary; wrap: word-wrap; max-height: 32px; vertical-alignment: top; }
+                    }
+                    VerticalLayout {
+                        alignment: start;
+                        IconButton {
+                            width: 24px;
+                            height: 24px;
+                            glyph: "\u{e711}";
+                            glyph-size: 9px;
+                            label: "Hapus notifikasi " + item.app;
+                            clicked => { root.dismissed(index); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component FlyoutWindow inherits Window {
+    no-frame: true;
+    background: transparent;
+    always-on-top: true;
+    title: "Quayra Panel";
+
+    in property <FlyoutPage> page;
+    in property <SystemAction> pending-action;
+    in property <[TrayItemData]> tray-items;
+    in property <QuickData> quick;
+    in property <string> today;
+    in property <string> month;
+    in property <[string]> weekdays;
+    in property <[int]> days;
+    in property <int> current-day;
+    in property <[NotificationData]> notifications;
+    in property <bool> notifications-readable: true;
+
+    out property <length> panel-width: root.page == FlyoutPage.system ? 264px
+        : root.page == FlyoutPage.tray ? tray.preferred-width
+        : root.page == FlyoutPage.controls ? 340px : 372px;
+    out property <length> panel-height: root.page == FlyoutPage.system ? system.preferred-height
+        : root.page == FlyoutPage.tray ? tray.preferred-height
+        : root.page == FlyoutPage.controls ? controls.preferred-height : notices.preferred-height;
+
+    callback closed();
+    callback system-chosen(SystemAction);
+    // Index, right button, double click.
+    callback tray-clicked(int, bool, bool);
+    callback quick-chosen(QuickAction);
+    callback volume-changed(int);
+    callback brightness-changed(int);
+    callback month-moved(int);
+    callback notification-opened(int);
+    callback notification-dismissed(int);
+    callback notifications-cleared();
+
+    private property <bool> use-dark-theme: ThemeTokens.dark-mode;
+    init => { root.sync-palette(); }
+    changed use-dark-theme => { root.sync-palette(); }
+    function sync-palette() {
+        Palette.color-scheme = root.use-dark-theme ? ColorScheme.dark : ColorScheme.light;
+    }
+    public function take-focus() { keys.focus(); }
+
+    width: root.panel-width;
+    height: root.panel-height;
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape { root.closed(); return EventResult.accept; }
+            return EventResult.reject;
+        }
+    }
+
+    Rectangle {
+        background: ThemeTokens.panel;
+        border-radius: ThemeTokens.acrylic ? 0px : ThemeTokens.radius-panel;
+
+        system := SystemPage {
+            visible: root.page == FlyoutPage.system;
+            pending: root.pending-action;
+            chosen(action) => { root.system-chosen(action); }
+        }
+        tray := TrayPage {
+            visible: root.page == FlyoutPage.tray;
+            items: root.tray-items;
+            clicked(index, right, double) => { root.tray-clicked(index, right, double); }
+        }
+        controls := ControlsPage {
+            visible: root.page == FlyoutPage.controls;
+            quick: root.quick;
+            action(action) => { root.quick-chosen(action); }
+            volume-changed(value) => { root.volume-changed(value); }
+            brightness-changed(value) => { root.brightness-changed(value); }
+        }
+        notices := NotificationsPage {
+            visible: root.page == FlyoutPage.notifications;
+            today: root.today;
+            month: root.month;
+            weekdays: root.weekdays;
+            days: root.days;
+            current-day: root.current-day;
+            items: root.notifications;
+            readable: root.notifications-readable;
+            month-moved(offset) => { root.month-moved(offset); }
+            opened(index) => { root.notification-opened(index); }
+            dismissed(index) => { root.notification-dismissed(index); }
+            dismissed-all => { root.notifications-cleared(); }
+        }
+    }
+}

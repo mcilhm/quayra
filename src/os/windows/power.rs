@@ -6,7 +6,8 @@ use windows::Win32::Security::{
 };
 use windows::Win32::System::Power::SetSuspendState;
 use windows::Win32::System::Shutdown::{
-    ExitWindowsEx, LockWorkStation, EWX_REBOOT, SHTDN_REASON_MAJOR_OTHER,
+    ExitWindowsEx, LockWorkStation, EWX_HYBRID_SHUTDOWN, EWX_LOGOFF, EWX_POWEROFF, EWX_REBOOT,
+    SHTDN_REASON_MAJOR_OTHER,
 };
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
@@ -63,10 +64,17 @@ pub fn execute_windows_power(action: PowerAction) -> Result<(), String> {
                 Err("Gagal mengaktifkan mode Sleep Windows.".to_string())
             }
         }
-        PowerAction::Restart => {
+        PowerAction::Restart | PowerAction::ShutDown => {
             enable_shutdown_privilege()?;
-            unsafe { ExitWindowsEx(EWX_REBOOT, SHTDN_REASON_MAJOR_OTHER) }
-                .map_err(|e| format!("Gagal me-restart Windows: {e}"))
+            let how = if action == PowerAction::Restart {
+                EWX_REBOOT
+            } else {
+                EWX_POWEROFF | EWX_HYBRID_SHUTDOWN
+            };
+            unsafe { ExitWindowsEx(how, SHTDN_REASON_MAJOR_OTHER) }
+                .map_err(|e| format!("Windows menolak permintaan ini: {e}"))
         }
+        PowerAction::SignOut => unsafe { ExitWindowsEx(EWX_LOGOFF, SHTDN_REASON_MAJOR_OTHER) }
+            .map_err(|e| format!("Gagal keluar dari akun: {e}")),
     }
 }

@@ -123,8 +123,8 @@ mod tests {
             Ok(())
         }
 
-        fn load_icon(&mut self, _source_path: &str, _size_px: u32) -> Option<RgbaIcon> {
-            None
+        fn load_icon(&mut self, _source_path: &str, _sizes: &[u32]) -> Vec<RgbaIcon> {
+            Vec::new()
         }
     }
 

@@ -103,6 +103,28 @@ impl StatusMonitor {
         }
     }
 
+    pub fn set_volume(&self, percent: u32) {
+        if let Some(watch) = &self.volume {
+            unsafe {
+                let level = percent.min(100) as f32 / 100.0;
+                let _ = watch
+                    .endpoint
+                    .SetMasterVolumeLevelScalar(level, std::ptr::null());
+                let _ = watch.endpoint.SetMute(false, std::ptr::null());
+            }
+        }
+    }
+
+    pub fn toggle_mute(&self) {
+        if let Some(watch) = &self.volume {
+            unsafe {
+                if let Ok(muted) = watch.endpoint.GetMute() {
+                    let _ = watch.endpoint.SetMute(!muted.as_bool(), std::ptr::null());
+                }
+            }
+        }
+    }
+
     /// ponytail: follows a changed default output device when this is called (once a minute),
     /// not at once; register an IMMNotificationClient if that delay ever matters.
     pub fn refresh_audio_device(&mut self) {

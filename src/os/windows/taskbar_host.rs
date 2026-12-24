@@ -12,16 +12,18 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_B, VK_LWIN};
 use windows::Win32::UI::Shell::{
-    SHAppBarMessage, ABE_BOTTOM, ABE_TOP, ABM_GETSTATE, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE,
+    SHAppBarMessage, ABE_BOTTOM, ABE_TOP, ABM_GETSTATE, ABM_GETTASKBARPOS, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE,
     ABM_SETPOS, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, FindWindowW, GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId,
-    IsWindowVisible, SetForegroundWindow, ShowWindow, SW_HIDE, SW_SHOWNA,
+    FindWindowExW, GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId,
+    IsWindowVisible, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE,
 };
 
 use super::monitor::PhysicalRect;
 use super::shell_events::WM_QUAYRA_APPBAR;
+use super::tray_host::with_real_taskbar;
 use super::window_ops::press_keys;
 
 fn appbar_data(hwnd: HWND) -> APPBARDATA {
@@ -33,8 +35,29 @@ fn appbar_data(hwnd: HWND) -> APPBARDATA {
     }
 }
 
+/// Sends an app bar request to Explorer's taskbar.
+pub fn appbar_message(message: u32, data: &mut APPBARDATA) -> usize {
+    let mut send = || unsafe { SHAppBarMessage(message, data) };
+    // The others reach Explorer through `TrayHost`, which passes them on. Changing places
+    // would lose tray icons that arrive in that moment.
+    if matches!(message, ABM_QUERYPOS | ABM_SETPOS | ABM_GETTASKBARPOS) {
+        with_real_taskbar(send)
+    } else {
+        send()
+    }
+}
+
+/// Explorer's own taskbar, not the stand-in from `tray_host`.
 pub fn main_taskbar() -> Option<HWND> {
-    unsafe { FindWindowW(w!("Shell_TrayWnd"), None) }.ok()
+    let mut previous = HWND::default();
+    loop {
+        previous = unsafe { FindWindowExW(None, previous, w!("Shell_TrayWnd"), None) }.ok()?;
+        let mut process_id = 0;
+        unsafe { GetWindowThreadProcessId(previous, Some(&mut process_id)) };
+        if process_id != std::process::id() {
+            return Some(previous);
+        }
+    }
 }
 
 fn all_taskbars() -> Vec<HWND> {
@@ -50,7 +73,7 @@ fn all_taskbars() -> Vec<HWND> {
 }
 
 fn auto_hide_state() -> u32 {
-    unsafe { SHAppBarMessage(ABM_GETSTATE, &mut appbar_data(HWND::default())) as u32 }
+    appbar_message(ABM_GETSTATE, &mut appbar_data(HWND::default())) as u32
 }
 
 fn set_auto_hide_state(state: u32) {
@@ -59,7 +82,7 @@ fn set_auto_hide_state(state: u32) {
     }
     let mut data = appbar_data(main_taskbar().unwrap_or_default());
     data.lParam = LPARAM(state as isize);
-    unsafe { SHAppBarMessage(ABM_SETSTATE, &mut data) };
+    appbar_message(ABM_SETSTATE, &mut data);
 }
 
 /// Holds the user's own auto-hide setting while the taskbar is hidden. Its presence means
@@ -95,11 +118,7 @@ pub fn hide() -> Result<(), String> {
 
 /// Brings the hidden taskbar up until another window takes the focus.
 pub fn peek() {
-    for bar in all_taskbars() {
-        unsafe {
-            let _ = ShowWindow(bar, SW_SHOWNA);
-        }
-    }
+    show_all();
     if let Some(bar) = main_taskbar() {
         unsafe {
             let _ = SetForegroundWindow(bar);
@@ -151,7 +170,16 @@ pub fn force_restore() {
 fn show_all() {
     for bar in all_taskbars() {
         unsafe {
-            let _ = ShowWindow(bar, SW_SHOWNA);
+            // `TrayHost` moves the taskbar behind everything else.
+            let _ = SetWindowPos(
+                bar,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
         }
     }
 }
@@ -194,21 +222,27 @@ pub struct EdgeReservation {
     hwnd: HWND,
     edge: ScreenEdge,
     granted: Cell<RECT>,
+    /// Monitor and thickness that `granted` answers.
+    request: Cell<Option<(PhysicalRect, i32)>>,
 }
 
 impl EdgeReservation {
     pub fn new(hwnd: HWND, edge: ScreenEdge) -> Self {
-        unsafe { SHAppBarMessage(ABM_NEW, &mut appbar_data(hwnd)) };
+        appbar_message(ABM_NEW, &mut appbar_data(hwnd));
         Self {
             hwnd,
             edge,
             granted: Cell::default(),
+            request: Cell::default(),
         }
     }
 
     /// Reserves `thickness` pixels and returns the strip Windows granted, which moves inward
     /// when another bar already occupies the edge.
     pub fn reserve(&self, monitor: PhysicalRect, thickness: i32) -> PhysicalRect {
+        if self.request.replace(Some((monitor, thickness))) == Some((monitor, thickness)) {
+            return physical(self.granted.get());
+        }
         let (left, right) = (monitor.x, monitor.x + monitor.width);
         let (top, bottom) = (monitor.y, monitor.y + monitor.height);
         let mut data = appbar_data(self.hwnd);
@@ -222,7 +256,7 @@ impl EdgeReservation {
                 RECT { left, right, top: bottom - thickness, bottom },
             ),
         };
-        unsafe { SHAppBarMessage(ABM_QUERYPOS, &mut data) };
+        appbar_message(ABM_QUERYPOS, &mut data);
         match self.edge {
             ScreenEdge::Top => data.rc.bottom = data.rc.top + thickness,
             ScreenEdge::Bottom => data.rc.top = data.rc.bottom - thickness,
@@ -230,19 +264,28 @@ impl EdgeReservation {
         // Setting a position notifies every bar, this process included; repeating it would loop.
         if self.granted.get() != data.rc {
             self.granted.set(data.rc);
-            unsafe { SHAppBarMessage(ABM_SETPOS, &mut data) };
+            appbar_message(ABM_SETPOS, &mut data);
         }
-        PhysicalRect {
-            x: data.rc.left,
-            y: data.rc.top,
-            width: data.rc.right - data.rc.left,
-            height: data.rc.bottom - data.rc.top,
-        }
+        physical(data.rc)
+    }
+
+    /// Asks Windows again next time, because another bar appeared or left.
+    pub fn refresh(&self) {
+        self.request.set(None);
+    }
+}
+
+fn physical(rect: RECT) -> PhysicalRect {
+    PhysicalRect {
+        x: rect.left,
+        y: rect.top,
+        width: rect.right - rect.left,
+        height: rect.bottom - rect.top,
     }
 }
 
 impl Drop for EdgeReservation {
     fn drop(&mut self) {
-        unsafe { SHAppBarMessage(ABM_REMOVE, &mut appbar_data(self.hwnd)) };
+        appbar_message(ABM_REMOVE, &mut appbar_data(self.hwnd));
     }
 }

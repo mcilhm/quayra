@@ -18,6 +18,28 @@ Tutup Muelle, Raycast, atau PowerToys Run lebih dulu, karena memakai taskbar ata
 `Alt+Space` yang sama. Untuk menjalankan Quayra otomatis, nyalakan **Jalankan saat Windows
 menyala** di Pengaturan.
 
+## Bar atas
+
+| Item | Klik untuk |
+| --- | --- |
+| Logo Quayra | Pengaturan, Task Manager, kunci, tidur, mulai ulang, matikan |
+| Cari, Tampilan tugas | Membuka launcher atau semua jendela |
+| Panah | Ikon tray semua aplikasi, dengan klik kiri, klik ganda, dan klik kanan |
+| Jaringan, volume, baterai | Wi-Fi, Bluetooth, volume, kecerahan, media, mode gelap |
+| Lonceng atau jam | Kalender dan notifikasi |
+
+Ikon mikrofon atau kamera muncul selama ada aplikasi yang memakainya. Bahasa keyboard muncul
+jika ada lebih dari satu. Posisi tiap item diatur di Pengaturan, halaman Bar atas.
+
+Aplikasi yang sudah berjalan diminta mengirim ulang ikon tray-nya saat Quayra dibuka. Beberapa
+aplikasi mengabaikan permintaan itu, dan baru muncul setelah dibuka ulang atau jika Quayra
+berjalan lebih dulu.
+
+## Start Windows
+
+Di Pengaturan, halaman Umum, tombol Start di Dock bisa dihilangkan, dan tombol Windows di
+keyboard bisa membuka Quayra sebagai gantinya. Kombinasi seperti Win+E tetap berfungsi.
+
 ## Dock
 
 | Tindakan | Hasil |
@@ -44,8 +66,8 @@ Ketik nama aplikasi atau file, hitungan seperti `125 * 48`, atau perintah sepert
 ## Konfigurasi
 
 Sebagian besar pengaturan ada di jendela Pengaturan. Sisanya ada di
-`%APPDATA%\Quayra\config.toml`. Buka lewat perintah **Edit config.toml**, lalu jalankan
-**Reload Quayra Config**. Jika ada `config.toml` di samping `quayra.exe`, berkas itu yang
+`%APPDATA%\Quayra\config.toml`. Buka lewat perintah **Buka berkas konfigurasi**, lalu
+jalankan **Muat ulang konfigurasi**. Jika ada `config.toml` di samping `quayra.exe`, berkas itu yang
 dipakai.
 
 ```toml
@@ -71,7 +93,7 @@ Komentar di `config.toml` hilang saat pengaturan disimpan dari jendela Pengatura
 
 Riwayat clipboard hanya berisi teks, disimpan di komputer ini, dan dienkripsi untuk akun
 Windows Anda. Teks yang ditandai rahasia oleh password manager tidak disimpan. Matikan di
-Pengaturan, atau hapus lewat perintah **Hapus Riwayat Clipboard**.
+Pengaturan, atau hapus lewat perintah **Hapus riwayat clipboard**.
 
 ## Jika taskbar Windows tidak kembali
 

@@ -10,7 +10,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Shell::{
-    FOLDERID_RecycleBinFolder, SHAppBarMessage, SHCNRF_InterruptLevel, SHCNRF_ShellLevel,
+    FOLDERID_RecycleBinFolder, SHCNRF_InterruptLevel, SHCNRF_ShellLevel,
     SHChangeNotifyDeregister, SHChangeNotifyEntry, SHChangeNotifyRegister, SHGetKnownFolderIDList,
     ABM_NEW, ABM_REMOVE, ABN_FULLSCREENAPP, ABN_POSCHANGED, ABN_STATECHANGE, APPBARDATA,
     SHCNE_ALLEVENTS,
@@ -19,7 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DeregisterShellHookWindow, DestroyWindow, GetForegroundWindow,
     GetWindowThreadProcessId, RegisterClassExW, RegisterShellHookWindow, RegisterWindowMessageW,
     EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW, EVENT_SYSTEM_FOREGROUND, HSHELL_HIGHBIT,
-    HSHELL_REDRAW, HSHELL_WINDOWACTIVATED, HSHELL_WINDOWCREATED, HSHELL_WINDOWDESTROYED,
+    HSHELL_LANGUAGE,    HSHELL_REDRAW, HSHELL_WINDOWACTIVATED, HSHELL_WINDOWCREATED, HSHELL_WINDOWDESTROYED,
     HSHELL_WINDOWREPLACED, OBJID_WINDOW, PBT_APMPOWERSTATUSCHANGE, WINEVENT_OUTOFCONTEXT,
     WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLIPBOARDUPDATE, WM_DISPLAYCHANGE, WM_ENDSESSION, WM_POWERBROADCAST,
     WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
@@ -48,6 +48,8 @@ pub enum ShellEvent {
     PowerChanged,
     RecycleBinChanged,
     ClipboardChanged,
+    TrayChanged,
+    LanguageChanged,
 }
 
 type ShellCallbackSlot = Option<Box<dyn Fn(ShellEvent)>>;
@@ -58,7 +60,7 @@ thread_local! {
     static TASKBAR_CREATED_MESSAGE: Cell<u32> = const { Cell::new(0) };
 }
 
-fn emit(event: ShellEvent) {
+pub(super) fn emit(event: ShellEvent) {
     SHELL_EVENT_CALLBACK.with(|slot| {
         if let Some(callback) = slot.borrow().as_ref() {
             callback(event);
@@ -125,6 +127,9 @@ unsafe extern "system" fn shell_receiver_wnd_proc(
                 | HSHELL_WINDOWREPLACED
         ) {
             emit(ShellEvent::WindowTasksChanged);
+        }
+        if wparam.0 as u32 == HSHELL_LANGUAGE {
+            emit(ShellEvent::LanguageChanged);
         }
         return LRESULT(0);
     }
@@ -260,7 +265,7 @@ impl ShellEventReceiver {
 
     /// Asks Explorer for fullscreen notifications. Reserves no space.
     pub fn register_appbar(&self) {
-        unsafe { SHAppBarMessage(ABM_NEW, &mut self.appbar_data()) };
+        taskbar_host::appbar_message(ABM_NEW, &mut self.appbar_data());
     }
 
     fn appbar_data(&self) -> APPBARDATA {
@@ -333,8 +338,8 @@ impl Drop for ShellEventReceiver {
         }
         unsafe {
             let _ = SHChangeNotifyDeregister(self.recycle_bin_registration);
-            SHAppBarMessage(ABM_REMOVE, &mut self.appbar_data());
         }
+        taskbar_host::appbar_message(ABM_REMOVE, &mut self.appbar_data());
         if !self.hwnd.is_invalid() {
             unsafe {
                 let _ = DestroyWindow(self.hwnd);

@@ -8,8 +8,8 @@ use crate::os::traits::PlatformServices;
 use crate::os::windows::process::{aliased_app_id, packaged_app_id};
 use crate::os::windows::window_ops::empty_recycle_bin;
 use crate::os::windows::window_tasks::list_window_tasks;
-use crate::ui_bridge::dock_vm::{dock_extras, sync_dock_items};
-use crate::ui_bridge::{extract_initial_glyph, rgba_icon_to_slint_image};
+use crate::ui_bridge::dock_vm::{dock_extras, dock_icon_sizes, sync_dock_items};
+use crate::ui_bridge::{extract_initial_glyph, icon_model};
 use crate::{DockAction, DockItemData};
 
 use super::{AppController, WindowTask, WindowTaskId};
@@ -25,8 +25,17 @@ impl AppController {
         }
     }
 
+    fn window_icons(&self, task: &WindowTask, sizes: &[u32]) -> ModelRc<slint::Image> {
+        let icons: Vec<_> = task
+            .icon()
+            .map(|icon| sizes.iter().map(|size| icon.resized(*size)).collect())
+            .unwrap_or_default();
+        icon_model(&icons)
+    }
+
     pub(super) fn refresh_dock_tasks(&self) {
         let mut domain = self.domain.borrow_mut();
+        let sizes = dock_icon_sizes(&domain.config.dock, self.scale.get());
         let tasks = self.window_tasks.borrow();
         let pins = domain.dock_model.pins();
         let mut rows: Vec<_> = self
@@ -64,15 +73,9 @@ impl AppController {
                         .iter()
                         .position(|group| group.contains(&task.id))
                         .and_then(|index| self.dock_window.get_items().row_data(index))
-                        .filter(|row| row.has_icon)
-                        .map(|row| row.icon);
-                    let icon = cached.or_else(|| {
-                        let file = task.executable.as_deref().and_then(Path::to_str);
-                        let icon = task
-                            .icon()
-                            .or_else(|| file.and_then(|path| domain.platform.load_icon(path, 48)));
-                        icon.map(|icon| rgba_icon_to_slint_image(&icon))
-                    });
+                        .map(|row| row.icons)
+                        .filter(|icons| icons.row_count() > 0);
+                    let icons = cached.unwrap_or_else(|| self.window_icons(task, &sizes));
                     let name = task
                         .app_id
                         .as_ref()
@@ -83,8 +86,8 @@ impl AppController {
                     rows.push(DockItemData {
                         initial: extract_initial_glyph(&name).into(),
                         name: name.into(),
-                        has_icon: icon.is_some(),
-                        icon: icon.unwrap_or_default(),
+                        icons,
+                        starts_group: rows.len() == pins.len() && !pins.is_empty(),
                         ..Default::default()
                     });
                     groups.push(Vec::new());
@@ -99,10 +102,9 @@ impl AppController {
         }
 
         for (row, group) in rows.iter_mut().zip(&mut groups) {
-            if !row.has_icon {
-                if let Some(icon) = group.iter().find_map(|task| task.icon()) {
-                    row.icon = rgba_icon_to_slint_image(&icon);
-                    row.has_icon = true;
+            if row.icons.row_count() == 0 {
+                if let Some(task) = group.first() {
+                    row.icons = self.window_icons(task, &sizes);
                 }
             }
             group.sort_by_key(|task| !task.active);
@@ -164,6 +166,7 @@ impl AppController {
                 std::thread::spawn(empty_recycle_bin);
             }
             DockAction::OpenSettings => self.show_settings(),
+            DockAction::HideStart => self.update_settings(|config| config.dock.show_start = false),
             DockAction::Quit => {
                 let _ = slint::quit_event_loop();
             }
@@ -195,7 +198,7 @@ impl AppController {
         self.report_launch(result);
     }
 
-    fn report_launch(self: &Rc<Self>, result: Result<(), String>) {
+    pub(super) fn report_launch(self: &Rc<Self>, result: Result<(), String>) {
         if let Err(error) = result {
             self.domain
                 .borrow_mut()

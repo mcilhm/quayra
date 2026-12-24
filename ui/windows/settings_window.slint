@@ -1,15 +1,19 @@
-import { ScrollView, Slider, Palette, Switch } from "std-widgets.slint";
+import { ScrollView, Palette } from "std-widgets.slint";
 import { ThemeTokens } from "../theme/tokens.slint";
+import { Divider, Glyph, Heading, Label, LevelSlider, Switch } from "../components/controls.slint";
 
 export enum SettingsToggle {
-    autostart, dark-mode, clipboard,
-    replace-taskbar, top-bar,
+    autostart, dark-mode, replace-taskbar,
+    show-start, windows-key,
+    top-bar,
     auto-hide, magnification, previews, indicators, downloads, recycle-bin,
+    clipboard, files,
 }
 
 export struct SettingsToggleData {
     id: SettingsToggle,
     label: string,
+    hint: string,
     checked: bool,
 }
 
@@ -18,53 +22,102 @@ export struct SettingsItemData {
     position: int,
 }
 
-component Heading inherits Text {
-    color: ThemeTokens.text-primary;
-    font-size: 21px;
-    font-weight: 600;
+component Card inherits Rectangle {
+    border-radius: ThemeTokens.radius-card;
+    background: ThemeTokens.surface-raised;
+    border-width: 1px;
+    border-color: ThemeTokens.border;
+    VerticalLayout { @children }
 }
 
-component Toggles inherits VerticalLayout {
+component Row inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> hint;
+    in property <bool> first;
+    height: root.hint == "" ? 48px : 62px;
+    padding-left: 16px;
+    padding-right: 16px;
+    spacing: 16px;
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        Label { text: root.label; }
+        if root.hint != "" : Label { text: root.hint; font-size: 12px; color: ThemeTokens.text-secondary; }
+    }
+    VerticalLayout { alignment: center; @children }
+}
+
+component Toggles inherits Card {
     in property <[SettingsToggleData]> items;
     callback toggled(SettingsToggle, bool);
-    spacing: 4px;
 
-    for item in root.items : HorizontalLayout {
-        height: 32px;
-        Text {
-            text: item.label;
-            color: ThemeTokens.text-primary;
-            vertical-alignment: center;
-            horizontal-stretch: 1;
+    for item[index] in root.items : VerticalLayout {
+        if index > 0 : Divider { }
+        Row {
+            label: item.label;
+            hint: item.hint;
+            Switch {
+                label: item.label;
+                checked: item.checked;
+                toggled(checked) => { root.toggled(item.id, checked); }
+            }
         }
-        Switch {
-            accessible-label: item.label;
-            checked: item.checked;
-            toggled => { root.toggled(item.id, self.checked); }
-        }
+    }
+}
+
+component NavItem inherits Rectangle {
+    in property <string> glyph;
+    in property <string> text;
+    in property <bool> current;
+    callback clicked();
+    height: 38px;
+    border-radius: ThemeTokens.radius-control;
+    background: root.current ? ThemeTokens.selected : area.has-hover ? ThemeTokens.hover : transparent;
+    HorizontalLayout {
+        padding-left: 12px;
+        spacing: 12px;
+        Glyph { width: 18px; text: root.glyph; color: root.current ? ThemeTokens.accent : ThemeTokens.text-primary; }
+        Label { text: root.text; horizontal-stretch: 1; font-weight: root.current ? 600 : 400; }
+    }
+    area := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        accessible-role: tab;
+        accessible-label: root.text;
+        accessible-action-default => { root.clicked(); }
+        clicked => { root.clicked(); }
     }
 }
 
 export component SettingsWindow inherits Window {
     title: "Pengaturan Quayra";
-    width: 600px;
-    height: 640px;
-    default-font-family: "Segoe UI";
+    width: 820px;
+    height: 600px;
+    default-font-family: ThemeTokens.text-font;
     default-font-size: 13px;
     background: ThemeTokens.surface;
     private property <bool> use-dark-theme: ThemeTokens.dark-mode;
 
+    in property <image> brand-icon;
+    in property <string> version;
     in property <[SettingsToggleData]> general-toggles;
+    in property <[SettingsToggleData]> start-toggles;
     in property <[SettingsToggleData]> bar-toggles;
     in property <[SettingsToggleData]> dock-toggles;
+    in property <[SettingsToggleData]> launcher-toggles;
     in property <[SettingsItemData]> items;
     in property <int> icon-size;
+    in property <int> magnified-size;
     in property <int> edge-margin;
+    in property <string> launcher-hotkey;
+    in property <string> clipboard-hotkey;
     in property <string> feedback;
     callback toggled(SettingsToggle, bool);
     callback item-moved(int, int);
-    callback size-edited(int);
-    callback margin-edited(int);
+    // Which slider: 0 icon size, 1 magnified size, 2 margin.
+    callback size-edited(int, int);
+    callback edit-config();
+
+    private property <int> page;
 
     init => { root.sync-palette(); }
     changed use-dark-theme => { root.sync-palette(); }
@@ -73,105 +126,154 @@ export component SettingsWindow inherits Window {
         Palette.color-scheme = root.use-dark-theme ? ColorScheme.dark : ColorScheme.light;
     }
 
-    VerticalLayout {
+    HorizontalLayout {
+        VerticalLayout {
+            width: 208px;
+            padding: 12px;
+            padding-top: 20px;
+            spacing: 2px;
+            HorizontalLayout {
+                height: 44px;
+                padding-left: 10px;
+                padding-bottom: 12px;
+                spacing: 10px;
+                Image { width: round(28px / 1phx) * 1phx; height: self.width; source: root.brand-icon; }
+                Label { text: "Quayra"; font-family: ThemeTokens.display-font; font-size: 16px; font-weight: 600; horizontal-stretch: 1; }
+            }
+            for item[index] in [
+                { glyph: "\u{e713}", text: "Umum" },
+                { glyph: "\u{e8fc}", text: "Dock" },
+                { glyph: "\u{e90e}", text: "Bar atas" },
+                { glyph: "\u{e721}", text: "Launcher" },
+            ] : NavItem {
+                glyph: item.glyph;
+                text: item.text;
+                current: root.page == index;
+                clicked => { root.page = index; }
+            }
+            Rectangle { vertical-stretch: 1; }
+            Label {
+                height: 32px;
+                text: root.feedback == "" ? "Versi " + root.version : root.feedback;
+                font-size: 12px;
+                color: ThemeTokens.text-secondary;
+                wrap: word-wrap;
+            }
+        }
+        Rectangle { width: 1px; background: ThemeTokens.border; }
         ScrollView {
+            horizontal-stretch: 1;
             VerticalLayout {
-                padding: 26px;
+                padding: 24px;
                 spacing: 12px;
                 alignment: start;
 
-                Heading { text: "Umum"; }
-                Toggles {
-                    items: root.general-toggles;
-                    toggled(id, checked) => { root.toggled(id, checked); }
+                Heading {
+                    height: 32px;
+                    text: root.page == 0 ? "Umum" : root.page == 1 ? "Dock" : root.page == 2 ? "Bar atas" : "Launcher";
                 }
 
-                Rectangle { height: 1px; background: ThemeTokens.border-subtle; }
-                Heading { text: "Bar atas dan taskbar"; }
-                Toggles {
-                    items: root.bar-toggles;
-                    toggled(id, checked) => { root.toggled(id, checked); }
-                }
-                for item[index] in root.items : HorizontalLayout {
-                    height: 34px;
-                    Text {
-                        text: item.label;
-                        color: ThemeTokens.text-primary;
-                        vertical-alignment: center;
-                        horizontal-stretch: 1;
-                    }
-                    Rectangle {
-                        width: 338px;
-                        background: ThemeTokens.surface-elevated;
-                        border-radius: 9px;
-                        HorizontalLayout {
-                            padding: 3px;
-                            spacing: 2px;
-                            for name[pos] in ["Kiri", "Tengah", "Kanan", "Sembunyi"] : Rectangle {
-                                width: 81px;
-                                border-radius: 7px;
-                                background: item.position == pos ? ThemeTokens.surface
-                                    : hover.has-hover ? ThemeTokens.surface-hover : transparent;
-                                border-width: item.position == pos ? 1px : 0px;
-                                border-color: ThemeTokens.border-subtle;
-                                Text {
-                                    text: name;
-                                    color: item.position == pos ? ThemeTokens.accent : ThemeTokens.text-secondary;
-                                    font-weight: item.position == pos ? 600 : 400;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
+                if root.page == 0 : Toggles { items: root.general-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
+                if root.page == 0 : Label { height: 28px; text: "Start Windows"; font-weight: 600; vertical-alignment: bottom; }
+                if root.page == 0 : Toggles { items: root.start-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
+
+                if root.page == 1 : Card {
+                    for name[index] in ["Ukuran ikon", "Ukuran saat diperbesar", "Jarak dari bawah"] : VerticalLayout {
+                        if index > 0 : Divider { }
+                        Row {
+                            label: name;
+                            HorizontalLayout {
+                                width: 300px;
+                                spacing: 12px;
+                                slider := LevelSlider {
+                                    width: 244px;
+                                    label: name;
+                                    minimum: index == 0 ? 24 : index == 1 ? 32 : 0;
+                                    maximum: index == 0 ? 64 : 96;
+                                    value: index == 0 ? root.icon-size : index == 1 ? root.magnified-size : root.edge-margin;
+                                    released(value) => { root.size-edited(index, value); }
                                 }
-                                hover := TouchArea {
-                                    accessible-role: button;
-                                    accessible-label: item.label + " " + name;
-                                    accessible-action-default => { root.item-moved(index, pos); }
-                                    mouse-cursor: pointer;
-                                    clicked => { root.item-moved(index, pos); }
+                                Label {
+                                    width: 44px;
+                                    text: slider.shown + " px";
+                                    horizontal-alignment: right;
+                                    color: ThemeTokens.text-secondary;
+                                }
+                            }
+                        }
+                    }
+                }
+                if root.page == 1 : Toggles { items: root.dock-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
+
+                if root.page == 2 : Toggles { items: root.bar-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
+                if root.page == 2 : Label { height: 28px; text: "Posisi"; font-weight: 600; vertical-alignment: bottom; }
+                if root.page == 2 : Card {
+                    for item[index] in root.items : VerticalLayout {
+                        if index > 0 : Divider { }
+                        Row {
+                            label: item.label;
+                            Rectangle {
+                                width: 312px;
+                                height: 32px;
+                                border-radius: ThemeTokens.radius-control;
+                                background: ThemeTokens.hover;
+                                HorizontalLayout {
+                                    padding: 2px;
+                                    for name[pos] in ["Kiri", "Tengah", "Kanan", "Sembunyi"] : Rectangle {
+                                        width: 77px;
+                                        border-radius: ThemeTokens.radius-control;
+                                        background: item.position == pos ? ThemeTokens.surface-raised
+                                            : choice.has-hover ? ThemeTokens.hover : transparent;
+                                        border-width: item.position == pos ? 1px : 0px;
+                                        border-color: ThemeTokens.border;
+                                        Label {
+                                            text: name;
+                                            font-size: 12px;
+                                            horizontal-alignment: center;
+                                            font-weight: item.position == pos ? 600 : 400;
+                                            color: item.position == pos ? ThemeTokens.text-primary : ThemeTokens.text-secondary;
+                                        }
+                                        choice := TouchArea {
+                                            accessible-role: button;
+                                            accessible-label: item.label + " " + name;
+                                            accessible-action-default => { root.item-moved(index, pos); }
+                                            mouse-cursor: MouseCursor.pointer;
+                                            clicked => { root.item-moved(index, pos); }
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
-                Rectangle { height: 1px; background: ThemeTokens.border-subtle; }
-                Heading { text: "Dock"; }
-                for name[index] in ["Ukuran ikon", "Jarak dari bawah"] : HorizontalLayout {
-                    height: 30px;
-                    spacing: 12px;
-                    Text { text: name; color: ThemeTokens.text-primary; vertical-alignment: center; horizontal-stretch: 1; }
-                    slider := Slider {
-                        width: 268px;
-                        accessible-label: name;
-                        minimum: index == 0 ? 24 : 0;
-                        maximum: index == 0 ? 64 : 100;
-                        step: 1;
-                        value: index == 0 ? root.icon-size : root.edge-margin;
-                        released(value) => {
-                            if index == 0 { root.size-edited(round(value)); }
-                            else { root.margin-edited(round(value)); }
+                if root.page == 3 : Card {
+                    Row { label: "Buka launcher"; Label { text: root.launcher-hotkey; font-weight: 600; } }
+                    Divider { }
+                    Row { label: "Buka riwayat clipboard"; Label { text: root.clipboard-hotkey; font-weight: 600; } }
+                    Divider { }
+                    Row {
+                        label: "Shortcut, quicklinks, dan snippets";
+                        hint: "Diatur di config.toml, lalu jalankan \"Muat ulang konfigurasi\".";
+                        Rectangle {
+                            width: edit-label.preferred-width + 28px;
+                            height: 32px;
+                            border-radius: ThemeTokens.radius-control;
+                            background: edit.pressed ? ThemeTokens.pressed : edit.has-hover ? ThemeTokens.hover : transparent;
+                            border-width: 1px;
+                            border-color: ThemeTokens.track;
+                            edit-label := Label { text: "Buka berkas"; }
+                            edit := TouchArea {
+                                mouse-cursor: MouseCursor.pointer;
+                                accessible-role: button;
+                                accessible-label: "Buka config.toml";
+                                accessible-action-default => { root.edit-config(); }
+                                clicked => { root.edit-config(); }
+                            }
                         }
                     }
-                    Text {
-                        width: 58px; text: round(slider.value) + " px";
-                        vertical-alignment: center; horizontal-alignment: right; color: ThemeTokens.text-secondary;
-                    }
                 }
-                Toggles {
-                    items: root.dock-toggles;
-                    toggled(id, checked) => { root.toggled(id, checked); }
-                }
-            }
-        }
-        Rectangle {
-            height: 34px;
-            Rectangle { y: 0px; height: 1px; background: ThemeTokens.border-subtle; }
-            Text {
-                x: 26px;
-                width: parent.width - 52px;
-                text: root.feedback;
-                color: ThemeTokens.text-secondary;
-                font-size: 12px;
-                overflow: elide;
+                if root.page == 3 : Toggles { items: root.launcher-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
             }
         }
     }

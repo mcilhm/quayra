@@ -1,5 +1,5 @@
 import { ThemeTokens } from "../theme/tokens.slint";
-import { GlassSurface } from "../components/glass_surface.slint";
+import { IconButton, Label } from "../components/controls.slint";
 
 export struct PreviewItemData {
     title: string,
@@ -19,67 +19,49 @@ export component PreviewWindow inherits Window {
     callback closed(int);
     callback hover-changed(bool);
 
-    width: root.items.length * 212px + 28px;
-    height: 184px;
+    width: root.items.length * 216px + 8px;
+    height: 168px;
 
     area := TouchArea {
         changed has-hover => { root.hover-changed(self.has-hover); }
 
-        GlassSurface {
-            x: 8px;
-            y: 8px;
-            width: parent.width - 16px;
-            height: parent.height - 16px;
+        Rectangle {
+            background: ThemeTokens.panel;
+            border-radius: ThemeTokens.acrylic ? 0px : ThemeTokens.radius-panel;
 
             for item[index] in root.items : Rectangle {
-                x: 12px + index * 212px;
-                y: 8px;
-                width: 200px;
-                height: 152px;
-                border-radius: ThemeTokens.radius-item;
-                background: card.has-hover ? ThemeTokens.surface-hover : transparent;
+                x: 6px + index * 216px;
+                y: 6px;
+                width: 212px;
+                height: 156px;
+                border-radius: ThemeTokens.radius-card;
+                background: card.has-hover ? ThemeTokens.hover : transparent;
 
                 card := TouchArea {
-                    mouse-cursor: pointer;
+                    mouse-cursor: MouseCursor.pointer;
                     accessible-role: button;
                     accessible-label: item.title;
                     accessible-action-default => { root.activated(index); }
                     clicked => { root.activated(index); }
                 }
-
-                Text {
-                    x: 8px;
-                    y: 0px;
-                    width: parent.width - 36px;
-                    height: 26px;
+                Label {
+                    x: 10px;
+                    y: 2px;
+                    width: parent.width - 44px;
+                    height: 28px;
                     text: item.title;
-                    color: item.active ? ThemeTokens.accent : ThemeTokens.text-primary;
-                    font-size: 11.5px;
-                    font-weight: 600;
-                    vertical-alignment: center;
-                    overflow: elide;
+                    font-size: 12px;
+                    font-weight: item.active ? 600 : 400;
                 }
-
-                Rectangle {
-                    x: parent.width - 24px;
-                    y: 3px;
-                    width: 20px;
-                    height: 20px;
-                    border-radius: 5px;
-                    background: close.has-hover ? ThemeTokens.accent : transparent;
-                    Text {
-                        text: "\u{e711}";
-                        font-family: "Segoe MDL2 Assets";
-                        font-size: 9px;
-                        color: close.has-hover ? #ffffff : ThemeTokens.text-secondary;
-                    }
-                    close := TouchArea {
-                        mouse-cursor: pointer;
-                        accessible-role: button;
-                        accessible-label: "Tutup " + item.title;
-                        accessible-action-default => { root.closed(index); }
-                        clicked => { root.closed(index); }
-                    }
+                IconButton {
+                    x: parent.width - 28px;
+                    y: 4px;
+                    width: 24px;
+                    height: 24px;
+                    glyph: "\u{e711}";
+                    glyph-size: 9px;
+                    label: "Tutup " + item.title;
+                    clicked => { root.closed(index); }
                 }
             }
         }

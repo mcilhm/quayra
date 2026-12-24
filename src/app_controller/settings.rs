@@ -7,45 +7,81 @@ use crate::features::config::schema::{AppConfig, TaskbarItem};
 use crate::features::config::{load_or_init_config_at, save_config_at};
 use crate::features::launcher::LauncherEffect;
 use crate::os::windows::autostart;
-use crate::os::windows::window_ops::{open_notification_center, open_quick_settings};
-use crate::os::windows::window_style::attach_brand_window_icon;
+use crate::os::windows::hwnd::extract_hwnd;
+use crate::os::windows::window_ops::{open_task_view, switch_language};
+use crate::os::windows::window_style::{attach_brand_window_icon, use_dark_title_bar};
 use crate::{SettingsItemData, SettingsToggle, SettingsToggleData, TaskbarItemKind, ThemeTokens};
 
 use super::AppController;
 
-const ITEMS: [(TaskbarItem, &str); 6] = [
+const ITEMS: [(TaskbarItem, &str); 11] = [
+    (TaskbarItem::System, "Menu sistem"),
     (TaskbarItem::Foreground, "Nama aplikasi aktif"),
-    (TaskbarItem::Launcher, "Pencarian"),
-    (TaskbarItem::Tray, "Ikon tray Windows"),
+    (TaskbarItem::Launcher, "Cari"),
+    (TaskbarItem::TaskView, "Tampilan tugas"),
+    (TaskbarItem::Tray, "Ikon tray"),
+    (TaskbarItem::Sensors, "Mikrofon dan kamera dipakai"),
+    (TaskbarItem::Language, "Bahasa keyboard"),
     (TaskbarItem::Status, "Jaringan, volume, baterai"),
-    (TaskbarItem::Settings, "Pengaturan"),
-    (TaskbarItem::Clock, "Jam"),
+    (TaskbarItem::Notifications, "Notifikasi"),
+    (TaskbarItem::Settings, "Pengaturan Quayra"),
+    (TaskbarItem::Clock, "Tanggal dan jam"),
 ];
+
+fn item_kind(item: TaskbarItem) -> TaskbarItemKind {
+    match item {
+        TaskbarItem::System => TaskbarItemKind::System,
+        TaskbarItem::Foreground => TaskbarItemKind::Foreground,
+        TaskbarItem::Launcher => TaskbarItemKind::Launcher,
+        TaskbarItem::TaskView => TaskbarItemKind::TaskView,
+        TaskbarItem::Tray => TaskbarItemKind::Tray,
+        TaskbarItem::Sensors => TaskbarItemKind::Sensors,
+        TaskbarItem::Language => TaskbarItemKind::Language,
+        TaskbarItem::Status => TaskbarItemKind::Status,
+        TaskbarItem::Notifications => TaskbarItemKind::Notifications,
+        TaskbarItem::Settings => TaskbarItemKind::Settings,
+        TaskbarItem::Clock => TaskbarItemKind::Clock,
+    }
+}
 
 impl AppController {
     pub(super) fn wire_settings_callbacks(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
-        self.settings_window.on_size_edited(move |size| {
+        self.settings_window.on_size_edited(move |slider, size| {
             if let Some(ctrl) = weak.upgrade() {
-                ctrl.update_settings(|config| config.dock.icon_size_px = size.max(0) as u32);
+                ctrl.update_settings(|config| {
+                    let dock = &mut config.dock;
+                    match slider {
+                        0 => dock.icon_size_px = size.max(0) as u32,
+                        1 => dock.magnified_size_px = size.max(0) as u32,
+                        _ => dock.margin_bottom_px = size,
+                    }
+                });
             }
         });
         let weak = Rc::downgrade(self);
-        self.settings_window.on_margin_edited(move |margin| {
+        self.settings_window.on_edit_config(move || {
             if let Some(ctrl) = weak.upgrade() {
-                ctrl.update_settings(|config| config.dock.margin_bottom_px = margin);
+                ctrl.handle_launcher_effect(LauncherEffect::EditConfig);
             }
         });
         let weak = Rc::downgrade(self);
-        self.taskbar_window.on_action(move |item| {
+        self.taskbar_window.on_action(move |item, center| {
             if let Some(ctrl) = weak.upgrade() {
                 match item {
-                    TaskbarItemKind::Launcher => ctrl.toggle_launcher(),
+                    TaskbarItemKind::Launcher => {
+                        ctrl.close_flyout();
+                        ctrl.toggle_launcher();
+                    }
                     TaskbarItemKind::Settings => ctrl.show_settings(),
-                    TaskbarItemKind::Tray => ctrl.toggle_taskbar_peek(),
-                    TaskbarItemKind::Status => open_quick_settings(),
-                    TaskbarItemKind::Clock => open_notification_center(),
-                    TaskbarItemKind::Foreground => {}
+                    TaskbarItemKind::TaskView => open_task_view(),
+                    TaskbarItemKind::Language => switch_language(),
+                    TaskbarItemKind::Foreground | TaskbarItemKind::Sensors => {}
+                    // Without its own tray, Quayra can only show the one Windows has.
+                    TaskbarItemKind::Tray if ctrl.tray_host.borrow().is_none() => {
+                        ctrl.toggle_taskbar_peek();
+                    }
+                    panel => ctrl.toggle_flyout(panel, center),
                 }
             }
         });
@@ -86,17 +122,7 @@ impl AppController {
         let bar = &domain.config.taskbar;
         let groups = [&bar.left, &bar.center, &bar.right];
         let model = |items: &[TaskbarItem]| -> ModelRc<TaskbarItemKind> {
-            let items: Vec<_> = items
-                .iter()
-                .map(|item| match item {
-                    TaskbarItem::Foreground => TaskbarItemKind::Foreground,
-                    TaskbarItem::Launcher => TaskbarItemKind::Launcher,
-                    TaskbarItem::Settings => TaskbarItemKind::Settings,
-                    TaskbarItem::Tray => TaskbarItemKind::Tray,
-                    TaskbarItem::Status => TaskbarItemKind::Status,
-                    TaskbarItem::Clock => TaskbarItemKind::Clock,
-                })
-                .collect();
+            let items: Vec<_> = items.iter().map(|item| item_kind(*item)).collect();
             ModelRc::from(items.as_slice())
         };
         self.taskbar_window.set_left_items(model(groups[0]));
@@ -120,7 +146,8 @@ impl AppController {
                 .iter()
                 .map(|id| SettingsToggleData {
                     id: *id,
-                    label: toggle_label(*id).into(),
+                    label: toggle_text(*id).0.into(),
+                    hint: toggle_text(*id).1.into(),
                     checked: toggle_value(&domain.config, *id),
                 })
                 .collect();
@@ -129,12 +156,14 @@ impl AppController {
         self.settings_window.set_general_toggles(toggles(&[
             SettingsToggle::Autostart,
             SettingsToggle::DarkMode,
-            SettingsToggle::Clipboard,
-        ]));
-        self.settings_window.set_bar_toggles(toggles(&[
             SettingsToggle::ReplaceTaskbar,
-            SettingsToggle::TopBar,
         ]));
+        self.settings_window.set_start_toggles(toggles(&[
+            SettingsToggle::ShowStart,
+            SettingsToggle::WindowsKey,
+        ]));
+        self.settings_window
+            .set_bar_toggles(toggles(&[SettingsToggle::TopBar]));
         self.settings_window.set_dock_toggles(toggles(&[
             SettingsToggle::AutoHide,
             SettingsToggle::Magnification,
@@ -143,6 +172,18 @@ impl AppController {
             SettingsToggle::Downloads,
             SettingsToggle::RecycleBin,
         ]));
+        self.settings_window.set_launcher_toggles(toggles(&[
+            SettingsToggle::Clipboard,
+            SettingsToggle::Files,
+        ]));
+        self.settings_window
+            .set_launcher_hotkey(domain.config.general.hotkey.as_str().into());
+        self.settings_window
+            .set_clipboard_hotkey(domain.config.clipboard.hotkey.as_str().into());
+        self.settings_window
+            .set_version(env!("CARGO_PKG_VERSION").into());
+        self.settings_window
+            .set_magnified_size(domain.config.dock.magnified_size_px.clamp(32, 96) as i32);
         self.settings_window
             .set_icon_size(domain.config.dock.icon_size() as i32);
         self.settings_window
@@ -158,8 +199,8 @@ impl AppController {
         if !window.has_winit_window() {
             let metrics = crate::os::windows::monitor::primary_monitor_metrics();
             let area = metrics.work_rect;
-            let width = (600.0 * metrics.scale_factor).round() as i32;
-            let height = (640.0 * metrics.scale_factor).round() as i32;
+            let width = (820.0 * metrics.scale_factor).round() as i32;
+            let height = (600.0 * metrics.scale_factor).round() as i32;
             window.set_position(slint::PhysicalPosition::new(
                 area.x + (area.width - width).max(0) / 2,
                 area.y + (area.height - height).max(0) / 2,
@@ -172,6 +213,9 @@ impl AppController {
                 if let Some(settings) = weak.upgrade() {
                     if let Ok(window) = settings.window().winit_window().await {
                         attach_brand_window_icon(settings.window(), dark);
+                        if let Some(hwnd) = extract_hwnd(settings.window()) {
+                            use_dark_title_bar(hwnd, dark);
+                        }
                         window.focus_window();
                     }
                 }
@@ -214,12 +258,17 @@ impl AppController {
 
         match saved {
             Ok(()) => {
-                let clipboard_changed = {
+                let (clipboard_changed, files_changed) = {
                     let mut domain = self.domain.borrow_mut();
-                    let changed = domain.config.clipboard != outcome.config.clipboard;
+                    let changed = (
+                        domain.config.clipboard != outcome.config.clipboard,
+                        domain.config.files != outcome.config.files,
+                    );
                     domain.config.taskbar = outcome.config.taskbar;
                     domain.config.dock = outcome.config.dock;
                     domain.config.clipboard = outcome.config.clipboard;
+                    domain.config.files = outcome.config.files;
+                    domain.config.launcher = outcome.config.launcher;
                     changed
                 };
                 if clipboard_changed {
@@ -227,6 +276,10 @@ impl AppController {
                     let error = self.rebind_hotkeys();
                     self.domain.borrow_mut().launcher_state.set_banner(error);
                 }
+                if files_changed {
+                    self.rescan_index();
+                }
+                self.sync_windows_key();
                 self.sync_settings_view();
                 self.sync_windows_taskbar();
                 self.update_taskbar_visibility();
@@ -243,19 +296,38 @@ impl AppController {
     }
 }
 
-fn toggle_label(toggle: SettingsToggle) -> &'static str {
+/// Label and explanation.
+fn toggle_text(toggle: SettingsToggle) -> (&'static str, &'static str) {
     match toggle {
-        SettingsToggle::Autostart => "Jalankan saat Windows menyala",
-        SettingsToggle::DarkMode => "Mode gelap",
-        SettingsToggle::Clipboard => "Simpan riwayat clipboard di komputer ini",
-        SettingsToggle::ReplaceTaskbar => "Sembunyikan taskbar Windows selama Quayra berjalan",
-        SettingsToggle::TopBar => "Tampilkan bar atas",
-        SettingsToggle::AutoHide => "Sembunyikan Dock saat tertutup jendela",
-        SettingsToggle::Magnification => "Perbesar ikon di bawah kursor",
-        SettingsToggle::Previews => "Pratinjau jendela saat kursor di atas ikon",
-        SettingsToggle::Indicators => "Indikator aplikasi terbuka",
-        SettingsToggle::Downloads => "Tampilkan Downloads",
-        SettingsToggle::RecycleBin => "Tampilkan Recycle Bin",
+        SettingsToggle::Autostart => ("Jalankan saat Windows menyala", ""),
+        SettingsToggle::DarkMode => ("Mode gelap", ""),
+        SettingsToggle::ReplaceTaskbar => (
+            "Sembunyikan taskbar Windows",
+            "Taskbar kembali saat Quayra ditutup.",
+        ),
+        SettingsToggle::ShowStart => ("Tampilkan tombol Start di Dock", ""),
+        SettingsToggle::WindowsKey => (
+            "Tombol Windows membuka Quayra",
+            "Start Windows tidak muncul lagi. Kombinasi seperti Win+E tetap berfungsi.",
+        ),
+        SettingsToggle::TopBar => ("Tampilkan bar atas", ""),
+        SettingsToggle::AutoHide => (
+            "Sembunyikan Dock saat tertutup jendela",
+            "Muncul lagi saat kursor menyentuh tepi bawah layar.",
+        ),
+        SettingsToggle::Magnification => ("Perbesar ikon di bawah kursor", ""),
+        SettingsToggle::Previews => ("Pratinjau jendela", ""),
+        SettingsToggle::Indicators => ("Indikator aplikasi terbuka", ""),
+        SettingsToggle::Downloads => ("Tampilkan Downloads", ""),
+        SettingsToggle::RecycleBin => ("Tampilkan Recycle Bin", ""),
+        SettingsToggle::Clipboard => (
+            "Simpan riwayat clipboard",
+            "Hanya teks, terenkripsi di komputer ini. Teks rahasia dari password manager dilewati.",
+        ),
+        SettingsToggle::Files => (
+            "Cari file di folder pribadi",
+            "Desktop, Documents, Downloads, Pictures, Music, dan Videos.",
+        ),
     }
 }
 
@@ -272,6 +344,9 @@ fn config_toggle(config: &mut AppConfig, toggle: SettingsToggle) -> Option<&mut 
     Some(match toggle {
         SettingsToggle::Autostart | SettingsToggle::DarkMode => return None,
         SettingsToggle::Clipboard => &mut config.clipboard.enabled,
+        SettingsToggle::Files => &mut config.files.enabled,
+        SettingsToggle::ShowStart => &mut config.dock.show_start,
+        SettingsToggle::WindowsKey => &mut config.launcher.windows_key,
         SettingsToggle::ReplaceTaskbar => &mut config.taskbar.hide_windows_taskbar,
         SettingsToggle::TopBar => &mut config.taskbar.enabled,
         SettingsToggle::AutoHide => &mut config.dock.auto_hide,

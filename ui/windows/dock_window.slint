@@ -1,17 +1,17 @@
 import { ThemeTokens } from "../theme/tokens.slint";
-import { GlassSurface } from "../components/glass_surface.slint";
 import { DockAction, DockIcon, DockItemKind } from "../components/dock_icon.slint";
 
 export struct DockItemData {
     name: string,
     initial: string,
-    icon: image,
-    has-icon: bool,
+    icons: [image],
     pinned: bool,
     running: bool,
     active: bool,
     windows: [string],
     kind: DockItemKind,
+    // First of the apps that are open without being pinned.
+    starts-group: bool,
 }
 
 export component DockWindow inherits Window {
@@ -22,12 +22,13 @@ export component DockWindow inherits Window {
 
     in property <[DockItemData]> items;
     in property <[DockItemData]> extras;
+    in property <bool> show-start;
     in property <bool> show-tooltips-for-open-apps;
     in property <int> pin-count;
     // Space between the strip and the bottom of the window.
     in property <length> bottom-gap;
     in property <bool> tucked;
-    in property <image> brand-icon;
+    in property <[image]> brand-icons;
     in property <length> icon-box-size: 44px;
     in property <length> magnified-size: 60px;
     in property <length> window-width: 340px;
@@ -35,6 +36,7 @@ export component DockWindow inherits Window {
     in property <length> rest-width: 300px;
     in property <length> content-size: 340px;
 
+    callback start-activated();
     callback pin-activated(int);
     callback window-activated(int, int);
     callback item-action(int, DockAction);
@@ -43,8 +45,12 @@ export component DockWindow inherits Window {
     callback pin-moved(int, int);
     callback toggle-launcher();
     callback hover-changed(bool);
+    // The glass strip moved: x, y, width, height in window coordinates.
+    callback strip-changed(length, length, length, length);
 
     private property <length> pitch: root.icon-box-size + 7px;
+    private property <int> lead: root.show-start ? 1 : 0;
+    private property <bool> has-group: root.pin-count > 0 && root.items.length > root.pin-count;
     private property <length> growth: (root.magnified-size - root.icon-box-size) * 2.5;
     private property <length> rest-left: (root.content-size - root.rest-width) / 2;
     private property <bool> hovered: strip.has-hover && abs((strip.mouse-x - root.content-size / 2) / 1px) < (root.rest-width + root.growth) / 2px;
@@ -58,8 +64,11 @@ export component DockWindow inherits Window {
     private property <length> drag-offset: strip.mouse-x - root.rest-left - root.rest-center(root.drag-from);
     private property <int> drag-to: clamp(round(root.drag-from + root.drag-offset / root.pitch), 0, root.pin-count - 1);
 
+    // Center of an app icon at rest; places after the apps count on from there.
     pure function rest-center(index: int) -> length {
-        return 18px + index * root.pitch + root.icon-box-size / 2;
+        return 18px + (index + root.lead) * root.pitch + root.icon-box-size / 2
+            + (root.has-group && index >= root.pin-count ? 13px : 0px)
+            + (index >= root.items.length ? 13px : 0px);
     }
 
     pure function drag-shift(index: int) -> length {
@@ -75,14 +84,23 @@ export component DockWindow inherits Window {
     width: root.window-width;
     height: root.magnified-size + 62px + root.bottom-gap;
 
-    GlassSurface {
+    glass := Rectangle {
         x: (parent.width - self.width) / 2;
         y: parent.height - self.height - 8px - root.bottom-gap + root.slide;
         width: min(parent.width, row.preferred-width) - 16px;
         height: root.icon-box-size + 14px;
-        border-radius: 18px;
-        background: ThemeTokens.dark-mode ? #191f2bea : #d6dfede6;
-        border-color: ThemeTokens.dark-mode ? #ffffff40 : #ffffffde;
+        border-radius: ThemeTokens.radius-panel;
+        background: ThemeTokens.panel;
+        border-width: ThemeTokens.acrylic ? 0px : 1px;
+        border-color: ThemeTokens.border;
+
+        changed width => { root.report-strip(); }
+        changed x => { root.report-strip(); }
+        changed y => { root.report-strip(); }
+        changed height => { root.report-strip(); }
+    }
+    function report-strip() {
+        root.strip-changed(glass.x, glass.y, glass.width, glass.height);
     }
 
     Flickable {
@@ -108,11 +126,24 @@ export component DockWindow inherits Window {
                 spacing: 3px;
                 alignment: center;
 
+                if root.show-start : DockIcon {
+                    label: "Start";
+                    kind: DockItemKind.start;
+                    box-size: root.icon-box-size;
+                    magnified-size: root.magnified-size;
+                    strip-width: root.content-size;
+                    pointer-pos: root.pointer-pos;
+                    rest-center: root.rest-center(-1);
+                    zoom: root.zoom;
+                    activated => { root.start-activated(); }
+                    action(action) => { root.item-action(-1, action); }
+                }
+
                 for item[idx] in root.items : DockIcon {
                     label: item.name;
                     initial: item.initial;
-                    icon: item.icon;
-                    has-icon: item.has-icon;
+                    icons: item.icons;
+                    starts-group: item.starts-group;
                     pinned: item.pinned;
                     running: item.running;
                     active: item.active;
@@ -138,47 +169,33 @@ export component DockWindow inherits Window {
                     }
                 }
 
-                // 1px separator between apps and fixed places
-                Rectangle {
-                    width: 9px;
-                    background: transparent;
-
-                    Rectangle {
-                        x: 4px;
-                        y: parent.height - self.height - 14px;
-                        width: 1px;
-                        height: root.icon-box-size - 14px;
-                        background: ThemeTokens.dark-mode ? #ffffff45 : #25324a38;
-                    }
-                }
-
                 for extra[idx] in root.extras : DockIcon {
                     label: extra.name;
                     initial: extra.initial;
-                    icon: extra.icon;
-                    has-icon: extra.has-icon;
+                    icons: extra.icons;
                     kind: extra.kind;
+                    starts-group: idx == 0;
                     box-size: root.icon-box-size;
                     magnified-size: root.magnified-size;
                     strip-width: root.content-size;
                     pointer-pos: root.pointer-pos;
-                    rest-center: root.rest-center(root.items.length + idx) + 12px;
+                    rest-center: root.rest-center(root.items.length + idx);
                     zoom: root.zoom;
                     activated => { root.extra-activated(idx); }
                     action(action) => { root.item-action(-1, action); }
                 }
 
                 DockIcon {
-                    label: "Quayra Launcher";
+                    label: "Quayra";
                     initial: "Q";
-                    icon: root.brand-icon;
-                    has-icon: true;
+                    icons: root.brand-icons;
                     kind: DockItemKind.launcher;
+                    starts-group: root.extras.length == 0;
                     box-size: root.icon-box-size;
                     magnified-size: root.magnified-size;
                     strip-width: root.content-size;
                     pointer-pos: root.pointer-pos;
-                    rest-center: root.rest-center(root.items.length + root.extras.length) + 12px;
+                    rest-center: root.rest-center(root.items.length + root.extras.length);
                     zoom: root.zoom;
                     activated => { root.toggle-launcher(); }
                     action(action) => { root.item-action(-1, action); }

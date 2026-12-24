@@ -7,6 +7,7 @@ use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, Timer, TimerMode};
 
 use crate::features::dock::DockModel;
+use crate::os::windows::backdrop::Backdrop;
 use crate::os::windows::hwnd::extract_hwnd;
 use crate::os::windows::monitor::{
     avoid_desktop_panels, compute_dock_bounds, primary_monitor_metrics, PhysicalRect,
@@ -14,8 +15,10 @@ use crate::os::windows::monitor::{
 use crate::os::windows::shell_events::{ShellEvent, ShellEventReceiver};
 use crate::os::windows::status::StatusMonitor;
 use crate::os::windows::taskbar_host::{self, EdgeReservation, ScreenEdge};
+use crate::os::windows::tray_host::TrayHost;
 use crate::os::windows::window_style::{
-    apply_dock_window_style, attach_brand_window_icon, set_window_hit_region,
+    apply_acrylic, apply_dock_window_style, apply_panel_window_style, attach_brand_window_icon,
+    set_window_hit_region,
 };
 use crate::os::windows::window_tasks::{clock_until_next_minute, foreground_covers};
 use crate::ui_bridge::dock_vm::{
@@ -24,12 +27,17 @@ use crate::ui_bridge::dock_vm::{
 };
 use crate::ui_bridge::status_vm::{battery_label, status_icons};
 
+use crate::ThemeTokens;
+
 use super::{on_ui_thread, position_passive_window, AppController};
 
-const TOP_BAR_HEIGHT: u32 = 28;
+const TOP_BAR_HEIGHT: u32 = 32;
 /// Long enough for the slide and shrink animations in `dock_window.slint`.
 const DOCK_ANIMATION: Duration = Duration::from_millis(170);
 const DOCK_LEAVE_DELAY: Duration = Duration::from_millis(450);
+/// Bars change places with the Windows taskbar while they reserve their screen space, and
+/// icons that arrive meanwhile are lost.
+const TRAY_REQUEST_DELAY: Duration = Duration::from_millis(1_500);
 
 impl AppController {
     pub(super) fn realize_and_position_dock(
@@ -47,6 +55,7 @@ impl AppController {
                     if let Some(hwnd) = extract_hwnd(window) {
                         apply_dock_window_style(hwnd);
                     }
+                    ctrl.style_panels();
                     // The Dock is on screen, so the taskbar can step aside now.
                     ctrl.sync_windows_taskbar();
                     ctrl.reposition_dock();
@@ -67,7 +76,8 @@ impl AppController {
                 &self.dock_window,
                 &dom.dock_model,
                 &dom.config.dock,
-                dom.brand_icon.clone(),
+                dom.config.general.theme.is_dark(),
+                self.scale.get(),
                 &mut dom.platform,
             );
         }
@@ -87,13 +97,97 @@ impl AppController {
             receiver.watch_taskbar(replace);
         }
         if !replace {
+            *self.tray_host.borrow_mut() = None;
             taskbar_host::restore();
-        } else if let Err(error) = taskbar_host::hide() {
+            return;
+        }
+        if let Err(error) = taskbar_host::hide() {
             self.domain
                 .borrow_mut()
                 .launcher_state
                 .set_banner(Some(error));
         }
+        let mut tray_host = self.tray_host.borrow_mut();
+        match tray_host.as_ref() {
+            Some(host) => host.raise(),
+            None => {
+                *tray_host = TrayHost::start(self.taskbar_bounds.get());
+                Timer::single_shot(TRAY_REQUEST_DELAY, || {
+                    on_ui_thread(|ctrl| {
+                        if let Some(host) = ctrl.tray_host.borrow().as_ref() {
+                            host.request_icons();
+                        }
+                    });
+                });
+            }
+        }
+    }
+
+    /// Blurs and rounds the panels that exist by now. Repeated after a change of theme.
+    pub(super) fn style_panels(&self) {
+        let dark = self.domain.borrow().config.general.theme.is_dark();
+        if let Some(hwnd) = extract_hwnd(self.taskbar_window.window()) {
+            apply_dock_window_style(hwnd);
+            self.taskbar_window
+                .global::<ThemeTokens>()
+                .set_acrylic(apply_acrylic(hwnd, dark));
+        }
+        if let Some(hwnd) = extract_hwnd(self.flyout_window.window()) {
+            self.flyout_window
+                .global::<ThemeTokens>()
+                .set_acrylic(apply_panel_window_style(hwnd, dark, true));
+        }
+        if let Some(hwnd) = extract_hwnd(self.preview_window.window()) {
+            self.preview_window
+                .global::<ThemeTokens>()
+                .set_acrylic(apply_panel_window_style(hwnd, dark, false));
+        }
+        if let Some(hwnd) = extract_hwnd(self.launcher_window.window()) {
+            self.launcher_window
+                .global::<ThemeTokens>()
+                .set_acrylic(apply_panel_window_style(hwnd, dark, true));
+        }
+        let mut backdrop = self.dock_backdrop.borrow_mut();
+        match backdrop.as_ref() {
+            Some(plate) => {
+                plate.set_dark(dark);
+            }
+            None => *backdrop = Backdrop::new(dark),
+        }
+        self.dock_window
+            .global::<ThemeTokens>()
+            .set_acrylic(backdrop.is_some());
+        drop(backdrop);
+        self.place_dock_backdrop();
+    }
+
+    /// Keeps the blurred plate exactly behind the glass strip.
+    pub(super) fn place_dock_backdrop(&self) {
+        let backdrop = self.dock_backdrop.borrow();
+        let (Some(plate), Some(dock)) = (
+            backdrop.as_ref(),
+            extract_hwnd(self.dock_window.window()),
+        ) else {
+            return;
+        };
+        let [x, y, width, height] = self.dock_strip.get();
+        let is_hidden = self.fullscreen_active.get()
+            && self.domain.borrow().config.dock.hide_on_fullscreen;
+        if is_hidden || width <= 0.0 {
+            plate.hide();
+            return;
+        }
+        let bounds = self.dock_bounds.get();
+        let px = |logical: f32| (f64::from(logical) * self.scale.get()).round() as i32;
+        plate.place(
+            dock,
+            PhysicalRect {
+                x: bounds.x + px(x),
+                y: bounds.y + px(y),
+                width: px(width),
+                height: px(height),
+            },
+        );
     }
 
     /// Shows the hidden taskbar for as long as it is used, e.g. to reach a tray icon.
@@ -137,10 +231,11 @@ impl AppController {
                 }
             };
             let max_width = (f64::from(area.width) / scale).floor() as u32;
-            let full_width = dock_full_width(dom.dock_item_count, dock);
+            let pin_count = dom.dock_model.pins().len();
+            let full_width = dock_full_width(dom.dock_item_count, pin_count, dock);
             let width = full_width.min(max_width.saturating_sub(16));
             self.dock_window
-                .set_rest_width(dock_rest_width(dom.dock_item_count, dock) as f32);
+                .set_rest_width(dock_rest_width(dom.dock_item_count, pin_count, dock) as f32);
             self.dock_window.set_content_size(full_width as f32);
             self.dock_window.set_window_width(width as f32);
             self.dock_window.set_bottom_gap(dock.margin_bottom() as f32);
@@ -153,6 +248,7 @@ impl AppController {
         self.dock_bounds.set(bounds);
         position_passive_window(self.dock_window.window(), bounds);
         self.update_dock_hit_region();
+        self.place_dock_backdrop();
     }
 
     /// Where the glass strip sits on screen.
@@ -272,14 +368,16 @@ impl AppController {
         };
         self.taskbar_window
             .set_panel_width((f64::from(strip.width) / scale) as f32);
-        position_passive_window(
-            self.taskbar_window.window(),
-            PhysicalRect {
-                y: strip.y + px(margin),
-                height: px(TOP_BAR_HEIGHT),
-                ..strip
-            },
-        );
+        let bounds = PhysicalRect {
+            y: strip.y + px(margin),
+            height: px(TOP_BAR_HEIGHT),
+            ..strip
+        };
+        self.taskbar_bounds.set(bounds);
+        position_passive_window(self.taskbar_window.window(), bounds);
+        if let Some(host) = self.tray_host.borrow().as_ref() {
+            host.place(bounds);
+        }
     }
 
     pub(super) fn update_taskbar_visibility(self: &Rc<Self>) {
@@ -313,9 +411,7 @@ impl AppController {
                 if let Some(ctrl) = weak.upgrade() {
                     let window = ctrl.taskbar_window.window();
                     if window.winit_window().await.is_ok() && ctrl.taskbar_visible.get() {
-                        if let Some(hwnd) = extract_hwnd(window) {
-                            apply_dock_window_style(hwnd);
-                        }
+                        ctrl.style_panels();
                         ctrl.reposition_taskbar();
                     }
                 }
@@ -348,6 +444,7 @@ impl AppController {
             self.taskbar_window
                 .set_battery(battery_label(&status).into());
         }
+        self.show_quick_state();
     }
 
     pub(super) fn setup_shell_events(&self) {
@@ -368,6 +465,17 @@ impl AppController {
             }
             ShellEvent::ActivateLauncherIpc => self.show_launcher(),
             ShellEvent::WorkAreaChanged => {
+                for reservation in [&self.dock_reservation, &self.taskbar_reservation] {
+                    if let Some(reservation) = reservation.borrow().as_ref() {
+                        reservation.refresh();
+                    }
+                }
+                let scale = primary_monitor_metrics().scale_factor;
+                if self.scale.replace(scale) != scale {
+                    self.drawn_revision.set(None);
+                    self.show_brand_images();
+                    self.rebuild_dock();
+                }
                 self.reposition_dock();
                 if self.taskbar_visible.get() {
                     self.reposition_taskbar();
@@ -378,6 +486,7 @@ impl AppController {
                 if self.taskbar_peeking.get() && !taskbar_host::is_in_use() {
                     self.sync_windows_taskbar();
                 }
+                self.refresh_language();
                 self.watch_foreground();
             }
             ShellEvent::ForegroundMoved => self.update_dock_tuck(),
@@ -387,6 +496,11 @@ impl AppController {
                 }
             }
             ShellEvent::TaskbarCreated => {
+                // `TrayHost` sends the same message to collect icons.
+                let taskbar = taskbar_host::main_taskbar();
+                if self.explorer_taskbar.replace(taskbar) == taskbar {
+                    return;
+                }
                 *self.dock_reservation.borrow_mut() = None;
                 *self.taskbar_reservation.borrow_mut() = None;
                 if let Some(receiver) = self.shell_receiver.borrow().as_ref() {
@@ -395,10 +509,15 @@ impl AppController {
                 self.sync_windows_taskbar();
                 self.reposition_dock();
                 self.update_taskbar_visibility();
+                if let Some(host) = self.tray_host.borrow().as_ref() {
+                    host.request_icons();
+                }
             }
             ShellEvent::PowerChanged => self.refresh_status(),
             ShellEvent::RecycleBinChanged => self.queue_recycle_bin_refresh(),
             ShellEvent::ClipboardChanged => self.clipboard_changed(),
+            ShellEvent::TrayChanged => self.tray_changed(),
+            ShellEvent::LanguageChanged => self.refresh_language(),
         }
     }
 
@@ -407,6 +526,7 @@ impl AppController {
         if hide_on_fullscreen && self.fullscreen_active.get() {
             self.close_previews();
             let _ = self.dock_window.hide();
+            self.place_dock_backdrop();
         } else {
             let _ = self.dock_window.show();
             self.reposition_dock();
@@ -434,7 +554,12 @@ impl AppController {
                 if let Some(ctrl) = weak.upgrade() {
                     let mut dom = ctrl.domain.borrow_mut();
                     let dom = &mut *dom;
-                    sync_dock_extras(&ctrl.dock_window, &dom.config.dock, &mut dom.platform);
+                    sync_dock_extras(
+                        &ctrl.dock_window,
+                        &dom.config.dock,
+                        ctrl.scale.get(),
+                        &mut dom.platform,
+                    );
                 }
             });
     }

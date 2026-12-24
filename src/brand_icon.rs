@@ -1,28 +1,19 @@
 use crate::os::traits::RgbaIcon;
 
-pub const BRAND_ICON_WIDTH: u32 = 64;
-pub const BRAND_ICON_HEIGHT: u32 = 64;
+const SIZE: u32 = 256;
+const LIGHT: &[u8; (SIZE * SIZE * 4) as usize] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/quayra_light.rgba"));
+const DARK: &[u8; (SIZE * SIZE * 4) as usize] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/quayra_dark.rgba"));
 
-const LIGHT_ICON_BYTES: &[u8; (BRAND_ICON_WIDTH * BRAND_ICON_HEIGHT * 4) as usize] =
-    include_bytes!(concat!(env!("OUT_DIR"), "/quayra_light_64.rgba"));
-
-const DARK_ICON_BYTES: &[u8; (BRAND_ICON_WIDTH * BRAND_ICON_HEIGHT * 4) as usize] =
-    include_bytes!(concat!(env!("OUT_DIR"), "/quayra_dark_64.rgba"));
-
-pub fn brand_rgba_icon_light() -> RgbaIcon {
+pub fn brand_icon(dark: bool, size: u32) -> RgbaIcon {
+    let data: &[u8] = if dark { DARK } else { LIGHT };
     RgbaIcon {
-        width: BRAND_ICON_WIDTH,
-        height: BRAND_ICON_HEIGHT,
-        data: LIGHT_ICON_BYTES.to_vec(),
+        width: SIZE,
+        height: SIZE,
+        data: data.to_vec(),
     }
-}
-
-pub fn brand_rgba_icon_dark() -> RgbaIcon {
-    RgbaIcon {
-        width: BRAND_ICON_WIDTH,
-        height: BRAND_ICON_HEIGHT,
-        data: DARK_ICON_BYTES.to_vec(),
-    }
+    .resized(size)
 }
 
 #[cfg(test)]
@@ -30,12 +21,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn embedded_light_and_dark_brand_icons_have_exact_64x64_rgba_dimensions() {
-        for icon in [brand_rgba_icon_light(), brand_rgba_icon_dark()] {
-            assert_eq!(icon.width, 64);
-            assert_eq!(icon.height, 64);
-            assert_eq!(icon.data.len(), 64 * 64 * 4);
-            assert!(icon.data.chunks_exact(4).any(|px| px[3] > 0));
+    fn both_brand_icons_scale_to_the_requested_size_with_visible_pixels() {
+        for dark in [false, true] {
+            let icon = brand_icon(dark, 47);
+            assert_eq!((icon.width, icon.height), (47, 47));
+            assert!(icon.data.chunks_exact(4).any(|px| px[3] == 255));
         }
     }
 }

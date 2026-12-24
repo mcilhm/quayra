@@ -24,6 +24,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::monitor::PhysicalRect;
+use crate::features::calendar::Date;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WindowTaskId {
@@ -43,10 +44,13 @@ pub struct WindowTask {
 
 impl WindowTask {
     pub fn icon(&self) -> Option<crate::os::traits::RgbaIcon> {
+        let program = || super::icons::extract_icon(self.executable.as_deref()?.to_str()?);
         self.app_id
             .as_deref()
-            .and_then(|id| super::icons::packaged_icon(id, 48))
-            .or_else(|| super::icons::window_icon(self.id.hwnd, 48))
+            .and_then(super::icons::packaged_icon)
+            .or_else(program)
+            // Windows only offer their own icon in small sizes.
+            .or_else(|| super::icons::window_icon(self.id.hwnd))
     }
 
     /// What to launch or pin to open this application again.
@@ -144,6 +148,15 @@ impl WindowTaskId {
     }
 }
 
+/// File name of the program that owns `hwnd`, without its extension.
+pub(super) fn program_name(hwnd: HWND) -> Option<String> {
+    let owner = WindowTaskId {
+        hwnd,
+        process_id: window_process_id(hwnd),
+    };
+    Some(owner.executable()?.file_stem()?.to_str()?.to_string())
+}
+
 pub fn list_window_tasks(previous: &[WindowTask]) -> Vec<WindowTask> {
     let mut windows: Vec<WindowTask> = Vec::new();
     unsafe {
@@ -213,6 +226,15 @@ pub(super) fn visible_bounds(hwnd: HWND) -> Option<PhysicalRect> {
         width: rect.right - rect.left,
         height: rect.bottom - rect.top,
     })
+}
+
+pub fn today() -> Date {
+    let now = unsafe { GetLocalTime() };
+    Date {
+        year: i32::from(now.wYear),
+        month: u32::from(now.wMonth),
+        day: u32::from(now.wDay),
+    }
 }
 
 pub fn clock_until_next_minute() -> (String, Duration) {

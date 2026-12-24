@@ -47,6 +47,8 @@ pub enum PowerAction {
     Lock,
     Sleep,
     Restart,
+    ShutDown,
+    SignOut,
 }
 
 /// Placement of another application's window within its monitor.
@@ -69,5 +71,6 @@ pub trait PlatformServices {
     fn reveal_file(&self, path: &str) -> Result<(), String>;
     fn execute_power(&self, action: PowerAction) -> Result<(), String>;
     fn copy_clipboard_text(&self, text: &str) -> Result<(), String>;
-    fn load_icon(&mut self, source_path: &str, size_px: u32) -> Option<RgbaIcon>;
+    /// The icon once per requested pixel size, or nothing if it has none.
+    fn load_icon(&mut self, source_path: &str, sizes: &[u32]) -> Vec<RgbaIcon>;
 }
