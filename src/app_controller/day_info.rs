@@ -28,14 +28,66 @@ const NOTICE_MINUTES: i32 = 20;
 const AGENDA_ROWS: usize = 5;
 const DAY: i64 = 24 * 60;
 
+/// Something from the internet, and how the last request for it went.
+struct Loaded<T> {
+    value: Option<T>,
+    read_at: String,
+    error: Option<String>,
+}
+
+impl<T> Default for Loaded<T> {
+    fn default() -> Self {
+        Self {
+            value: None,
+            read_at: String::new(),
+            error: None,
+        }
+    }
+}
+
+impl<T> Loaded<T> {
+    /// After an error the last value stays.
+    fn update(&mut self, result: Result<T, String>, now: String) {
+        match result {
+            Ok(value) => {
+                *self = Self {
+                    value: Some(value),
+                    read_at: now,
+                    error: None,
+                }
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    /// Why there is nothing to show, or only something old. Empty if all is well.
+    fn note(&self, name: &str) -> String {
+        match (&self.value, &self.error) {
+            (None, None) => format!("Loading the {name}"),
+            (Some(_), None) => String::new(),
+            (None, Some(error)) => {
+                format!("Quayra could not load the {name}. {error} It tries again every 5 minutes.")
+            }
+            (Some(_), Some(error)) => {
+                format!("This {name} is from {}. {error}", self.read_at)
+            }
+        }
+    }
+}
+
+fn now_label() -> String {
+    let time = clock(minutes_since_midnight());
+    format!("{}, {time}", today().short_label())
+}
+
 #[derive(Default)]
 pub(super) struct DayInfo {
-    weather: RefCell<Option<Weather>>,
+    weather: RefCell<Loaded<Weather>>,
     next_weather: Cell<Option<Instant>>,
     /// The calendar address. It works like a password, so it is stored encrypted and never
     /// written to the config file.
     feed_url: RefCell<Option<String>>,
-    feed_text: RefCell<Option<Rc<str>>>,
+    feed_text: RefCell<Loaded<Rc<str>>>,
     next_feed: Cell<Option<Instant>>,
     /// Events of today and tomorrow, and the day they were read for.
     agenda: RefCell<(Option<Date>, Vec<Event>)>,
@@ -87,7 +139,7 @@ impl AppController {
         if url.trim().is_empty() {
             let _ = fs::remove_file(path);
             *self.day.feed_url.borrow_mut() = None;
-            *self.day.feed_text.borrow_mut() = None;
+            *self.day.feed_text.borrow_mut() = Loaded::default();
             self.refresh_agenda();
             self.calendar_feed_saved(Ok("Calendar address removed".to_string()));
             return;
@@ -100,7 +152,7 @@ impl AppController {
             on_ui_thread(move |ctrl| {
                 let message = result.map(|(url, text)| {
                     *ctrl.day.feed_url.borrow_mut() = Some(url);
-                    ctrl.feed_arrived(text);
+                    ctrl.feed_arrived(Ok(text));
                     "Calendar connected".to_string()
                 });
                 ctrl.calendar_feed_saved(message);
@@ -108,15 +160,35 @@ impl AppController {
         });
     }
 
-    fn feed_arrived(&self, text: String) {
-        *self.day.feed_text.borrow_mut() = Some(text.into());
-        self.day.next_feed.set(Some(Instant::now() + FEED_INTERVAL));
+    fn feed_arrived(&self, result: Result<String, String>) {
+        if result.is_ok() {
+            self.day.next_feed.set(Some(Instant::now() + FEED_INTERVAL));
+        }
+        let mut feed = self.day.feed_text.borrow_mut();
+        feed.update(result.map(Rc::from), now_label());
+        drop(feed);
         self.refresh_agenda();
         self.refresh_activity();
+        self.layout_flyout();
+    }
+
+    fn weather_arrived(&self, place: (f64, f64), result: Result<Weather, String>) {
+        // The user may have chosen another city in the meantime.
+        if self.domain.borrow().config.location.coordinates() != Some(place) {
+            return;
+        }
+        if result.is_ok() {
+            let next = Instant::now() + WEATHER_INTERVAL;
+            self.day.next_weather.set(Some(next));
+        }
+        self.day.weather.borrow_mut().update(result, now_label());
+        self.show_weather();
+        self.layout_flyout();
     }
 
     /// After the settings changed: ask right away instead of waiting for the next time.
     pub(super) fn restart_day_info(&self) {
+        *self.day.weather.borrow_mut() = Loaded::default();
         self.day.next_weather.set(None);
         self.day.next_feed.set(None);
         self.refresh_day_info();
@@ -131,29 +203,22 @@ impl AppController {
                 dom.config.location.coordinates(),
             )
         };
-        if !calendar.weather {
-            *self.day.weather.borrow_mut() = None;
-        } else if let Some((latitude, longitude)) = place.filter(|_| is_due(&self.day.next_weather))
-        {
+        if let Some(place) = place.filter(|_| calendar.weather && is_due(&self.day.next_weather)) {
             std::thread::spawn(move || {
-                // Without a connection the last known weather stays until the next attempt.
-                if let Ok(weather) = online::weather(latitude, longitude) {
-                    on_ui_thread(move |ctrl| {
-                        *ctrl.day.weather.borrow_mut() = Some(weather);
-                        ctrl.day
-                            .next_weather
-                            .set(Some(Instant::now() + WEATHER_INTERVAL));
-                        ctrl.show_weather();
-                    });
-                }
+                let result = online::weather(place.0, place.1);
+                on_ui_thread(move |ctrl| ctrl.weather_arrived(place, result));
             });
         }
         let feed = self.day.feed_url.borrow().clone();
         if let Some(url) = feed.filter(|_| calendar.agenda && is_due(&self.day.next_feed)) {
             std::thread::spawn(move || {
-                if let Ok(text) = online::calendar_feed(&url) {
-                    on_ui_thread(move |ctrl| ctrl.feed_arrived(text));
-                }
+                let result = online::calendar_feed(&url);
+                on_ui_thread(move |ctrl| {
+                    // The user may have changed or removed the address in the meantime.
+                    if ctrl.day.feed_url.borrow().as_ref() == Some(&url) {
+                        ctrl.feed_arrived(result);
+                    }
+                });
             });
         }
         if self.day.agenda.borrow().0 != Some(today()) {
@@ -166,14 +231,25 @@ impl AppController {
     }
 
     fn show_weather(&self) {
-        let weather = *self.day.weather.borrow();
-        let (glyph, short, long) = match weather {
-            Some(weather) => (
-                sky_glyph(&weather),
+        let (is_on, has_place) = {
+            let dom = self.domain.borrow();
+            let place = dom.config.location.coordinates();
+            (dom.config.calendar.weather, place.is_some())
+        };
+        let weather = self.day.weather.borrow();
+        let note = match (is_on, has_place) {
+            (false, _) => String::new(),
+            (true, false) => "Choose a city in Quayra settings to see the weather.".to_string(),
+            (true, true) => weather.note("weather"),
+        };
+        self.flyout_window.set_weather_note(note.into());
+        let (glyph, short, long) = match &weather.value {
+            Some(weather) if is_on => (
+                sky_glyph(weather),
                 weather.temperature(),
                 format!("{} {}", weather.temperature(), weather.sky.label()),
             ),
-            None => Default::default(),
+            _ => Default::default(),
         };
         self.top_bar_window.set_weather(short.into());
         self.top_bar_window.set_weather_glyph(glyph.into());
@@ -219,7 +295,7 @@ impl AppController {
 
     fn refresh_agenda(&self) {
         let date = today();
-        let feed = self.day.feed_text.borrow().clone();
+        let feed = self.day.feed_text.borrow().value.clone();
         let list = feed
             .map(|text| events(&text, date, 2, i64::from(utc_offset_minutes())))
             .unwrap_or_default();
@@ -229,8 +305,13 @@ impl AppController {
 
     fn show_agenda(&self) {
         let is_on = self.domain.borrow().config.calendar.agenda;
-        let has_feed = self.day.feed_text.borrow().is_some();
-        self.flyout_window.set_has_agenda(is_on && has_feed);
+        let note = if self.has_calendar_feed() {
+            self.day.feed_text.borrow().note("agenda")
+        } else {
+            "Add a calendar address in Quayra settings.".to_string()
+        };
+        self.flyout_window.set_has_agenda(is_on);
+        self.flyout_window.set_agenda_note(note.into());
         let midnight = today().day_number() * DAY;
         let now = midnight + i64::from(minutes_since_midnight());
         let agenda = self.day.agenda.borrow();
@@ -308,5 +389,26 @@ impl AppController {
         let bar = &dom.config.top_bar;
         let groups = [&bar.left, &bar.center, &bar.right];
         bar.enabled && groups.iter().any(|group| group.contains(&item))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_requests_are_explained_and_keep_the_last_value() {
+        let mut weather = Loaded::default();
+        assert_eq!(weather.note("weather"), "Loading the weather");
+        weather.update(Err("No connection.".into()), "10:00".into());
+        assert!(weather.note("weather").contains("No connection."));
+        weather.update(Ok(29), "10:05".into());
+        assert_eq!(weather.note("weather"), "");
+        weather.update(Err("No connection.".into()), "10:35".into());
+        assert_eq!(weather.value, Some(29));
+        assert_eq!(
+            weather.note("weather"),
+            "This weather is from 10:05. No connection."
+        );
     }
 }

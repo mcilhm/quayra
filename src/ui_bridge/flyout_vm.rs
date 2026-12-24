@@ -1,5 +1,3 @@
-use slint::ModelRc;
-
 use crate::features::calendar::relative_time;
 use crate::os::traits::{RgbaIcon, SystemStatus};
 use crate::os::windows::notifications::AppNotification;
@@ -27,26 +25,25 @@ fn readable_on(mut icon: RgbaIcon, dark: bool) -> RgbaIcon {
     icon
 }
 
-pub fn tray_items(icons: &[TrayIconView], dark: bool, scale: f64) -> ModelRc<TrayItemData> {
+pub fn tray_items(icons: &[TrayIconView], dark: bool, scale: f64) -> Vec<TrayItemData> {
     let size = physical_size(20.0, scale);
-    let rows: Vec<TrayItemData> = icons
+    icons
         .iter()
         .map(|icon| TrayItemData {
             // Some applications put several lines into their tooltip.
             tip: icon.tip.lines().collect::<Vec<_>>().join(" ").into(),
             icon: rgba_icon_to_slint_image(&readable_on(icon.image.resized(size), dark)),
         })
-        .collect();
-    ModelRc::from(rows.as_slice())
+        .collect()
 }
 
 pub fn notification_items(
     notifications: &[AppNotification],
     now: i64,
     scale: f64,
-) -> ModelRc<NotificationData> {
+) -> Vec<NotificationData> {
     let size = physical_size(24.0, scale);
-    let rows: Vec<NotificationData> = notifications
+    notifications
         .iter()
         .map(|notification| NotificationData {
             app: notification.app_name.as_str().into(),
@@ -60,8 +57,7 @@ pub fn notification_items(
                 .map(|icon| rgba_icon_to_slint_image(&icon.resized(size)))
                 .unwrap_or_default(),
         })
-        .collect();
-    ModelRc::from(rows.as_slice())
+        .collect()
 }
 
 pub fn quick_data(state: &QuickState, status: Option<&SystemStatus>) -> QuickData {

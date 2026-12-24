@@ -412,7 +412,11 @@ mod tests {
         engine.usage.record(&zip, 0);
         assert_eq!(engine.query("", 0)[0].title, "7-Zip File Manager");
         // Both names contain an "i"; the used one comes first.
-        assert_eq!(engine.query("i", 0)[0].title, "7-Zip File Manager");
+        let rows = engine.query("i", 0);
+        let app = rows
+            .iter()
+            .find(|row| matches!(row.action, CandidateAction::LaunchApp(_)));
+        assert_eq!(app.unwrap().title, "7-Zip File Manager");
         assert_eq!(engine.apps()[0].name, "Visual Studio Code");
     }
 

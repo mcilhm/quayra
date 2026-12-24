@@ -1,11 +1,11 @@
-use slint::{Model, ModelRc, SharedString, VecModel};
+use slint::{ModelRc, SharedString};
 
 use crate::brand_icon::brand_icon;
 use crate::features::config::schema::DockConfig;
 use crate::features::dock::DockModel;
 use crate::icon_scaling::folder_icon;
 use crate::os::traits::PlatformServices;
-use crate::ui_bridge::{extract_initial_glyph, icon_model, physical_size};
+use crate::ui_bridge::{extract_initial_glyph, icon_model, physical_size, update_rows};
 use crate::{DockItemData, DockItemKind, DockWindow};
 
 /// Fixed places shown between the apps and the Launcher button.
@@ -127,21 +127,7 @@ pub fn build_dock_items(
 
 /// Updates rows in place so an ongoing hover, drag, or menu keeps its element.
 pub fn sync_dock_items(dock_win: &DockWindow, rows: Vec<DockItemData>) {
-    let current = dock_win.get_items();
-    let Some(model) = current.as_any().downcast_ref::<VecModel<DockItemData>>() else {
-        dock_win.set_items(ModelRc::new(VecModel::from(rows)));
-        return;
-    };
-    while model.row_count() > rows.len() {
-        model.remove(model.row_count() - 1);
-    }
-    for (index, row) in rows.into_iter().enumerate() {
-        if index < model.row_count() {
-            model.set_row_data(index, row);
-        } else {
-            model.push(row);
-        }
-    }
+    dock_win.set_items(update_rows(dock_win.get_items(), rows));
 }
 
 pub fn apply_dock_view_state(

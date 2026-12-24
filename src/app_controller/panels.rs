@@ -432,6 +432,8 @@ impl AppController {
         }
         self.refresh_status();
         self.refresh_day_info();
+        // Events that ended leave the open calendar panel.
+        self.layout_flyout();
         let weak = Rc::downgrade(self);
         self.top_bar_clock
             .start(TimerMode::SingleShot, until_next_minute, move || {

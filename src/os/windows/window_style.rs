@@ -113,7 +113,8 @@ pub fn apply_acrylic(hwnd: HWND, dark: bool) -> bool {
     let mut policy = AccentPolicy {
         state: ACRYLIC_BLUR,
         flags: 0,
-        tint: if dark { 0xcc20_1d1c } else { 0xdef3_f5f6 },
+        // Opaque enough to read secondary text over a white or black window.
+        tint: if dark { 0xe020_1d1c } else { 0xdef3_f5f6 },
         animation: 0,
     };
     let mut attribute = CompositionAttribute {

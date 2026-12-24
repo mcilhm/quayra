@@ -47,7 +47,8 @@ export component ResultItem inherits Rectangle {
             if root.subtitle != "" : Label {
                 text: root.subtitle;
                 font-size: 12px;
-                color: root.pending-confirm ? ThemeTokens.accent : ThemeTokens.text-secondary;
+                font-weight: root.pending-confirm ? 600 : 400;
+                color: root.pending-confirm ? ThemeTokens.text-primary : ThemeTokens.text-secondary;
             }
         }
 

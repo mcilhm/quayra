@@ -3,7 +3,7 @@ pub mod flyout_vm;
 pub mod launcher_vm;
 pub mod status_vm;
 
-use slint::{Image, ModelRc, Rgba8Pixel, SharedPixelBuffer};
+use slint::{Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
 use crate::brand_icon::brand_icon;
 use crate::os::traits::RgbaIcon;
@@ -23,6 +23,25 @@ pub fn rgba_icon_to_slint_image(icon: &RgbaIcon) -> Image {
 pub fn icon_model(icons: &[RgbaIcon]) -> ModelRc<Image> {
     let images: Vec<Image> = icons.iter().map(rgba_icon_to_slint_image).collect();
     ModelRc::from(images.as_slice())
+}
+
+/// Changes a list in place. A new model would build every row again, and the control with
+/// the keyboard focus would lose it.
+pub fn update_rows<T: Clone + 'static>(current: ModelRc<T>, rows: Vec<T>) -> ModelRc<T> {
+    let Some(model) = current.as_any().downcast_ref::<VecModel<T>>() else {
+        return ModelRc::new(VecModel::from(rows));
+    };
+    while model.row_count() > rows.len() {
+        model.remove(model.row_count() - 1);
+    }
+    for (index, row) in rows.into_iter().enumerate() {
+        if index < model.row_count() {
+            model.set_row_data(index, row);
+        } else {
+            model.push(row);
+        }
+    }
+    current
 }
 
 /// Physical pixels for a square of `logical` pixels, rounded the way the `.slint` files do.
@@ -50,6 +69,17 @@ pub fn extract_initial_glyph(title: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lists_change_in_place() {
+        let first = update_rows(ModelRc::default(), vec![1, 2, 3]);
+        for rows in [vec![4, 5], vec![6, 7, 8, 9], vec![]] {
+            let same = update_rows(first.clone(), rows.clone());
+            assert!(same == first);
+            assert_eq!(first.iter().collect::<Vec<_>>(), rows);
+        }
+    }
+
     use crate::features::launcher::{LauncherRow, RowCategory};
 
     #[test]

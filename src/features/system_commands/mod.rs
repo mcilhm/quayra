@@ -1,3 +1,4 @@
+use crate::features::config::schema::BarItem;
 use crate::os::traits::WindowPlacement;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,6 +14,8 @@ pub enum SystemCommandId {
     EditConfig,
     ClearClipboardHistory,
     OpenSettings,
+    /// The panel of an item in the top bar, which itself never takes the keyboard.
+    OpenPanel(BarItem),
     QuitQuayra,
 }
 
@@ -141,6 +144,36 @@ const BUILTIN_COMMANDS: &[SystemCommandDef] = &[
         title: "Clear clipboard history",
         subtitle: "Delete all saved text, images, and file paths",
         keywords: "delete clipboard",
+    },
+    SystemCommandDef {
+        id: SystemCommandId::OpenPanel(BarItem::Status),
+        title: "Quick controls",
+        subtitle: "Wi-Fi, Bluetooth, volume, brightness, and media",
+        keywords: "wifi bluetooth volume brightness media",
+    },
+    SystemCommandDef {
+        id: SystemCommandId::OpenPanel(BarItem::Notifications),
+        title: "Calendar and notifications",
+        subtitle: "Weather, prayer times, agenda, and notifications",
+        keywords: "weather prayer times agenda notifications",
+    },
+    SystemCommandDef {
+        id: SystemCommandId::OpenPanel(BarItem::Tray),
+        title: "Tray icons",
+        subtitle: "Apps running in the background",
+        keywords: "background apps",
+    },
+    SystemCommandDef {
+        id: SystemCommandId::OpenPanel(BarItem::Shelf),
+        title: "Shelf",
+        subtitle: "Files you parked on the top bar",
+        keywords: "files",
+    },
+    SystemCommandDef {
+        id: SystemCommandId::OpenPanel(BarItem::System),
+        title: "System menu",
+        subtitle: "Lock, sleep, restart, shut down, and sign out",
+        keywords: "power shut down sign out log off",
     },
 ];
 

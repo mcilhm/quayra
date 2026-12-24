@@ -1,6 +1,6 @@
 import { ScrollView, Palette } from "std-widgets.slint";
 import { ThemeTokens } from "../theme/tokens.slint";
-import { Divider, Glyph, Heading, IconButton, Label, LevelSlider, MenuRow } from "../components/controls.slint";
+import { Divider, Glyph, Heading, IconButton, Label, LevelSlider, MenuRow, PressArea } from "../components/controls.slint";
 
 export enum FlyoutPage { none, system, tray, controls, notifications, shelf, folder }
 
@@ -64,8 +64,8 @@ component SystemPage inherits VerticalLayout {
     alignment: start;
 
     MenuRow { glyph: "\u{e946}"; text: "About this PC"; clicked => { root.chosen(SystemAction.about); } }
-    MenuRow { glyph: "\u{e713}"; text: "Windows settings"; clicked => { root.chosen(SystemAction.windows-settings); } }
-    MenuRow { glyph: "\u{e771}"; text: "Quayra settings"; clicked => { root.chosen(SystemAction.quayra-settings); } }
+    MenuRow { glyph: "\u{e770}"; text: "Windows settings"; clicked => { root.chosen(SystemAction.windows-settings); } }
+    MenuRow { glyph: "\u{e713}"; text: "Quayra settings"; clicked => { root.chosen(SystemAction.quayra-settings); } }
     MenuRow { glyph: "\u{e9d9}"; text: "Task Manager"; clicked => { root.chosen(SystemAction.task-manager); } }
     MenuRow { glyph: "\u{e90e}"; text: "Show the Windows taskbar"; clicked => { root.chosen(SystemAction.show-taskbar); } }
     VerticalLayout { padding: 5px; Divider { } }
@@ -73,25 +73,25 @@ component SystemPage inherits VerticalLayout {
     MenuRow {
         glyph: "\u{e708}";
         emphasized: root.pending == SystemAction.sleep;
-        text: self.emphasized ? "Click again to sleep" : "Sleep";
+        text: self.emphasized ? "Confirm sleep" : "Sleep";
         clicked => { root.chosen(SystemAction.sleep); }
     }
     MenuRow {
         glyph: "\u{e777}";
         emphasized: root.pending == SystemAction.restart;
-        text: self.emphasized ? "Click again to restart" : "Restart";
+        text: self.emphasized ? "Confirm restart" : "Restart";
         clicked => { root.chosen(SystemAction.restart); }
     }
     MenuRow {
         glyph: "\u{e7e8}";
         emphasized: root.pending == SystemAction.shut-down;
-        text: self.emphasized ? "Click again to shut down" : "Shut down";
+        text: self.emphasized ? "Confirm shutdown" : "Shut down";
         clicked => { root.chosen(SystemAction.shut-down); }
     }
     MenuRow {
         glyph: "\u{f3b1}";
         emphasized: root.pending == SystemAction.sign-out;
-        text: self.emphasized ? "Click again to sign out" : "Sign out";
+        text: self.emphasized ? "Confirm sign-out" : "Sign out";
         clicked => { root.chosen(SystemAction.sign-out); }
     }
     VerticalLayout { padding: 5px; Divider { } }
@@ -101,7 +101,8 @@ component SystemPage inherits VerticalLayout {
 component TrayPage inherits Rectangle {
     in property <[TrayItemData]> items;
     callback clicked(int, bool, bool);
-    private property <int> hovered: -1;
+    // The icon under the pointer or with the keyboard focus.
+    private property <int> pointed: -1;
     private property <int> rows: max(1, ceil(root.items.length / 6));
     preferred-width: 6 * 44px + 16px;
     preferred-height: root.items.length == 0 ? 92px : root.rows * 44px + 46px;
@@ -132,19 +133,22 @@ component TrayPage inherits Rectangle {
             height: self.width;
             source: item.icon;
         }
-        area := TouchArea {
+        area := PressArea {
+            private property <bool> pointed: self.has-hover || self.focused;
+            mouse-cursor: MouseCursor.default;
             accessible-role: button;
             accessible-label: item.tip;
-            accessible-action-default => { root.clicked(index, false, false); }
-            changed has-hover => {
-                if self.has-hover { root.hovered = index; }
-                else if root.hovered == index { root.hovered = -1; }
+            accessible-action-default => { self.clicked(); }
+            changed pointed => {
+                if self.pointed { root.pointed = index; }
+                else if root.pointed == index { root.pointed = -1; }
             }
+            clicked => { root.clicked(index, false, false); }
             double-clicked => { root.clicked(index, false, true); }
+            menu-requested => { root.clicked(index, true, false); }
             pointer-event(event) => {
-                if event.kind == PointerEventKind.up && self.has-hover {
-                    if event.button == PointerEventButton.left { root.clicked(index, false, false); }
-                    if event.button == PointerEventButton.right { root.clicked(index, true, false); }
+                if event.kind == PointerEventKind.up && event.button == PointerEventButton.right && self.has-hover {
+                    root.clicked(index, true, false);
                 }
             }
         }
@@ -157,7 +161,7 @@ component TrayPage inherits Rectangle {
         height: 28px;
         font-size: 12px;
         color: ThemeTokens.text-secondary;
-        text: root.hovered >= 0 ? root.items[root.hovered].tip : root.items.length + (root.items.length == 1 ? " background app" : " background apps");
+        text: root.pointed >= 0 && root.pointed < root.items.length ? root.items[root.pointed].tip : root.items.length + (root.items.length == 1 ? " background app" : " background apps");
     }
 }
 
@@ -193,8 +197,9 @@ component QuickTile inherits Rectangle {
             Label { text: root.state; font-size: 11.5px; color: root.on ? ThemeTokens.on-accent : ThemeTokens.text-secondary; }
         }
     }
-    area := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
+    area := PressArea {
+        ring-radius: root.border-radius;
+        ring-color: root.on ? ThemeTokens.on-accent : ThemeTokens.text-primary;
         accessible-role: button;
         accessible-label: root.text + ", " + root.state;
         accessible-action-default => { root.clicked(); }
@@ -379,7 +384,7 @@ component ControlsPage inherits VerticalLayout {
             Label { text: root.quick.battery; font-size: 12px; }
         }
         Rectangle { horizontal-stretch: 1; }
-        IconButton { glyph: "\u{e713}"; label: "Windows settings"; clicked => { root.action(QuickAction.settings); } }
+        IconButton { glyph: "\u{e770}"; label: "Windows settings"; clicked => { root.action(QuickAction.settings); } }
         IconButton { glyph: "\u{e7e8}"; label: "Power options"; clicked => { root.action(QuickAction.power); } }
     }
 }
@@ -396,6 +401,9 @@ component NotificationsPage inherits VerticalLayout {
     in property <bool> readable: true;
     in property <string> weather;
     in property <string> weather-glyph;
+    // Why there is no weather or agenda, or only an old one.
+    in property <string> weather-note;
+    in property <string> agenda-note;
     in property <[PrayerData]> prayers;
     in property <string> prayer-title;
     in property <[AgendaData]> agenda;
@@ -418,6 +426,7 @@ component NotificationsPage inherits VerticalLayout {
             if root.weather != "" : Glyph { text: root.weather-glyph; }
             if root.weather != "" : Label { text: root.weather; }
         }
+        if root.weather-note != "" : Label { text: root.weather-note; font-size: 12px; color: ThemeTokens.text-secondary; wrap: word-wrap; }
         HorizontalLayout {
             height: 32px;
             Label { text: root.month; font-weight: 600; horizontal-stretch: 1; }
@@ -498,7 +507,8 @@ component NotificationsPage inherits VerticalLayout {
             padding-bottom: 12px;
             spacing: 6px;
             Label { text: "Agenda"; font-weight: 600; }
-            if root.agenda.length == 0 : Label { text: "No events today or tomorrow"; font-size: 12px; color: ThemeTokens.text-secondary; }
+            if root.agenda-note != "" : Label { text: root.agenda-note; font-size: 12px; color: ThemeTokens.text-secondary; wrap: word-wrap; }
+            if root.agenda.length == 0 && root.agenda-note == "" : Label { text: "No events today or tomorrow"; font-size: 12px; color: ThemeTokens.text-secondary; }
             for event in root.agenda : HorizontalLayout {
                 spacing: 12px;
                 Label { width: 92px; text: event.time; font-size: 12px; color: ThemeTokens.text-secondary; }
@@ -520,8 +530,7 @@ component NotificationsPage inherits VerticalLayout {
                 border-radius: ThemeTokens.radius-control;
                 background: clear.pressed ? ThemeTokens.pressed : clear.has-hover ? ThemeTokens.hover : transparent;
                 clear-label := Label { text: "Clear all"; font-size: 12px; }
-                clear := TouchArea {
-                    mouse-cursor: MouseCursor.pointer;
+                clear := PressArea {
                     accessible-role: button;
                     accessible-label: "Clear all notifications";
                     accessible-action-default => { root.dismissed-all(); }
@@ -559,8 +568,8 @@ component NotificationsPage inherits VerticalLayout {
                 background: card.has-hover ? ThemeTokens.card-hover : ThemeTokens.card;
                 border-width: 1px;
                 border-color: ThemeTokens.border;
-                card := TouchArea {
-                    mouse-cursor: MouseCursor.pointer;
+                card := PressArea {
+                    ring-radius: ThemeTokens.radius-card;
                     accessible-role: button;
                     accessible-label: item.app + ": " + item.title;
                     accessible-action-default => { root.opened(index); }
@@ -639,8 +648,7 @@ component ShortcutsPage inherits VerticalLayout {
         height: 40px;
         border-radius: ThemeTokens.radius-control;
         background: area.pressed ? ThemeTokens.pressed : area.has-hover ? ThemeTokens.hover : transparent;
-        area := TouchArea {
-            mouse-cursor: MouseCursor.pointer;
+        area := PressArea {
             accessible-role: button;
             accessible-label: item.name;
             accessible-action-default => { root.opened(index); }
@@ -698,6 +706,9 @@ export component FlyoutWindow inherits Window {
     in property <[DeviceData]> devices;
     in property <string> weather;
     in property <string> weather-glyph;
+    // Why there is no weather or agenda, or only an old one.
+    in property <string> weather-note;
+    in property <string> agenda-note;
     in property <[PrayerData]> prayers;
     in property <string> prayer-title;
     in property <[AgendaData]> agenda;
@@ -719,7 +730,6 @@ export component FlyoutWindow inherits Window {
         : root.page == FlyoutPage.shelf ? shelf-page.preferred-height
         : root.page == FlyoutPage.folder ? folder-page.preferred-height : notices.preferred-height;
 
-    callback closed();
     callback system-chosen(SystemAction);
     // Index, right button, double click.
     callback tray-clicked(int, bool, bool);
@@ -748,12 +758,8 @@ export component FlyoutWindow inherits Window {
     width: root.panel-width;
     height: root.panel-height;
 
-    keys := FocusScope {
-        key-pressed(event) => {
-            if event.text == Key.Escape { root.closed(); return EventResult.accept; }
-            return EventResult.reject;
-        }
-    }
+    // Where the focus rests until Tab moves it to the first control.
+    keys := FocusScope { focus-on-tab-navigation: false; }
 
     Rectangle {
         background: ThemeTokens.panel;
@@ -793,8 +799,11 @@ export component FlyoutWindow inherits Window {
             prayer-title: root.prayer-title;
             agenda: root.agenda;
             has-agenda: root.has-agenda;
+            weather-note: root.weather-note;
+            agenda-note: root.agenda-note;
             // Everything above the list at its largest: header, month, prayers, five events.
-            list-limit: clamp(root.available-height - 392px - (root.prayers.length > 0 ? 107px : 0px) - (root.has-agenda ? 60px + max(1, root.agenda.length) * 24px : 0px), 98px, 330px);
+            list-limit: clamp(root.available-height - 392px - (root.prayers.length > 0 ? 107px : 0px) - (root.has-agenda ? 60px + max(1, root.agenda.length) * 24px : 0px)
+                - (root.weather-note != "" ? 40px : 0px) - (root.agenda-note != "" ? 40px : 0px), 98px, 330px);
             month-moved(offset) => { root.month-moved(offset); }
             opened(index) => { root.notification-opened(index); }
             dismissed(index) => { root.notification-dismissed(index); }

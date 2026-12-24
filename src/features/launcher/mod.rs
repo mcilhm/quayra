@@ -1,6 +1,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::features::clipboard_history::{Clip, ClipboardHistory};
+use crate::features::config::schema::BarItem;
 use crate::features::config::schema::{QuicklinkConfig, SnippetConfig};
 use crate::features::files::FileIndex;
 use crate::features::search::{CandidateAction, MatchCandidate, SearchEngine};
@@ -54,6 +55,7 @@ pub enum LauncherEffect {
     ReloadConfig,
     EditConfig,
     OpenSettings,
+    OpenPanel(BarItem),
     QuitApp,
 }
 
@@ -395,6 +397,7 @@ impl LauncherState {
             SystemCommandId::ReloadConfig => (Ok(()), LauncherEffect::ReloadConfig),
             SystemCommandId::EditConfig => (Ok(()), LauncherEffect::EditConfig),
             SystemCommandId::OpenSettings => (Ok(()), LauncherEffect::OpenSettings),
+            SystemCommandId::OpenPanel(item) => (Ok(()), LauncherEffect::OpenPanel(item)),
             SystemCommandId::QuitQuayra => (Ok(()), LauncherEffect::QuitApp),
         };
         self.finish(result, effect)

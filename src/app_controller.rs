@@ -658,6 +658,7 @@ impl AppController {
                 self.hide_launcher();
                 self.show_settings();
             }
+            LauncherEffect::OpenPanel(item) => self.open_page_of(settings::item_kind(item)),
             LauncherEffect::QuitApp => {
                 let _ = slint::quit_event_loop();
             }

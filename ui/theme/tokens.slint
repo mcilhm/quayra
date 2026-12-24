@@ -21,8 +21,11 @@ export global ThemeTokens {
     out property <color> track: root.dark-mode ? #FFFFFF2E : #0000002B;
 
     out property <color> text-primary: root.dark-mode ? #F4F3F1 : #1A1B1E;
-    out property <color> text-secondary: root.dark-mode ? #B4B2AD : #5B5953;
+    // At least 4.5:1 on every surface, also on a blurred panel over a white or black window.
+    out property <color> text-secondary: root.dark-mode ? #C8C6C1 : #504E49;
     out property <color> accent: root.dark-mode ? #E8693F : #C2441C;
+    // Data that is not the point of a chart, 3:1 on a card.
+    out property <color> data-muted: root.dark-mode ? #7D7B77 : #8F8D87;
     out property <color> on-accent: root.dark-mode ? #1A1B1E : #FFFFFF;
     out property <color> tooltip: root.dark-mode ? #323338 : #26272B;
     out property <color> on-tooltip: #F4F3F1;

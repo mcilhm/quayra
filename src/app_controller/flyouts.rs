@@ -31,7 +31,7 @@ use crate::os::windows::window_tasks::today;
 use crate::ui_bridge::flyout_vm::{
     notification_items, quick_data, sensor_icons, speed_label, tray_items,
 };
-use crate::ui_bridge::{physical_size, rgba_icon_to_slint_image};
+use crate::ui_bridge::{physical_size, rgba_icon_to_slint_image, update_rows};
 use crate::{
     BarItemKind, DeviceData, FlyoutPage, LoadData, QuickAction, ShortcutData, SystemAction,
 };
@@ -106,12 +106,6 @@ impl AppController {
         let weekdays: Vec<SharedString> = WEEKDAYS.iter().map(|name| (*name).into()).collect();
         window.set_weekdays(ModelRc::from(weekdays.as_slice()));
 
-        let weak = Rc::downgrade(self);
-        window.on_closed(move || {
-            if let Some(ctrl) = weak.upgrade() {
-                ctrl.close_flyout();
-            }
-        });
         let weak = Rc::downgrade(self);
         window.on_system_chosen(move |action| {
             if let Some(ctrl) = weak.upgrade() {
@@ -256,7 +250,10 @@ impl AppController {
         self.open_flyout(Open {
             source: Source::Bar(kind),
             page: page_of(kind),
-            center: (f64::from(bar.width) / self.scale.get()) as f32,
+            center: match kind {
+                BarItemKind::System => 0.0,
+                _ => (f64::from(bar.width) / self.scale.get()) as f32,
+            },
         });
     }
 
@@ -326,6 +323,14 @@ impl AppController {
         self.flyout_window
             .window()
             .on_winit_window_event(|_, event| {
+                // Here rather than in the panel, where a control that just went away may have had
+                // the focus.
+                if let winit::event::WindowEvent::KeyboardInput { event, .. } = event {
+                    let escape = winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape);
+                    if event.state.is_pressed() && event.logical_key == escape {
+                        on_ui_thread(|ctrl| ctrl.close_flyout());
+                    }
+                }
                 if let winit::event::WindowEvent::Focused(false) = event {
                     on_ui_thread(|ctrl| {
                         let has_focus = ctrl
@@ -348,7 +353,7 @@ impl AppController {
 
     /// Places the panel at its bar item or Dock folder. Runs again when the content changes
     /// its size.
-    fn layout_flyout(&self) {
+    pub(super) fn layout_flyout(&self) {
         let Some(open) = self.flyouts.open.get() else {
             return;
         };
@@ -419,7 +424,8 @@ impl AppController {
             })
             .collect();
         drop(shelf);
-        self.flyout_window.set_shelf(ModelRc::from(rows.as_slice()));
+        let window = &self.flyout_window;
+        window.set_shelf(update_rows(window.get_shelf(), rows));
         self.layout_flyout();
     }
 
@@ -566,8 +572,9 @@ impl AppController {
 
     fn show_tray_icons(&self) {
         let dark = self.domain.borrow().config.general.theme.is_dark();
-        self.flyout_window
-            .set_tray_items(tray_items(&tray_host::icons(), dark, self.scale.get()));
+        let rows = tray_items(&tray_host::icons(), dark, self.scale.get());
+        let window = &self.flyout_window;
+        window.set_tray_items(update_rows(window.get_tray_items(), rows));
     }
 
     // --- Controls
@@ -776,11 +783,9 @@ impl AppController {
             let list = self.flyouts.notifications.borrow();
             self.flyout_window
                 .set_notifications_readable(list.is_some());
-            self.flyout_window.set_notifications(notification_items(
-                list.as_deref().unwrap_or_default(),
-                unix_now(),
-                scale,
-            ));
+            let rows = notification_items(list.as_deref().unwrap_or_default(), unix_now(), scale);
+            let window = &self.flyout_window;
+            window.set_notifications(update_rows(window.get_notifications(), rows));
         }
         let newest = self.newest_notification();
         let seen = self.flyouts.seen_until.get().unwrap_or(0);

@@ -1,6 +1,6 @@
 import { ComboBox, LineEdit, ScrollView, Palette } from "std-widgets.slint";
 import { ThemeTokens } from "../theme/tokens.slint";
-import { Divider, Glyph, Heading, Label, LevelSlider, Switch } from "../components/controls.slint";
+import { Divider, FocusRing, Glyph, Heading, Label, LevelSlider, PressArea, Switch } from "../components/controls.slint";
 
 export enum SettingsToggle {
     autostart, dark-mode, replace-taskbar,
@@ -96,8 +96,7 @@ component NavItem inherits Rectangle {
         Glyph { width: 18px; text: root.glyph; color: root.current ? ThemeTokens.accent : ThemeTokens.text-primary; }
         Label { text: root.text; horizontal-stretch: 1; font-weight: root.current ? 600 : 400; }
     }
-    area := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
+    area := PressArea {
         accessible-role: tab;
         accessible-label: root.text;
         accessible-action-default => { root.clicked(); }
@@ -117,9 +116,8 @@ component PushButton inherits Rectangle {
     border-color: ThemeTokens.track;
     opacity: root.enabled ? 1 : 0.4;
     caption := Label { text: root.text; }
-    area := TouchArea {
+    area := PressArea {
         enabled: root.enabled;
-        mouse-cursor: MouseCursor.pointer;
         accessible-role: button;
         accessible-label: root.text;
         accessible-action-default => { root.clicked(); }
@@ -127,11 +125,62 @@ component PushButton inherits Rectangle {
     }
 }
 
-// One column per day. The label above names the hovered day, or today.
+// One choice of four. A single stop for Tab; the arrow keys move the choice.
+component PositionPicker inherits Rectangle {
+    in property <string> label;
+    in property <int> current;
+    callback picked(int);
+    private property <[string]> names: ["Left", "Center", "Right", "Hidden"];
+
+    width: 312px;
+    height: 32px;
+    border-radius: ThemeTokens.radius-control;
+    background: ThemeTokens.hover;
+    HorizontalLayout {
+        padding: 2px;
+        for name[index] in root.names : Rectangle {
+            width: 77px;
+            border-radius: ThemeTokens.radius-control;
+            background: root.current == index ? ThemeTokens.surface-raised
+                : choice.has-hover ? ThemeTokens.hover : transparent;
+            border-width: root.current == index ? 1px : 0px;
+            border-color: ThemeTokens.border;
+            Label {
+                text: name;
+                font-size: 12px;
+                horizontal-alignment: center;
+                font-weight: root.current == index ? 600 : 400;
+                color: root.current == index ? ThemeTokens.text-primary : ThemeTokens.text-secondary;
+            }
+            choice := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                accessible-role: button;
+                accessible-label: root.label + " " + name;
+                accessible-checkable: true;
+                accessible-checked: root.current == index;
+                accessible-action-default => { root.picked(index); }
+                clicked => { root.picked(index); }
+            }
+        }
+    }
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.LeftArrow && root.current > 0 { root.picked(root.current - 1); return EventResult.accept; }
+            if event.text == Key.RightArrow && root.current < 3 { root.picked(root.current + 1); return EventResult.accept; }
+            return EventResult.reject;
+        }
+    }
+    if keys.has-focus : FocusRing { }
+}
+
+// One column per day. The label above names the day under the pointer or chosen with the
+// arrow keys, or else today.
 component ScreenTimeWeek inherits VerticalLayout {
     in property <[ScreenTimeDayData]> days;
     private property <int> hovered: -1;
-    private property <int> shown: root.hovered >= 0 ? root.hovered : root.days.length - 1;
+    private property <int> chosen: root.days.length - 1;
+    private property <int> shown: root.hovered >= 0 ? root.hovered : keys.has-focus ? root.chosen : root.days.length - 1;
     padding: 16px;
     spacing: 12px;
     HorizontalLayout {
@@ -141,11 +190,12 @@ component ScreenTimeWeek inherits VerticalLayout {
             color: ThemeTokens.text-secondary;
         }
     }
-    HorizontalLayout {
+    plot := Rectangle {
         height: 128px;
         for day[index] in root.days : Rectangle {
-            horizontal-stretch: 1;
-            background: root.hovered == index ? ThemeTokens.hover : transparent;
+            x: index * self.width;
+            width: parent.width / max(1, root.days.length);
+            background: root.hovered == index || (keys.has-focus && root.shown == index) ? ThemeTokens.hover : transparent;
             border-radius: ThemeTokens.radius-control;
             // Rounded at the end of the data and flat on the baseline.
             Rectangle {
@@ -154,7 +204,7 @@ component ScreenTimeWeek inherits VerticalLayout {
                 height: day.share <= 0 ? 1px : max(4px, day.share * 92px);
                 border-top-left-radius: 4px;
                 border-top-right-radius: 4px;
-                background: day.is-today ? ThemeTokens.accent : ThemeTokens.track;
+                background: day.is-today ? ThemeTokens.accent : ThemeTokens.data-muted;
             }
             Label {
                 y: 104px;
@@ -173,6 +223,15 @@ component ScreenTimeWeek inherits VerticalLayout {
                 }
             }
         }
+        keys := FocusScope {
+            focus-on-click: false;
+            key-pressed(event) => {
+                if event.text == Key.LeftArrow && root.chosen > 0 { root.chosen -= 1; return EventResult.accept; }
+                if event.text == Key.RightArrow && root.chosen < root.days.length - 1 { root.chosen += 1; return EventResult.accept; }
+                return EventResult.reject;
+            }
+        }
+        if keys.has-focus : FocusRing { }
     }
 }
 
@@ -364,36 +423,10 @@ export component SettingsWindow inherits Window {
                         if index > 0 : Divider { }
                         Row {
                             label: item.label;
-                            Rectangle {
-                                width: 312px;
-                                height: 32px;
-                                border-radius: ThemeTokens.radius-control;
-                                background: ThemeTokens.hover;
-                                HorizontalLayout {
-                                    padding: 2px;
-                                    for name[pos] in ["Left", "Center", "Right", "Hidden"] : Rectangle {
-                                        width: 77px;
-                                        border-radius: ThemeTokens.radius-control;
-                                        background: item.position == pos ? ThemeTokens.surface-raised
-                                            : choice.has-hover ? ThemeTokens.hover : transparent;
-                                        border-width: item.position == pos ? 1px : 0px;
-                                        border-color: ThemeTokens.border;
-                                        Label {
-                                            text: name;
-                                            font-size: 12px;
-                                            horizontal-alignment: center;
-                                            font-weight: item.position == pos ? 600 : 400;
-                                            color: item.position == pos ? ThemeTokens.text-primary : ThemeTokens.text-secondary;
-                                        }
-                                        choice := TouchArea {
-                                            accessible-role: button;
-                                            accessible-label: item.label + " " + name;
-                                            accessible-action-default => { root.item-moved(index, pos); }
-                                            mouse-cursor: MouseCursor.pointer;
-                                            clicked => { root.item-moved(index, pos); }
-                                        }
-                                    }
-                                }
+                            PositionPicker {
+                                label: item.label;
+                                current: item.position;
+                                picked(position) => { root.item-moved(index, position); }
                             }
                         }
                     }

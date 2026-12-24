@@ -13,6 +13,8 @@ use crate::os::windows::window_ops::{open_task_view, switch_language};
 use crate::os::windows::window_style::{attach_brand_window_icon, use_dark_title_bar};
 use crate::{BarItemKind, SettingsItemData, SettingsToggle, SettingsToggleData, ThemeTokens};
 
+use crate::ui_bridge::update_rows;
+
 use super::AppController;
 
 const ITEMS: [(BarItem, &str); 14] = [
@@ -32,7 +34,7 @@ const ITEMS: [(BarItem, &str); 14] = [
     (BarItem::Clock, "Date and time"),
 ];
 
-fn item_kind(item: BarItem) -> BarItemKind {
+pub(super) fn item_kind(item: BarItem) -> BarItemKind {
     match item {
         BarItem::System => BarItemKind::System,
         BarItem::Foreground => BarItemKind::Foreground,
@@ -231,9 +233,10 @@ impl AppController {
             })
             .collect();
         self.settings_window
-            .set_items(ModelRc::from(rows.as_slice()));
-        let toggles = |ids: &[SettingsToggle]| -> ModelRc<SettingsToggleData> {
-            let rows: Vec<_> = ids
+            .set_items(update_rows(self.settings_window.get_items(), rows));
+        let window = &self.settings_window;
+        let toggles = |current, ids: &[SettingsToggle]| -> ModelRc<SettingsToggleData> {
+            let rows = ids
                 .iter()
                 .map(|id| SettingsToggleData {
                     id: *id,
@@ -242,36 +245,48 @@ impl AppController {
                     checked: toggle_value(&domain.config, *id),
                 })
                 .collect();
-            ModelRc::from(rows.as_slice())
+            update_rows(current, rows)
         };
-        self.settings_window.set_general_toggles(toggles(&[
-            SettingsToggle::Autostart,
-            SettingsToggle::DarkMode,
-            SettingsToggle::ReplaceTaskbar,
-        ]));
-        self.settings_window.set_start_toggles(toggles(&[
-            SettingsToggle::ShowStart,
-            SettingsToggle::WindowsKey,
-        ]));
-        self.settings_window
-            .set_bar_toggles(toggles(&[SettingsToggle::TopBar]));
-        self.settings_window.set_dock_toggles(toggles(&[
-            SettingsToggle::AutoHide,
-            SettingsToggle::Magnification,
-            SettingsToggle::Previews,
-            SettingsToggle::Indicators,
-            SettingsToggle::Downloads,
-            SettingsToggle::RecycleBin,
-        ]));
-        self.settings_window
-            .set_launcher_toggles(toggles(&[SettingsToggle::Clipboard, SettingsToggle::Files]));
-        self.settings_window.set_calendar_toggles(toggles(&[
-            SettingsToggle::PrayerTimes,
-            SettingsToggle::Weather,
-            SettingsToggle::Agenda,
-        ]));
-        self.settings_window
-            .set_screen_time_toggles(toggles(&[SettingsToggle::ScreenTime]));
+        window.set_general_toggles(toggles(
+            window.get_general_toggles(),
+            &[
+                SettingsToggle::Autostart,
+                SettingsToggle::DarkMode,
+                SettingsToggle::ReplaceTaskbar,
+            ],
+        ));
+        window.set_start_toggles(toggles(
+            window.get_start_toggles(),
+            &[SettingsToggle::ShowStart, SettingsToggle::WindowsKey],
+        ));
+        window.set_bar_toggles(toggles(window.get_bar_toggles(), &[SettingsToggle::TopBar]));
+        window.set_dock_toggles(toggles(
+            window.get_dock_toggles(),
+            &[
+                SettingsToggle::AutoHide,
+                SettingsToggle::Magnification,
+                SettingsToggle::Previews,
+                SettingsToggle::Indicators,
+                SettingsToggle::Downloads,
+                SettingsToggle::RecycleBin,
+            ],
+        ));
+        window.set_launcher_toggles(toggles(
+            window.get_launcher_toggles(),
+            &[SettingsToggle::Clipboard, SettingsToggle::Files],
+        ));
+        window.set_calendar_toggles(toggles(
+            window.get_calendar_toggles(),
+            &[
+                SettingsToggle::PrayerTimes,
+                SettingsToggle::Weather,
+                SettingsToggle::Agenda,
+            ],
+        ));
+        window.set_screen_time_toggles(toggles(
+            window.get_screen_time_toggles(),
+            &[SettingsToggle::ScreenTime],
+        ));
         let city = &domain.config.location.city;
         let city = CITIES
             .iter()

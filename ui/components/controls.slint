@@ -29,6 +29,51 @@ export component Divider inherits Rectangle {
     background: ThemeTokens.border;
 }
 
+export component FocusRing inherits Rectangle {
+    in property <length> gap;
+    in property <length> radius: ThemeTokens.radius-control;
+    in property <color> ring-color: ThemeTokens.text-primary;
+    Rectangle {
+        x: -root.gap;
+        y: -root.gap;
+        width: root.width + 2 * root.gap;
+        height: root.height + 2 * root.gap;
+        border-radius: root.radius + root.gap;
+        border-width: 2px;
+        border-color: root.ring-color;
+    }
+}
+
+// Whatever can be clicked: with the pointer, or with Tab and then Enter or Space.
+export component PressArea inherits TouchArea {
+    in property <length> ring-gap;
+    in property <length> ring-radius: ThemeTokens.radius-control;
+    in property <color> ring-color: ThemeTokens.text-primary;
+    out property <bool> focused: keys.has-focus && root.enabled;
+    // The menu key, or Shift and F10.
+    callback menu-requested();
+
+    mouse-cursor: MouseCursor.pointer;
+
+    keys := FocusScope {
+        enabled: root.enabled;
+        // The ring is for the keyboard; a click does not need it.
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == Key.Space {
+                if !event.repeat { root.clicked(); }
+                return EventResult.accept;
+            }
+            if event.text == Key.Menu || (event.text == Key.F10 && event.modifiers.shift) {
+                root.menu-requested();
+                return EventResult.accept;
+            }
+            return EventResult.reject;
+        }
+    }
+    if root.focused : FocusRing { gap: root.ring-gap; radius: root.ring-radius; ring-color: root.ring-color; }
+}
+
 export component IconButton inherits Rectangle {
     in property <string> glyph;
     in property <string> label;
@@ -43,9 +88,8 @@ export component IconButton inherits Rectangle {
     opacity: root.enabled ? 1 : 0.4;
 
     Glyph { text: root.glyph; font-size: root.glyph-size; }
-    area := TouchArea {
+    area := PressArea {
         enabled: root.enabled;
-        mouse-cursor: MouseCursor.pointer;
         accessible-role: button;
         accessible-label: root.label;
         accessible-action-default => { root.clicked(); }
@@ -74,8 +118,9 @@ export component Switch inherits Rectangle {
         background: root.checked ? ThemeTokens.on-accent : ThemeTokens.text-secondary;
         animate x { duration: ThemeTokens.quick; easing: ease-out; }
     }
-    area := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
+    area := PressArea {
+        ring-gap: 3px;
+        ring-radius: root.border-radius;
         accessible-role: AccessibleRole.switch;
         accessible-label: root.label;
         accessible-checkable: true;
@@ -97,6 +142,10 @@ export component LevelSlider inherits Rectangle {
     // Follows the pointer during a drag so a slow answer cannot pull the thumb back.
     out property <float> shown: area.pressed ? root.at-pointer() : root.value;
     private property <float> fraction: clamp((root.shown - root.minimum) / (root.maximum - root.minimum), 0, 1);
+
+    function step(direction: int) {
+        root.released(clamp(root.value + direction * max(1, round((root.maximum - root.minimum) / 50)), root.minimum, root.maximum));
+    }
 
     pure function at-pointer() -> float {
         return round(root.minimum + clamp((area.mouse-x - 8px) / (root.width - 16px), 0, 1) * (root.maximum - root.minimum));
@@ -133,6 +182,7 @@ export component LevelSlider inherits Rectangle {
             background: ThemeTokens.accent;
             animate width { duration: ThemeTokens.quick; }
         }
+        if keys.has-focus : FocusRing { gap: 3px; radius: thumb.border-radius; }
     }
     area := TouchArea {
         mouse-cursor: MouseCursor.pointer;
@@ -141,8 +191,8 @@ export component LevelSlider inherits Rectangle {
         accessible-value: root.shown;
         accessible-value-minimum: root.minimum;
         accessible-value-maximum: root.maximum;
-        accessible-action-increment => { root.released(min(root.maximum, root.value + 2)); }
-        accessible-action-decrement => { root.released(max(root.minimum, root.value - 2)); }
+        accessible-action-increment => { root.step(1); }
+        accessible-action-decrement => { root.step(-1); }
         moved => { root.changed(root.at-pointer()); }
         pointer-event(event) => {
             if event.kind == PointerEventKind.up && event.button == PointerEventButton.left {
@@ -150,8 +200,16 @@ export component LevelSlider inherits Rectangle {
             }
         }
         scroll-event(event) => {
-            root.released(clamp(root.value + (event.delta-y > 0px ? 2 : -2), root.minimum, root.maximum));
+            root.step(event.delta-y > 0px ? 1 : -1);
             return EventResult.accept;
+        }
+    }
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.RightArrow || event.text == Key.UpArrow { root.step(1); return EventResult.accept; }
+            if event.text == Key.LeftArrow || event.text == Key.DownArrow { root.step(-1); return EventResult.accept; }
+            return EventResult.reject;
         }
     }
 }
@@ -164,7 +222,8 @@ export component MenuRow inherits Rectangle {
 
     height: 34px;
     border-radius: ThemeTokens.radius-control;
-    background: area.pressed ? ThemeTokens.pressed : area.has-hover ? ThemeTokens.hover : transparent;
+    background: root.emphasized ? ThemeTokens.accent
+        : area.pressed ? ThemeTokens.pressed : area.has-hover ? ThemeTokens.hover : transparent;
 
     HorizontalLayout {
         padding-left: 10px;
@@ -174,17 +233,17 @@ export component MenuRow inherits Rectangle {
             width: 16px;
             text: root.glyph;
             font-size: 14px;
-            color: root.emphasized ? ThemeTokens.accent : ThemeTokens.text-primary;
+            color: root.emphasized ? ThemeTokens.on-accent : ThemeTokens.text-primary;
         }
         Label {
             text: root.text;
             horizontal-stretch: 1;
-            color: root.emphasized ? ThemeTokens.accent : ThemeTokens.text-primary;
+            color: root.emphasized ? ThemeTokens.on-accent : ThemeTokens.text-primary;
             font-weight: root.emphasized ? 600 : 400;
         }
     }
-    area := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
+    area := PressArea {
+        ring-color: root.emphasized ? ThemeTokens.on-accent : ThemeTokens.text-primary;
         accessible-role: button;
         accessible-label: root.text;
         accessible-action-default => { root.clicked(); }

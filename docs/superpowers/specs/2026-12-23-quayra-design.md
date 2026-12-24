@@ -77,6 +77,14 @@ magnification.
   larger than its strip to leave room for magnified icons, so the blur sits in a window behind it.
 - Text is Segoe UI Variable and symbols are Segoe Fluent Icons, with Segoe UI and Segoe MDL2 Assets
   on Windows 10. These are the fonts of the system that Quayra is part of.
+- Text keeps a contrast of 4.5:1 on every panel, also over a white or a black window. The tint of the
+  acrylic and the color of secondary text are chosen for that. The accent is never a text color on a
+  panel.
+- Every control in the flyouts and in Quayra settings works with Tab, Enter, Space, and the arrow
+  keys. `PressArea` in `controls.slint` provides this, and `tests/keyboard.rs` drives the real windows
+  to check it. The Dock and the top bar never take the focus from an app, so the launcher has commands
+  that open their panels. Lists change in place (`update_rows`), because a new model would drop the
+  focus.
 - The interface is in English, in sentence case, and uses the Windows name where one exists, such
   as Task View or Recycle Bin.
 
@@ -142,6 +150,8 @@ It compares keys and records none. It is off by default.
 - Connections use WinHTTP and `https`. `Windows.Web.Http` rejected the Open-Meteo server, which
   WinHTTP and curl accept.
 - Weather requests round the coordinates to 0.1 degrees.
+- If a request fails, the calendar panel says why and keeps showing the last answer with its time.
+  Quayra tries again after five minutes.
 - An iCal address works like a password. It is encrypted with DPAPI in `calendar.bin`, and error
   messages never repeat it.
 
@@ -154,4 +164,4 @@ It compares keys and records none. It is off by default.
 - The shelf holds file paths in memory. Dragging a file out uses the drag and drop of Windows, so
   the receiving app decides whether to copy or move it.
 - Each corner with an action has a small invisible window that waits for the pointer.
-- Sleep, restart, shut down, and sign out in the system menu need a second click.
+- Sleep, restart, shut down, and sign out in the system menu need a confirmation.

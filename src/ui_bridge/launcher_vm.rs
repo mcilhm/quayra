@@ -1,6 +1,7 @@
 use slint::{Image, ModelRc, SharedString, VecModel};
 
 use crate::features::clipboard_history::Clip;
+use crate::features::config::schema::BarItem;
 use crate::features::launcher::{LauncherMode, LauncherRow, LauncherState, RowCategory};
 use crate::features::system_commands::SystemCommandId;
 use crate::os::traits::{PlatformServices, WindowPlacement};
@@ -48,6 +49,13 @@ fn glyph(row: &LauncherRow) -> &'static str {
         Some(SystemCommandId::EditConfig) => "\u{e70f}",
         Some(SystemCommandId::ClearClipboardHistory) => "\u{e74d}",
         Some(SystemCommandId::OpenSettings) => "\u{e713}",
+        Some(SystemCommandId::OpenPanel(item)) => match item {
+            BarItem::System => "\u{e7e8}",
+            BarItem::Status => "\u{e9e9}",
+            BarItem::Shelf => "\u{e8b7}",
+            BarItem::Tray => "\u{e71d}",
+            _ => "\u{e787}",
+        },
         Some(SystemCommandId::QuitQuayra) => "\u{e711}",
         None => match row.category {
             RowCategory::Calculator => "\u{e8ef}",
@@ -190,12 +198,4 @@ pub fn sync_clip_detail(
     };
     launcher_win.set_detail_text(text.into());
     launcher_win.set_detail_image(shown_image);
-    launcher_win.set_detail_info(
-        clip.map(|clip| match clip {
-            Clip::Image(_) => clip.title(),
-            _ => clip.description(),
-        })
-        .unwrap_or_default()
-        .into(),
-    );
 }
