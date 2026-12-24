@@ -25,7 +25,7 @@ large apps and run the script again.
 
 | Item | What a click does |
 | --- | --- |
-| Quayra logo | Settings, Task Manager, lock, sleep, restart, shut down |
+| Icon of the active app | Settings, Task Manager, lock, sleep, restart, shut down |
 | Center | Opens the controls of the song that is playing, or the calendar for a prayer or event in the next 20 minutes |
 | Shelf | Shows the files you parked. Drag a file onto the bar to park it, and drag it out to use it |
 | Search, Task View | Opens the launcher or all windows |
@@ -47,8 +47,8 @@ Their icons appear after you restart those apps, or if Quayra starts before them
 
 ## Windows Start
 
-On the General page of Quayra settings you can hide the Start button in the Dock and let the
-Windows key open Quayra. Shortcuts such as Win+E still work.
+In Quayra settings you can hide the Start button (Dock page) and let the Windows key open Quayra
+(General page). Shortcuts such as Win+E still work.
 
 ## Dock
 

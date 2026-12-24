@@ -1,4 +1,5 @@
 import { ComboBox, LineEdit, ScrollView, Palette } from "std-widgets.slint";
+import { BarPreview, BarSampleData, DockPreview, DockSampleData, MiniScreen } from "../components/miniatures.slint";
 import { ThemeTokens } from "../theme/tokens.slint";
 import { Divider, FocusRing, Glyph, Heading, Label, LevelSlider, PressArea, Switch } from "../components/controls.slint";
 
@@ -21,6 +22,7 @@ export struct SettingsToggleData {
 
 export struct SettingsItemData {
     label: string,
+    glyph: string,
     position: int,
 }
 
@@ -47,16 +49,26 @@ component Card inherits Rectangle {
     VerticalLayout { @children }
 }
 
+component Section inherits VerticalLayout {
+    in property <string> title;
+    spacing: 8px;
+    Label { height: 20px; text: root.title; font-weight: 600; }
+    @children
+}
+
 component Row inherits HorizontalLayout {
+    in property <string> glyph;
     in property <string> label;
     in property <string> hint;
-    in property <bool> first;
-    height: root.hint == "" ? 48px : 62px;
-    padding-left: 16px;
-    padding-right: 16px;
+    in property <bool> compact;
+    height: root.compact ? 42px : root.hint == "" ? 52px : 66px;
+    padding-left: 18px;
+    padding-right: 18px;
     spacing: 16px;
+    if root.glyph != "" : Glyph { width: 18px; text: root.glyph; font-size: 14px; color: ThemeTokens.text-secondary; }
     VerticalLayout {
         alignment: center;
+        spacing: 1px;
         horizontal-stretch: 1;
         Label { text: root.label; }
         if root.hint != "" : Label { text: root.hint; font-size: 12px; color: ThemeTokens.text-secondary; }
@@ -87,8 +99,8 @@ component NavItem inherits Rectangle {
     in property <string> text;
     in property <bool> current;
     callback clicked();
-    height: 38px;
-    border-radius: ThemeTokens.radius-control;
+    height: 40px;
+    border-radius: ThemeTokens.radius-card;
     background: root.current ? ThemeTokens.selected : area.has-hover ? ThemeTokens.hover : transparent;
     HorizontalLayout {
         padding-left: 12px;
@@ -97,6 +109,7 @@ component NavItem inherits Rectangle {
         Label { text: root.text; horizontal-stretch: 1; font-weight: root.current ? 600 : 400; }
     }
     area := PressArea {
+        ring-radius: root.border-radius;
         accessible-role: tab;
         accessible-label: root.text;
         accessible-action-default => { root.clicked(); }
@@ -125,6 +138,52 @@ component PushButton inherits Rectangle {
     }
 }
 
+component ThemeTile inherits Rectangle {
+    in property <string> text;
+    in property <bool> dark;
+    in property <bool> selected: ThemeTokens.dark-mode == root.dark;
+    callback clicked();
+    height: 164px;
+    border-radius: ThemeTokens.radius-panel;
+    border-width: root.selected ? 2px : 1px;
+    border-color: root.selected ? ThemeTokens.accent : ThemeTokens.border;
+    background: area.has-hover && !root.selected ? ThemeTokens.hover : ThemeTokens.surface-raised;
+    VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+        MiniScreen { dark: root.dark; vertical-stretch: 1; }
+        HorizontalLayout {
+            height: 22px;
+            Label { text: root.text; font-weight: root.selected ? 600 : 400; horizontal-stretch: 1; }
+            if root.selected : Glyph { text: "\u{e73e}"; font-size: 13px; color: ThemeTokens.accent; }
+        }
+    }
+    area := PressArea {
+        ring-gap: 3px;
+        ring-radius: root.border-radius;
+        accessible-role: button;
+        accessible-label: root.text;
+        accessible-checkable: true;
+        accessible-checked: root.selected;
+        accessible-action-default => { root.clicked(); }
+        clicked => { root.clicked(); }
+    }
+}
+
+component KeyCaps inherits HorizontalLayout {
+    in property <[string]> keys;
+    spacing: 4px;
+    for key in root.keys : Rectangle {
+        width: max(28px, cap.preferred-width + 16px);
+        height: 26px;
+        border-radius: ThemeTokens.radius-control;
+        background: ThemeTokens.hover;
+        border-width: 1px;
+        border-color: ThemeTokens.track;
+        cap := Label { text: key; font-size: 12px; font-weight: 600; }
+    }
+}
+
 // One choice of four. A single stop for Tab; the arrow keys move the choice.
 component PositionPicker inherits Rectangle {
     in property <string> label;
@@ -132,35 +191,26 @@ component PositionPicker inherits Rectangle {
     callback picked(int);
     private property <[string]> names: ["Left", "Center", "Right", "Hidden"];
 
-    width: 312px;
+    width: 4 * 60px;
     height: 32px;
-    border-radius: ThemeTokens.radius-control;
-    background: ThemeTokens.hover;
-    HorizontalLayout {
-        padding: 2px;
-        for name[index] in root.names : Rectangle {
-            width: 77px;
-            border-radius: ThemeTokens.radius-control;
-            background: root.current == index ? ThemeTokens.surface-raised
-                : choice.has-hover ? ThemeTokens.hover : transparent;
-            border-width: root.current == index ? 1px : 0px;
-            border-color: ThemeTokens.border;
-            Label {
-                text: name;
-                font-size: 12px;
-                horizontal-alignment: center;
-                font-weight: root.current == index ? 600 : 400;
-                color: root.current == index ? ThemeTokens.text-primary : ThemeTokens.text-secondary;
-            }
-            choice := TouchArea {
-                mouse-cursor: MouseCursor.pointer;
-                accessible-role: button;
-                accessible-label: root.label + " " + name;
-                accessible-checkable: true;
-                accessible-checked: root.current == index;
-                accessible-action-default => { root.picked(index); }
-                clicked => { root.picked(index); }
-            }
+    for name[index] in root.names : Rectangle {
+        x: index * 60px;
+        width: 60px;
+        Rectangle {
+            width: root.current == index ? 22px : choice.has-hover ? 12px : 6px;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: root.current == index ? ThemeTokens.accent : ThemeTokens.data-muted;
+            if root.current == index : Glyph { text: "\u{e73e}"; font-size: 11px; color: ThemeTokens.on-accent; }
+        }
+        choice := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            accessible-role: button;
+            accessible-label: root.label + " " + name;
+            accessible-checkable: true;
+            accessible-checked: root.current == index;
+            accessible-action-default => { root.picked(index); }
+            clicked => { root.picked(index); }
         }
     }
     keys := FocusScope {
@@ -181,7 +231,7 @@ component ScreenTimeWeek inherits VerticalLayout {
     private property <int> hovered: -1;
     private property <int> chosen: root.days.length - 1;
     private property <int> shown: root.hovered >= 0 ? root.hovered : keys.has-focus ? root.chosen : root.days.length - 1;
-    padding: 16px;
+    padding: 18px;
     spacing: 12px;
     HorizontalLayout {
         Label { text: "Last 7 days"; font-weight: 600; horizontal-stretch: 1; }
@@ -237,7 +287,7 @@ component ScreenTimeWeek inherits VerticalLayout {
 
 component ScreenTimeApps inherits VerticalLayout {
     in property <[ScreenTimeAppData]> apps;
-    padding: 16px;
+    padding: 18px;
     spacing: 12px;
     Label { text: "Apps used today"; font-weight: 600; }
     if root.apps.length == 0 : Label { text: "No app use recorded today."; color: ThemeTokens.text-secondary; }
@@ -262,8 +312,10 @@ component ScreenTimeApps inherits VerticalLayout {
 
 export component SettingsWindow inherits Window {
     title: "Quayra settings";
-    width: 820px;
-    height: 600px;
+    preferred-width: 980px;
+    preferred-height: 720px;
+    min-width: 860px;
+    min-height: 560px;
     default-font-family: ThemeTokens.text-font;
     default-font-size: 13px;
     background: ThemeTokens.surface;
@@ -272,9 +324,9 @@ export component SettingsWindow inherits Window {
     in property <image> brand-icon;
     in property <string> version;
     in property <[SettingsToggleData]> general-toggles;
-    in property <[SettingsToggleData]> start-toggles;
     in property <[SettingsToggleData]> bar-toggles;
     in property <[SettingsToggleData]> dock-toggles;
+    in property <[SettingsToggleData]> dock-contents;
     in property <[SettingsToggleData]> launcher-toggles;
     in property <[SettingsToggleData]> calendar-toggles;
     in property <[SettingsToggleData]> screen-time-toggles;
@@ -289,12 +341,21 @@ export component SettingsWindow inherits Window {
     in property <[ScreenTimeDayData]> screen-time-days;
     in property <[ScreenTimeAppData]> screen-time-apps;
     in property <[SettingsItemData]> items;
+    in property <[DockSampleData]> dock-samples;
+    in property <bool> magnifies;
+    in property <[BarSampleData]> bar-left;
+    in property <[BarSampleData]> bar-center;
+    in property <[BarSampleData]> bar-right;
+    in property <image> bar-logo;
+    in property <bool> bar-shown;
     in property <int> icon-size;
     in property <int> magnified-size;
     in property <int> edge-margin;
-    in property <string> launcher-hotkey;
-    in property <string> clipboard-hotkey;
-    in property <string> feedback;
+    in property <[string]> launcher-keys;
+    in property <[string]> clipboard-keys;
+    // A confirmation goes away by itself, an error stays.
+    in-out property <string> feedback;
+    in property <bool> feedback-is-error;
     callback toggled(SettingsToggle, bool);
     callback item-moved(int, int);
     // Which slider: 0 icon size, 1 magnified size, 2 margin.
@@ -317,19 +378,29 @@ export component SettingsWindow inherits Window {
         Palette.color-scheme = root.use-dark-theme ? ColorScheme.dark : ColorScheme.light;
     }
 
+    Timer {
+        interval: 2.5s;
+        running: root.feedback != "" && !root.feedback-is-error;
+        triggered => { root.feedback = ""; }
+    }
+    changed page => {
+        scroll.content-y = 0px;
+        root.feedback = "";
+    }
+
     HorizontalLayout {
         VerticalLayout {
-            width: 208px;
-            padding: 12px;
-            padding-top: 20px;
+            width: 232px;
+            padding: 14px;
+            padding-top: 18px;
             spacing: 2px;
             HorizontalLayout {
-                height: 44px;
+                height: 52px;
                 padding-left: 10px;
-                padding-bottom: 12px;
-                spacing: 10px;
+                padding-bottom: 16px;
+                spacing: 12px;
                 Image { width: round(28px / 1phx) * 1phx; height: self.width; source: root.brand-icon; }
-                Label { text: "Quayra"; font-family: ThemeTokens.display-font; font-size: 16px; font-weight: 600; horizontal-stretch: 1; }
+                Label { text: "Quayra"; font-family: ThemeTokens.display-font; font-size: 17px; font-weight: 600; horizontal-stretch: 1; }
             }
             for item[index] in [
                 { glyph: "\u{e713}", text: "General" },
@@ -338,173 +409,298 @@ export component SettingsWindow inherits Window {
                 { glyph: "\u{e721}", text: "Launcher" },
                 { glyph: "\u{e787}", text: "Calendar" },
                 { glyph: "\u{e916}", text: "Screen time" },
-            ] : NavItem {
-                glyph: item.glyph;
-                text: item.text;
-                current: root.page == index;
-                clicked => { root.page = index; root.page-opened(index); }
+            ] : VerticalLayout {
+                // What Quayra looks like comes first, what it knows about the day after that.
+                padding-top: index == 4 ? 14px : 0px;
+                NavItem {
+                    glyph: item.glyph;
+                    text: item.text;
+                    current: root.page == index;
+                    clicked => { root.page = index; root.page-opened(index); }
+                }
             }
             Rectangle { vertical-stretch: 1; }
-            Label {
-                height: 32px;
-                text: root.feedback == "" ? "Version " + root.version : root.feedback;
-                font-size: 12px;
-                color: ThemeTokens.text-secondary;
-                wrap: word-wrap;
+            HorizontalLayout {
+                height: 24px;
+                padding-left: 12px;
+                Label { text: "Version " + root.version; font-size: 12px; color: ThemeTokens.text-secondary; }
             }
         }
-        Rectangle { width: 1px; background: ThemeTokens.border; }
-        ScrollView {
+        Rectangle {
             horizontal-stretch: 1;
+            clip: true;
+            // Its right and bottom borders lie outside the window.
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: parent.width + 1px;
+                height: parent.height + 1px;
+                border-top-left-radius: ThemeTokens.radius-panel;
+                border-width: 1px;
+                border-color: ThemeTokens.border;
+                background: ThemeTokens.layer;
+            }
             VerticalLayout {
-                padding: 24px;
-                spacing: 12px;
-                alignment: start;
-
-                Heading {
-                    height: 32px;
-                    text: root.page == 0 ? "General" : root.page == 1 ? "Dock" : root.page == 2 ? "Top bar"
-                        : root.page == 3 ? "Launcher" : root.page == 4 ? "Calendar" : "Screen time";
-                }
-
-                if root.page == 0 : Toggles { items: root.general-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
-                if root.page == 0 : Label { height: 28px; text: "Windows Start"; font-weight: 600; vertical-alignment: bottom; }
-                if root.page == 0 : Toggles { items: root.start-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
-
-                if root.page == 0 : Label { height: 28px; text: "Hot corners"; font-weight: 600; vertical-alignment: bottom; }
-                if root.page == 0 : Card {
-                    for name[index] in ["Top left", "Top right", "Bottom left", "Bottom right"] : VerticalLayout {
-                        if index > 0 : Divider { }
-                        Row {
-                            label: name;
-                            ComboBox {
-                                width: 200px;
-                                accessible-label: name + " corner";
-                                model: root.corner-actions;
-                                current-index: root.corners[index];
-                                selected => { root.corner-chosen(index, self.current-index); }
-                            }
-                        }
+                HorizontalLayout {
+                    height: 76px;
+                    padding-left: 32px;
+                    padding-right: 32px;
+                    padding-top: 12px;
+                    Heading {
+                        font-size: 26px;
+                        horizontal-stretch: 1;
+                        text: root.page == 0 ? "General" : root.page == 1 ? "Dock" : root.page == 2 ? "Top bar"
+                            : root.page == 3 ? "Launcher" : root.page == 4 ? "Calendar" : "Screen time";
+                    }
+                    if root.feedback != "" && !root.feedback-is-error : HorizontalLayout {
+                        spacing: 8px;
+                        Glyph { text: "\u{e73e}"; font-size: 13px; color: ThemeTokens.accent; }
+                        Label { text: root.feedback; color: ThemeTokens.text-secondary; }
                     }
                 }
-
-                if root.page == 1 : Card {
-                    for name[index] in ["Icon size", "Enlarged icon size", "Distance from bottom"] : VerticalLayout {
-                        if index > 0 : Divider { }
-                        Row {
-                            label: name;
-                            HorizontalLayout {
-                                width: 300px;
-                                spacing: 12px;
-                                slider := LevelSlider {
-                                    width: 244px;
-                                    label: name;
-                                    minimum: index == 0 ? 24 : index == 1 ? 32 : 0;
-                                    maximum: index == 0 ? 64 : 96;
-                                    value: index == 0 ? root.icon-size : index == 1 ? root.magnified-size : root.edge-margin;
-                                    released(value) => { root.size-edited(index, value); }
-                                }
-                                Label {
-                                    width: 44px;
-                                    text: slider.shown + " px";
-                                    horizontal-alignment: right;
-                                    color: ThemeTokens.text-secondary;
-                                }
-                            }
-                        }
-                    }
-                }
-                if root.page == 1 : Toggles { items: root.dock-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
-
-                if root.page == 2 : Toggles { items: root.bar-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
-                if root.page == 2 : Label { height: 28px; text: "Position"; font-weight: 600; vertical-alignment: bottom; }
-                if root.page == 2 : Card {
-                    for item[index] in root.items : VerticalLayout {
-                        if index > 0 : Divider { }
-                        Row {
-                            label: item.label;
-                            PositionPicker {
-                                label: item.label;
-                                current: item.position;
-                                picked(position) => { root.item-moved(index, position); }
-                            }
-                        }
-                    }
-                }
-
-                if root.page == 3 : Card {
-                    Row { label: "Open launcher"; Label { text: root.launcher-hotkey; font-weight: 600; } }
-                    Divider { }
-                    Row { label: "Open clipboard history"; Label { text: root.clipboard-hotkey; font-weight: 600; } }
-                    Divider { }
-                    Row {
-                        label: "Shortcuts, quicklinks, and snippets";
-                        hint: "Edit config.toml, then run Reload configuration.";
-                        PushButton { text: "Open file"; clicked => { root.edit-config(); } }
-                    }
-                }
-                if root.page == 3 : Toggles { items: root.launcher-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
-
-                if root.page == 4 : Card {
-                    Row {
-                        label: "City";
-                        hint: "For prayer times and weather.";
-                        ComboBox {
-                            width: 200px;
-                            accessible-label: "City";
-                            model: root.cities;
-                            current-index: root.city;
-                            selected => { root.city-chosen(self.current-index); }
-                        }
-                    }
-                }
-                if root.page == 4 : Toggles { items: root.calendar-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
-                if root.page == 4 : Card {
-                    VerticalLayout {
-                        padding: 16px;
-                        spacing: 10px;
-                        Label { text: "iCal calendar address"; }
-                        Label {
-                            text: "In Google Calendar, open the calendar's settings and copy the secret address in iCal format. Quayra stores it encrypted.";
-                            font-size: 12px;
-                            color: ThemeTokens.text-secondary;
-                            wrap: word-wrap;
-                        }
+                if root.feedback != "" && root.feedback-is-error : VerticalLayout {
+                    padding-left: 32px;
+                    padding-right: 32px;
+                    padding-bottom: 16px;
+                    Card {
                         HorizontalLayout {
-                            spacing: 8px;
-                            feed := LineEdit {
-                                horizontal-stretch: 1;
-                                input-type: InputType.password;
-                                accessible-label: "iCal calendar address";
-                                placeholder-text: root.has-feed ? "Calendar connected" : "https://";
-                                accepted(text) => { root.feed-saved(text); self.text = ""; }
-                            }
-                            PushButton {
-                                text: root.feed-busy ? "Checking" : "Save";
-                                enabled: feed.text != "" && !root.feed-busy;
-                                clicked => { root.feed-saved(feed.text); feed.text = ""; }
-                            }
-                            if root.has-feed : PushButton { text: "Remove"; clicked => { root.feed-saved(""); } }
+                            padding: 14px;
+                            spacing: 12px;
+                            Glyph { width: 18px; text: "\u{e783}"; color: ThemeTokens.accent; }
+                            Label { text: root.feedback; wrap: word-wrap; horizontal-stretch: 1; }
                         }
                     }
                 }
+                scroll := ScrollView {
+                    vertical-stretch: 1;
+                    HorizontalLayout {
+                        padding-left: 32px;
+                        padding-right: 32px;
+                        padding-bottom: 32px;
+                        alignment: stretch;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            max-width: 760px;
+                            alignment: start;
+                            spacing: 28px;
 
-                if root.page == 5 : Card {
-                    VerticalLayout {
-                        padding: 16px;
-                        spacing: 2px;
-                        Label { text: "Today"; color: ThemeTokens.text-secondary; }
-                        Heading { text: root.screen-time-total; font-size: 28px; }
+                            if root.page == 0 : Section {
+                                title: "Appearance";
+                                Rectangle {
+                                    height: 164px;
+                                    for name[index] in ["Light", "Dark"] : ThemeTile {
+                                        x: index * (self.width + 12px);
+                                        width: (parent.width - 12px) / 2;
+                                        text: name;
+                                        dark: index == 1;
+                                        clicked => { root.toggled(SettingsToggle.dark-mode, index == 1); }
+                                    }
+                                }
+                            }
+                            if root.page == 0 : Section {
+                                title: "Windows";
+                                Toggles { items: root.general-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
+                            }
+                            if root.page == 0 : Section {
+                                title: "Hot corners";
+                                Card {
+                                    Rectangle {
+                                        height: 172px;
+                                        MiniScreen { width: parent.width - 2 * 218px; height: 128px; }
+                                        for name[index] in ["Top left", "Top right", "Bottom left", "Bottom right"] : VerticalLayout {
+                                            x: mod(index, 2) == 0 ? 18px : parent.width - self.width - 18px;
+                                            y: index < 2 ? 20px : parent.height - self.height - 20px;
+                                            width: 184px;
+                                            height: 58px;
+                                            spacing: 4px;
+                                            Label { text: name; font-size: 12px; color: ThemeTokens.text-secondary; }
+                                            ComboBox {
+                                                accessible-label: name + " corner";
+                                                model: root.corner-actions;
+                                                current-index: root.corners[index];
+                                                selected => { root.corner-chosen(index, self.current-index); }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if root.page == 1 : DockPreview {
+                                samples: root.dock-samples;
+                                icon-size: root.icon-size * 1px;
+                                magnified-size: max(root.icon-size, root.magnified-size) * 1px;
+                                margin: root.edge-margin * 1px;
+                                magnifies: root.magnifies;
+                            }
+                            if root.page == 1 : Section {
+                                title: "Size";
+                                Card {
+                                    for name[index] in ["Icon size", "Enlarged icon size", "Distance from bottom"] : VerticalLayout {
+                                        if index > 0 : Divider { }
+                                        Row {
+                                            label: name;
+                                            HorizontalLayout {
+                                                width: 320px;
+                                                spacing: 12px;
+                                                slider := LevelSlider {
+                                                    width: 264px;
+                                                    label: name;
+                                                    minimum: index == 0 ? 24 : index == 1 ? 32 : 0;
+                                                    maximum: index == 0 ? 64 : 96;
+                                                    value: index == 0 ? root.icon-size : index == 1 ? root.magnified-size : root.edge-margin;
+                                                    released(value) => { root.size-edited(index, value); }
+                                                }
+                                                Label {
+                                                    width: 44px;
+                                                    text: slider.shown + " px";
+                                                    horizontal-alignment: right;
+                                                    color: ThemeTokens.text-secondary;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if root.page == 1 : Section {
+                                title: "Behavior";
+                                Toggles { items: root.dock-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
+                            }
+                            if root.page == 1 : Section {
+                                title: "Show in the Dock";
+                                Toggles { items: root.dock-contents; toggled(id, checked) => { root.toggled(id, checked); } }
+                            }
+
+                            if root.page == 2 : BarPreview {
+                                left-items: root.bar-left;
+                                center-items: root.bar-center;
+                                right-items: root.bar-right;
+                                logo: root.bar-logo;
+                                shown: root.bar-shown;
+                            }
+                            if root.page == 2 : Section {
+                                title: "Behavior";
+                                Toggles { items: root.bar-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
+                            }
+                            if root.page == 2 : Section {
+                                title: "Items";
+                                Card {
+                                    HorizontalLayout {
+                                        height: 36px;
+                                        padding-right: 18px;
+                                        Rectangle { horizontal-stretch: 1; }
+                                        for name in ["Left", "Center", "Right", "Hidden"] : Label {
+                                            width: 60px;
+                                            text: name;
+                                            font-size: 12px;
+                                            color: ThemeTokens.text-secondary;
+                                            horizontal-alignment: center;
+                                        }
+                                    }
+                                    for item[index] in root.items : VerticalLayout {
+                                        Divider { }
+                                        Row {
+                                            compact: true;
+                                            glyph: item.glyph;
+                                            label: item.label;
+                                            PositionPicker {
+                                                label: item.label;
+                                                current: item.position;
+                                                picked(position) => { root.item-moved(index, position); }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if root.page == 3 : Section {
+                                title: "Shortcuts";
+                                Card {
+                                    Row { label: "Open launcher"; KeyCaps { keys: root.launcher-keys; } }
+                                    Divider { }
+                                    Row { label: "Open clipboard history"; KeyCaps { keys: root.clipboard-keys; } }
+                                    Divider { }
+                                    Row {
+                                        label: "Shortcuts, quicklinks, and snippets";
+                                        hint: "Edit config.toml, then run Reload configuration.";
+                                        PushButton { text: "Open file"; clicked => { root.edit-config(); } }
+                                    }
+                                }
+                            }
+                            if root.page == 3 : Section {
+                                title: "Search and history";
+                                Toggles { items: root.launcher-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
+                            }
+
+                            if root.page == 4 : Section {
+                                title: "Place";
+                                Card {
+                                    Row {
+                                        label: "City";
+                                        hint: "For prayer times and weather.";
+                                        ComboBox {
+                                            width: 220px;
+                                            accessible-label: "City";
+                                            model: root.cities;
+                                            current-index: root.city;
+                                            selected => { root.city-chosen(self.current-index); }
+                                        }
+                                    }
+                                }
+                            }
+                            if root.page == 4 : Section {
+                                title: "Calendar panel";
+                                Toggles { items: root.calendar-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
+                            }
+                            if root.page == 4 : Section {
+                                title: "iCal calendar";
+                                Card {
+                                    VerticalLayout {
+                                        padding: 18px;
+                                        spacing: 12px;
+                                        Label {
+                                            text: "In Google Calendar, open the calendar's settings and copy the secret address in iCal format. Quayra stores it encrypted.";
+                                            color: ThemeTokens.text-secondary;
+                                            wrap: word-wrap;
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            feed := LineEdit {
+                                                horizontal-stretch: 1;
+                                                input-type: InputType.password;
+                                                accessible-label: "iCal calendar address";
+                                                placeholder-text: root.has-feed ? "Calendar connected" : "https://";
+                                                accepted(text) => { root.feed-saved(text); self.text = ""; }
+                                            }
+                                            PushButton {
+                                                text: root.feed-busy ? "Checking" : "Save";
+                                                enabled: feed.text != "" && !root.feed-busy;
+                                                clicked => { root.feed-saved(feed.text); feed.text = ""; }
+                                            }
+                                            if root.has-feed : PushButton { text: "Remove"; clicked => { root.feed-saved(""); } }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if root.page == 5 : Card {
+                                VerticalLayout {
+                                    padding: 18px;
+                                    spacing: 2px;
+                                    Label { text: "Today"; color: ThemeTokens.text-secondary; }
+                                    Heading { text: root.screen-time-total; font-size: 32px; }
+                                }
+                                Divider { }
+                                ScreenTimeWeek { days: root.screen-time-days; }
+                                Divider { }
+                                ScreenTimeApps { apps: root.screen-time-apps; }
+                            }
+                            if root.page == 5 : Toggles { items: root.screen-time-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
+                            if root.page == 5 : HorizontalLayout {
+                                alignment: start;
+                                PushButton { text: "Clear screen time"; clicked => { root.screen-time-cleared(); } }
+                            }
+                        }
                     }
-                    Divider { }
-                    ScreenTimeWeek { days: root.screen-time-days; }
-                    Divider { }
-                    ScreenTimeApps { apps: root.screen-time-apps; }
-                }
-                if root.page == 5 : Toggles { items: root.screen-time-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
-                if root.page == 5 : HorizontalLayout {
-                    alignment: start;
-                    PushButton { text: "Clear screen time"; clicked => { root.screen-time-cleared(); } }
                 }
             }
         }

@@ -91,6 +91,7 @@ impl AppController {
         self.dock_task_groups.borrow_mut().clear();
         self.refresh_dock_tasks();
         self.reposition_dock();
+        self.show_dock_samples();
     }
 
     fn replaces_taskbar(&self) -> bool {
@@ -148,21 +149,9 @@ impl AppController {
             .set_acrylic(backdrop.is_some());
         drop(backdrop);
         self.place_top_bar_backdrop();
-        if let Some(hwnd) = extract_hwnd(self.flyout_window.window()) {
-            self.flyout_window
-                .global::<ThemeTokens>()
-                .set_acrylic(apply_panel_window_style(hwnd, dark, true));
-        }
-        if let Some(hwnd) = extract_hwnd(self.preview_window.window()) {
-            self.preview_window
-                .global::<ThemeTokens>()
-                .set_acrylic(apply_panel_window_style(hwnd, dark, false));
-        }
-        if let Some(hwnd) = extract_hwnd(self.launcher_window.window()) {
-            self.launcher_window
-                .global::<ThemeTokens>()
-                .set_acrylic(apply_panel_window_style(hwnd, dark, true));
-        }
+        self.style_flyout_window();
+        self.style_preview_window();
+        self.style_launcher_window();
         let mut backdrop = self.dock_backdrop.borrow_mut();
         match backdrop.as_ref() {
             Some(plate) => {
@@ -175,6 +164,33 @@ impl AppController {
             .set_acrylic(backdrop.is_some());
         drop(backdrop);
         self.place_dock_backdrop();
+    }
+
+    pub(super) fn style_launcher_window(&self) {
+        let dark = self.domain.borrow().config.general.theme.is_dark();
+        if let Some(hwnd) = extract_hwnd(self.launcher_window.window()) {
+            self.launcher_window
+                .global::<ThemeTokens>()
+                .set_acrylic(apply_panel_window_style(hwnd, dark, true));
+        }
+    }
+
+    pub(super) fn style_flyout_window(&self) {
+        let dark = self.domain.borrow().config.general.theme.is_dark();
+        if let Some(hwnd) = extract_hwnd(self.flyout_window.window()) {
+            self.flyout_window
+                .global::<ThemeTokens>()
+                .set_acrylic(apply_panel_window_style(hwnd, dark, true));
+        }
+    }
+
+    pub(super) fn style_preview_window(&self) {
+        let dark = self.domain.borrow().config.general.theme.is_dark();
+        if let Some(hwnd) = extract_hwnd(self.preview_window.window()) {
+            self.preview_window
+                .global::<ThemeTokens>()
+                .set_acrylic(apply_panel_window_style(hwnd, dark, false));
+        }
     }
 
     /// Keeps the blurred plate exactly behind the glass strip.

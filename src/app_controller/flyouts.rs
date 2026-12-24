@@ -324,7 +324,7 @@ impl AppController {
     }
 
     fn style_flyout(self: &Rc<Self>) {
-        self.style_panels();
+        self.style_flyout_window();
         if self.flyouts.listening.replace(true) {
             return;
         }

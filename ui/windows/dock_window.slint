@@ -96,7 +96,9 @@ export component DockWindow inherits Window {
     glass := Rectangle {
         x: (parent.width - self.width) / 2;
         y: parent.height - self.height - 8px - root.bottom-gap + root.slide;
-        width: min(parent.width, row.preferred-width) - 16px;
+        // Not from the icons: their sizes vary by fractions of a pixel with the pointer, and moving
+        // the blurred plate behind the strip costs more than drawing the whole Dock.
+        width: round((min(parent.width, root.rest-width + root.growth * root.zoom) - 16px) / 2phx) * 2phx;
         height: root.icon-box-size + 14px;
         border-radius: ThemeTokens.radius-panel;
         background: ThemeTokens.panel;

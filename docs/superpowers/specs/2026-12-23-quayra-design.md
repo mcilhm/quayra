@@ -85,6 +85,9 @@ magnification.
   to check it. The Dock and the top bar never take the focus from an app, so the launcher has commands
   that open their panels. Lists change in place (`update_rows`), because a new model would drop the
   focus.
+- Quayra settings starts its pages with a miniature of what they change: the screen in both themes,
+  the Dock with its real icons and sizes, and the top bar with its items. The parts are in
+  `miniatures.slint`.
 - The interface is in English, in sentence case, and uses the Windows name where one exists, such
   as Task View or Recycle Bin.
 
@@ -123,6 +126,10 @@ It compares keys and records none. It is off by default.
 - Windows draws the previews (`DwmRegisterThumbnail`). Quayra keeps no images of windows.
 - Store apps come from `shell:AppsFolder` and are matched to their windows by AppUserModelID.
 - An app without a pin has the name it gives itself in its version information, as in Task Manager.
+- While the pointer moves over the Dock, the blurred plate behind it must not move. Placing it takes
+  about 2 ms, three times as long as drawing the Dock. So the width of the strip depends only on
+  whether the Dock is hovered, not on the icons. For the same reason, opening a window applies the
+  blur to that window only.
 - A folder is a pin with `items`. A folder with one app left becomes a normal pin again.
 
 ## 8. Launcher

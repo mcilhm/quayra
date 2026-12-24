@@ -8,6 +8,9 @@ export enum BarItemKind {
 component BarItem inherits Rectangle {
     in property <BarItemKind> kind;
     in property <image> brand-icon;
+    // The active application takes the place of Quayra's own mark.
+    in property <image> app-icon;
+    in property <bool> has-app-icon;
     in property <string> foreground-app;
     in property <string> clock;
     in property <string> status-icons;
@@ -67,7 +70,7 @@ component BarItem inherits Rectangle {
 
         if root.kind == BarItemKind.system : VerticalLayout {
             alignment: center;
-            Image { width: round(18px / 1phx) * 1phx; height: self.width; source: root.brand-icon; }
+            Image { width: round(18px / 1phx) * 1phx; height: self.width; source: root.has-app-icon ? root.app-icon : root.brand-icon; }
         }
         if root.glyph != "" : Glyph {
             text: root.glyph;
@@ -124,6 +127,9 @@ export component TopBarWindow inherits Window {
     in property <[BarItemKind]> center-items;
     in property <[BarItemKind]> right-items;
     in property <image> brand-icon;
+    // The active application takes the place of Quayra's own mark.
+    in property <image> app-icon;
+    in property <bool> has-app-icon;
     in property <string> foreground-app;
     in property <string> clock;
     in property <string> status-icons;
@@ -180,6 +186,8 @@ export component TopBarWindow inherits Window {
                 for item-kind in group.items : BarItem {
                     kind: item-kind;
                     brand-icon: root.brand-icon;
+                    app-icon: root.app-icon;
+                    has-app-icon: root.has-app-icon;
                     foreground-app: root.foreground-app;
                     clock: root.clock;
                     status-icons: root.status-icons;

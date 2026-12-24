@@ -1,0 +1,143 @@
+import { ThemeTokens } from "../theme/tokens.slint";
+import { Glyph, Label } from "controls.slint";
+
+export struct DockSampleData {
+    // The same icon in several sizes, from resting to fully magnified.
+    icons: [image],
+}
+
+export struct BarSampleData {
+    glyph: string,
+    text: string,
+    // Quayra's mark or the active application.
+    is-logo: bool,
+    is-strong: bool,
+}
+
+// The screen with Quayra on it, in the colors of one theme whichever is in use.
+export component MiniScreen inherits Rectangle {
+    in property <bool> dark: ThemeTokens.dark-mode;
+    private property <color> surface: root.dark ? #1C1D20 : #F6F5F3;
+    private property <color> ink: root.dark ? #FFFFFF3D : #00000033;
+    private property <color> accent: root.dark ? #E8693F : #C2441C;
+
+    border-radius: ThemeTokens.radius-control;
+    background: root.dark ? #3B3C42 : #D6D1C8;
+    clip: true;
+
+    Rectangle {
+        y: 0px;
+        height: 8px;
+        background: root.surface;
+        Rectangle { x: 4px; width: 4px; height: 4px; border-radius: 1px; background: root.accent; }
+        Rectangle { x: parent.width - 26px; width: 22px; height: 2px; background: root.ink; }
+    }
+    Rectangle {
+        x: parent.width * 0.24;
+        y: 8px + (parent.height - 34px) * 0.18;
+        width: parent.width * 0.52;
+        height: (parent.height - 34px) * 0.68;
+        border-radius: 3px;
+        background: root.surface;
+        Rectangle { x: 6px; y: 6px; width: parent.width * 0.4; height: 3px; background: root.ink; }
+        Rectangle { x: 6px; y: 14px; width: parent.width - 12px; height: 2px; background: root.ink; }
+    }
+    Rectangle {
+        y: parent.height - self.height - 5px;
+        width: 56px;
+        height: 13px;
+        border-radius: 4px;
+        background: root.surface;
+        for index in 5 : Rectangle {
+            x: 4px + index * 10px;
+            width: 8px;
+            height: 8px;
+            border-radius: 2px;
+            background: index == 0 ? root.accent : root.ink;
+        }
+    }
+}
+
+// The real icons of the Dock at their real size, above the bottom edge of the screen.
+export component DockPreview inherits Rectangle {
+    in property <[DockSampleData]> samples;
+    in property <length> icon-size;
+    in property <length> magnified-size;
+    in property <length> margin;
+    in property <bool> magnifies;
+
+    // The same falloff as in `dock_icon.slint`, with the pointer on the middle icon.
+    pure function growth(index: int) -> float {
+        if !root.magnifies { return 0; }
+        return pow(cos(min(1, abs(index - floor(root.samples.length / 2)) / 2.5) * 90deg), 2);
+    }
+
+    height: clamp(root.margin + root.magnified-size + 52px, 150px, 208px);
+    border-radius: ThemeTokens.radius-card;
+    background: ThemeTokens.wallpaper;
+    clip: true;
+
+    strip := Rectangle {
+        y: parent.height - self.height - root.margin;
+        width: row.preferred-width;
+        height: root.icon-size + 14px;
+        border-radius: ThemeTokens.radius-panel;
+        background: ThemeTokens.surface;
+        row := HorizontalLayout {
+            y: parent.height - self.height;
+            height: root.magnified-size + 14px;
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: 3px;
+            for sample[index] in root.samples : Rectangle {
+                private property <length> size: root.icon-size + (root.magnified-size - root.icon-size) * root.growth(index);
+                width: self.size + 4px;
+                Image {
+                    y: parent.height - 7px - (parent.size + self.height) / 2;
+                    width: round((parent.size - 8px) / 1phx) * 1phx;
+                    height: self.width;
+                    source: sample.icons[round(root.growth(index) * (sample.icons.length - 1))];
+                }
+            }
+        }
+    }
+}
+
+// The top bar with every item in its place.
+export component BarPreview inherits Rectangle {
+    in property <[BarSampleData]> left-items;
+    in property <[BarSampleData]> center-items;
+    in property <[BarSampleData]> right-items;
+    in property <image> logo;
+    in property <bool> shown;
+
+    height: 104px;
+    border-radius: ThemeTokens.radius-card;
+    background: ThemeTokens.wallpaper;
+    clip: true;
+
+    if root.shown : Rectangle {
+        y: 0px;
+        height: 32px;
+        background: ThemeTokens.surface;
+        for group in [
+            { items: root.left-items, place: 0 },
+            { items: root.center-items, place: 1 },
+            { items: root.right-items, place: 2 },
+        ] : HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 9px;
+            alignment: group.place == 0 ? LayoutAlignment.start : group.place == 1 ? LayoutAlignment.center : LayoutAlignment.end;
+            for item in group.items : HorizontalLayout {
+                spacing: 6px;
+                if item.is-logo : VerticalLayout {
+                    alignment: center;
+                    Image { width: round(18px / 1phx) * 1phx; height: self.width; source: root.logo; }
+                }
+                if item.glyph != "" : Glyph { text: item.glyph; font-size: 13px; letter-spacing: 4px; }
+                if item.text != "" : Label { text: item.text; font-size: 12px; font-weight: item.is-strong ? 600 : 400; }
+            }
+        }
+    }
+}

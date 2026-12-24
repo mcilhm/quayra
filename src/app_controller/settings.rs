@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use slint::winit_030::WinitWindowAccessor;
-use slint::{ComponentHandle, ModelRc, SharedString};
+use slint::{ComponentHandle, Model, ModelRc, SharedString};
 
 use crate::features::config::schema::{AppConfig, BarItem, CornerAction, LocationConfig};
 use crate::features::config::{load_or_init_config_at, save_config_at};
@@ -11,27 +11,31 @@ use crate::os::windows::autostart;
 use crate::os::windows::hwnd::extract_hwnd;
 use crate::os::windows::window_ops::{open_task_view, switch_language};
 use crate::os::windows::window_style::{attach_brand_window_icon, use_dark_title_bar};
-use crate::{BarItemKind, SettingsItemData, SettingsToggle, SettingsToggleData, ThemeTokens};
+use crate::{
+    BarItemKind, BarSampleData, DockSampleData, SettingsItemData, SettingsToggle,
+    SettingsToggleData, ThemeTokens,
+};
 
 use crate::ui_bridge::update_rows;
 
 use super::AppController;
 
-const ITEMS: [(BarItem, &str); 14] = [
-    (BarItem::System, "System menu"),
-    (BarItem::Foreground, "Active app"),
-    (BarItem::Activity, "Now playing and next event"),
-    (BarItem::Launcher, "Search"),
-    (BarItem::TaskView, "Task View"),
-    (BarItem::Tray, "Tray icons"),
-    (BarItem::Shelf, "Shelf"),
-    (BarItem::Sensors, "Microphone and camera in use"),
-    (BarItem::Language, "Keyboard language"),
-    (BarItem::Status, "Network, volume, battery"),
-    (BarItem::Weather, "Weather"),
-    (BarItem::Notifications, "Notifications"),
-    (BarItem::Settings, "Quayra settings"),
-    (BarItem::Clock, "Date and time"),
+/// Item, label, and symbol.
+const ITEMS: [(BarItem, &str, &str); 14] = [
+    (BarItem::System, "System menu", "\u{e700}"),
+    (BarItem::Foreground, "Active app", "\u{ecaa}"),
+    (BarItem::Activity, "Now playing and next event", "\u{e8d6}"),
+    (BarItem::Launcher, "Search", "\u{e721}"),
+    (BarItem::TaskView, "Task View", "\u{e7c4}"),
+    (BarItem::Tray, "Tray icons", "\u{e70d}"),
+    (BarItem::Shelf, "Shelf", "\u{e8b7}"),
+    (BarItem::Sensors, "Microphone and camera in use", "\u{e720}"),
+    (BarItem::Language, "Keyboard language", "\u{e765}"),
+    (BarItem::Status, "Network, volume, battery", "\u{e701}"),
+    (BarItem::Weather, "Weather", "\u{e753}"),
+    (BarItem::Notifications, "Notifications", "\u{ea8f}"),
+    (BarItem::Settings, "Quayra settings", "\u{e713}"),
+    (BarItem::Clock, "Date and time", "\u{e823}"),
 ];
 
 pub(super) fn item_kind(item: BarItem) -> BarItemKind {
@@ -65,6 +69,13 @@ const CORNER_ACTIONS: [(CornerAction, &str); 8] = [
 ];
 
 const SCREEN_TIME_PAGE: i32 = 5;
+const DOCK_SAMPLES: usize = 7;
+
+/// "Alt+Space" as separate keys.
+fn keys(shortcut: &str) -> ModelRc<SharedString> {
+    let keys: Vec<SharedString> = shortcut.split('+').map(|key| key.trim().into()).collect();
+    ModelRc::from(keys.as_slice())
+}
 
 impl AppController {
     fn wire_extra_settings(self: &Rc<Self>) {
@@ -133,8 +144,7 @@ impl AppController {
             self.update_settings(|config| config.calendar.agenda = has_feed);
         }
         self.sync_settings_view();
-        let message = result.unwrap_or_else(|error| error);
-        self.settings_window.set_feedback(message.into());
+        self.show_feedback(result);
     }
 
     pub(super) fn wire_settings_callbacks(self: &Rc<Self>) {
@@ -189,7 +199,7 @@ impl AppController {
         let weak = Rc::downgrade(self);
         self.settings_window.on_item_moved(move |index, position| {
             if let Some(ctrl) = weak.upgrade() {
-                let Some(&(item, _)) = ITEMS.get(index as usize) else {
+                let Some(&(item, ..)) = ITEMS.get(index as usize) else {
                     return;
                 };
                 ctrl.update_settings(|config| {
@@ -224,8 +234,9 @@ impl AppController {
 
         let rows: Vec<_> = ITEMS
             .iter()
-            .map(|(item, label)| SettingsItemData {
+            .map(|(item, label, glyph)| SettingsItemData {
                 label: (*label).into(),
+                glyph: (*glyph).into(),
                 position: groups
                     .iter()
                     .position(|group| group.contains(item))
@@ -251,13 +262,9 @@ impl AppController {
             window.get_general_toggles(),
             &[
                 SettingsToggle::Autostart,
-                SettingsToggle::DarkMode,
                 SettingsToggle::ReplaceTaskbar,
+                SettingsToggle::WindowsKey,
             ],
-        ));
-        window.set_start_toggles(toggles(
-            window.get_start_toggles(),
-            &[SettingsToggle::ShowStart, SettingsToggle::WindowsKey],
         ));
         window.set_bar_toggles(toggles(
             window.get_bar_toggles(),
@@ -270,10 +277,25 @@ impl AppController {
                 SettingsToggle::Magnification,
                 SettingsToggle::Previews,
                 SettingsToggle::Indicators,
+            ],
+        ));
+        window.set_dock_contents(toggles(
+            window.get_dock_contents(),
+            &[
+                SettingsToggle::ShowStart,
                 SettingsToggle::Downloads,
                 SettingsToggle::RecycleBin,
             ],
         ));
+        let samples = |items: &[BarItem]| -> ModelRc<BarSampleData> {
+            let samples: Vec<_> = items.iter().map(|item| self.bar_sample(*item)).collect();
+            ModelRc::from(samples.as_slice())
+        };
+        window.set_bar_left(samples(groups[0]));
+        window.set_bar_center(samples(groups[1]));
+        window.set_bar_right(samples(groups[2]));
+        window.set_bar_shown(bar.enabled);
+        window.set_magnifies(domain.config.dock.magnification);
         window.set_launcher_toggles(toggles(
             window.get_launcher_toggles(),
             &[SettingsToggle::Clipboard, SettingsToggle::Files],
@@ -312,10 +334,8 @@ impl AppController {
         });
         self.settings_window
             .set_corners(ModelRc::from(corners.as_slice()));
-        self.settings_window
-            .set_launcher_hotkey(domain.config.general.hotkey.as_str().into());
-        self.settings_window
-            .set_clipboard_hotkey(domain.config.clipboard.hotkey.as_str().into());
+        window.set_launcher_keys(keys(&domain.config.general.hotkey));
+        window.set_clipboard_keys(keys(&domain.config.clipboard.hotkey));
         self.settings_window
             .set_version(env!("CARGO_PKG_VERSION").into());
         self.settings_window
@@ -327,6 +347,49 @@ impl AppController {
         self.settings_window
             .global::<ThemeTokens>()
             .set_dark_mode(domain.config.general.theme.is_dark());
+        drop(domain);
+        self.show_dock_samples();
+    }
+
+    fn bar_sample(&self, item: BarItem) -> BarSampleData {
+        let symbol = ITEMS.iter().find(|(known, ..)| *known == item);
+        let glyph = symbol.map_or("", |(.., glyph)| glyph);
+        let (glyph, text) = match item {
+            BarItem::System => ("", SharedString::default()),
+            BarItem::Foreground => ("", "Active app".into()),
+            BarItem::Status => ("\u{e701}\u{e995}\u{e856}", SharedString::default()),
+            // The miniature is narrow, so it leaves out the date.
+            BarItem::Clock => {
+                let clock = self.top_bar_window.get_clock();
+                ("", clock.rsplit(' ').next().unwrap_or_default().into())
+            }
+            _ => (glyph, SharedString::default()),
+        };
+        BarSampleData {
+            glyph: glyph.into(),
+            text,
+            is_logo: item == BarItem::System,
+            is_strong: item == BarItem::Foreground,
+        }
+    }
+
+    /// The first icons of the Dock, for its miniature.
+    pub(super) fn show_dock_samples(&self) {
+        let items = self.dock_window.get_items();
+        let samples: Vec<_> = items
+            .iter()
+            .filter(|item| item.icons.row_count() > 0)
+            .take(DOCK_SAMPLES)
+            .map(|item| DockSampleData { icons: item.icons })
+            .collect();
+        self.settings_window
+            .set_dock_samples(ModelRc::from(samples.as_slice()));
+    }
+
+    fn show_feedback(&self, result: Result<String, String>) {
+        self.settings_window.set_feedback_is_error(result.is_err());
+        let text = result.unwrap_or_else(|error| error);
+        self.settings_window.set_feedback(text.into());
     }
 
     pub(super) fn show_settings(self: &Rc<Self>) {
@@ -335,8 +398,8 @@ impl AppController {
         if !window.has_winit_window() {
             let metrics = crate::os::windows::monitor::primary_monitor_metrics();
             let area = metrics.work_rect;
-            let width = (820.0 * metrics.scale_factor).round() as i32;
-            let height = (600.0 * metrics.scale_factor).round() as i32;
+            let width = (980.0 * metrics.scale_factor).round() as i32;
+            let height = (720.0 * metrics.scale_factor).round() as i32;
             window.set_position(slint::PhysicalPosition::new(
                 area.x + (area.width - width).max(0) / 2,
                 area.y + (area.height - height).max(0) / 2,
@@ -362,16 +425,16 @@ impl AppController {
     fn apply_toggle(self: &Rc<Self>, toggle: SettingsToggle, enabled: bool) {
         match toggle {
             SettingsToggle::Autostart => {
-                let feedback = match autostart::set_enabled(enabled) {
-                    Ok(()) => "Changes saved".to_string(),
-                    Err(error) => error,
-                };
+                let result = autostart::set_enabled(enabled);
                 self.sync_settings_view();
-                self.settings_window.set_feedback(feedback.into());
+                self.show_feedback(result.map(|()| "Changes saved".to_string()));
             }
             SettingsToggle::DarkMode => {
-                self.handle_launcher_effect(LauncherEffect::ToggleTheme);
-                self.sync_settings_view();
+                let is_dark = self.domain.borrow().config.general.theme.is_dark();
+                if enabled != is_dark {
+                    self.handle_launcher_effect(LauncherEffect::ToggleTheme);
+                    self.sync_settings_view();
+                }
             }
             _ => self.update_settings(|config| {
                 if let Some(value) = config_toggle(config, toggle) {
@@ -438,11 +501,11 @@ impl AppController {
                     self.reposition_dock();
                 }
                 self.watch_foreground();
-                self.settings_window.set_feedback("Changes saved".into());
+                self.show_feedback(Ok("Changes saved".to_string()));
             }
             Err(error) => {
                 self.sync_settings_view();
-                self.settings_window.set_feedback(error.into());
+                self.show_feedback(Err(error));
             }
         }
     }
@@ -457,7 +520,7 @@ fn toggle_text(toggle: SettingsToggle) -> (&'static str, &'static str) {
             "Hide the Windows taskbar",
             "It comes back when you quit Quayra.",
         ),
-        SettingsToggle::ShowStart => ("Show the Start button in the Dock", ""),
+        SettingsToggle::ShowStart => ("Start button", ""),
         SettingsToggle::WindowsKey => (
             "Open Quayra with the Windows key",
             "Replaces the Start menu. Shortcuts such as Win+E still work.",
@@ -474,8 +537,8 @@ fn toggle_text(toggle: SettingsToggle) -> (&'static str, &'static str) {
         SettingsToggle::Magnification => ("Enlarge icons under the pointer", ""),
         SettingsToggle::Previews => ("Show window previews", ""),
         SettingsToggle::Indicators => ("Mark running apps", ""),
-        SettingsToggle::Downloads => ("Show Downloads", ""),
-        SettingsToggle::RecycleBin => ("Show Recycle Bin", ""),
+        SettingsToggle::Downloads => ("Downloads", ""),
+        SettingsToggle::RecycleBin => ("Recycle Bin", ""),
         SettingsToggle::Clipboard => (
             "Keep clipboard history",
             "Encrypted on this PC. Skips what password managers mark as secret.",

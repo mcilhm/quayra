@@ -105,6 +105,8 @@ pub struct AppController {
     screen_time: ScreenTimeState,
     corner_watches: RefCell<Vec<CornerWatch>>,
     bar_accepts_files: Cell<bool>,
+    /// Icons of applications in the size of the top bar.
+    bar_icons: RefCell<HashMap<String, slint::Image>>,
     /// Names of running programs, which take a file access to find out.
     program_names: RefCell<HashMap<PathBuf, String>>,
     /// The clipboard entry in the detail view.
@@ -211,6 +213,7 @@ impl AppController {
             screen_time: ScreenTimeState::default(),
             corner_watches: RefCell::default(),
             bar_accepts_files: Cell::new(false),
+            bar_icons: RefCell::default(),
             program_names: RefCell::default(),
             shown_clip: RefCell::default(),
             preview_window,
@@ -349,8 +352,11 @@ impl AppController {
         self.dock_window
             .on_strip_changed(move |x, y, width, height| {
                 if let Some(ctrl) = weak.upgrade() {
-                    ctrl.dock_strip.set([x, y, width, height]);
-                    ctrl.place_dock_backdrop();
+                    // One change of the strip arrives as several, one for each side.
+                    let strip = [x, y, width, height];
+                    if ctrl.dock_strip.replace(strip) != strip {
+                        ctrl.place_dock_backdrop();
+                    }
                 }
             });
 
@@ -545,7 +551,7 @@ impl AppController {
         if !self.launcher_styled.get() {
             self.launcher_styled.set(true);
             attach_brand_window_icon(self.launcher_window.window(), is_dark);
-            self.style_panels();
+            self.style_launcher_window();
 
             self.launcher_window
                 .window()
@@ -730,9 +736,12 @@ impl AppController {
     fn show_brand_images(&self) {
         let dark = self.domain.borrow().config.general.theme.is_dark();
         let image = |logical| brand_image(dark, logical, self.scale.get());
+        // The scale may have changed, and with it the size of every icon in the bar.
+        self.bar_icons.borrow_mut().clear();
         self.top_bar_window.set_brand_icon(image(18.0));
         self.launcher_window.set_brand_icon(image(18.0));
         self.settings_window.set_brand_icon(image(28.0));
+        self.settings_window.set_bar_logo(image(18.0));
     }
 
     fn sync_windows_key(&self) {

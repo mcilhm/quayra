@@ -60,6 +60,7 @@ fn settings(log: &Rc<RefCell<Vec<String>>>) {
     let settings = SettingsWindow::new().unwrap();
     let window = settings.window();
     settings.show().unwrap();
+    window.set_size(slint::PhysicalSize::new(980, 720));
     settings.on_page_opened(record!(log, "page {}", page));
     settings.on_toggled(record!(log, "{:?} {}", id, checked));
     settings.on_item_moved(record!(log, "item {} to {}", item, position));
@@ -76,16 +77,18 @@ fn settings(log: &Rc<RefCell<Vec<String>>>) {
     };
     // The navigation keeps the focus, so Tab goes on from its last entry.
     settings.set_page(0);
+    let themes = walk(window, log, Key::Return, 2);
+    assert_eq!(themes, ["DarkMode false", "DarkMode true"]);
     settings.set_general_toggles(list(vec![
-        toggle(SettingsToggle::DarkMode, false),
+        toggle(SettingsToggle::WindowsKey, false),
         toggle(SettingsToggle::Autostart, true),
     ]));
     let changes = walk(window, log, Key::Space, 2);
-    assert_eq!(changes, ["DarkMode true", "Autostart false"]);
+    assert_eq!(changes, ["WindowsKey true", "Autostart false"]);
 
     // The view is refreshed after every change, and the focus has to survive that.
     let refreshed = vec![
-        toggle(SettingsToggle::DarkMode, false),
+        toggle(SettingsToggle::WindowsKey, false),
         toggle(SettingsToggle::Autostart, false),
     ];
     settings.set_general_toggles(update_rows(settings.get_general_toggles(), refreshed));

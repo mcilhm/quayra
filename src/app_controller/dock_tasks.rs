@@ -11,10 +11,15 @@ use crate::os::windows::process::{aliased_app_id, packaged_app_id};
 use crate::os::windows::window_ops::empty_recycle_bin;
 use crate::os::windows::window_tasks::{list_window_tasks, program_description};
 use crate::ui_bridge::dock_vm::{dock_extras, dock_icon_sizes, sync_dock_items};
-use crate::ui_bridge::{extract_initial_glyph, icon_model};
+use crate::ui_bridge::{
+    extract_initial_glyph, icon_model, physical_size, rgba_icon_to_slint_image,
+};
 use crate::{DockAction, DockItemData};
 
 use super::{AppController, WindowTask, WindowTaskId};
+
+/// Matches the first item in `top_bar_window.slint`.
+const BAR_ICON_SIZE: f64 = 18.0;
 
 impl AppController {
     pub(super) fn refresh_window_tasks(&self) {
@@ -132,6 +137,10 @@ impl AppController {
             None => "Desktop",
         };
         self.top_bar_window.set_foreground_app(shown.into());
+        let active = tasks.iter().find(|task| task.active);
+        let icon = active.and_then(|task| self.bar_icon(task));
+        self.top_bar_window.set_has_app_icon(icon.is_some());
+        self.top_bar_window.set_app_icon(icon.unwrap_or_default());
         let count_changed = rows.len() != domain.dock_item_count;
         domain.dock_item_count = rows.len();
         drop(domain);
@@ -145,6 +154,19 @@ impl AppController {
         if count_changed {
             self.reposition_dock();
         }
+    }
+
+    fn bar_icon(&self, task: &WindowTask) -> Option<slint::Image> {
+        let key = task
+            .launch_target()
+            .unwrap_or_else(|| task.id.process_id().to_string());
+        if let Some(icon) = self.bar_icons.borrow().get(&key) {
+            return Some(icon.clone());
+        }
+        let size = physical_size(BAR_ICON_SIZE, self.scale.get());
+        let icon = rgba_icon_to_slint_image(&task.icon()?.resized(size));
+        self.bar_icons.borrow_mut().insert(key, icon.clone());
+        Some(icon)
     }
 
     /// The name in the Start menu for Store apps, otherwise what the program calls itself.

@@ -172,7 +172,7 @@ impl AppController {
             let _ = self.preview_window.hide();
             return;
         };
-        self.style_panels();
+        self.style_preview_window();
 
         let metrics = primary_monitor_metrics();
         let px = |logical: f64| (logical * metrics.scale_factor).round() as i32;

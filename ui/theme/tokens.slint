@@ -9,6 +9,10 @@ export global ThemeTokens {
     in property <string> display-font: "Segoe UI Variable Display";
 
     out property <color> surface: root.dark-mode ? #1C1D20 : #F6F5F3;
+    // The page of a window with a sidebar, between the surface and the cards on it.
+    out property <color> layer: root.dark-mode ? #232428 : #FBFAF9;
+    // Stands for the desktop behind a miniature.
+    out property <color> wallpaper: root.dark-mode ? #3B3C42 : #D6D1C8;
     out property <color> surface-raised: root.dark-mode ? #28292D : #FFFFFF;
     out property <color> panel: root.acrylic ? transparent : root.surface;
     // A card on top of a panel.
