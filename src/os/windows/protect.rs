@@ -34,7 +34,7 @@ pub fn protect(data: &[u8]) -> Result<Vec<u8>, String> {
             &mut output,
         )
     }
-    .map_err(|e| format!("Gagal mengenkripsi data: {e}"))?;
+    .map_err(|e| format!("Could not encrypt the data: {e}"))?;
     Ok(take_output(output))
 }
 
@@ -61,7 +61,7 @@ mod tests {
 
     #[test]
     fn data_roundtrips_and_is_unreadable_on_disk() {
-        let secret = "teks rahasia".as_bytes();
+        let secret = "secret text".as_bytes();
         let stored = protect(secret).unwrap();
         assert!(!stored.windows(secret.len()).any(|part| part == secret));
         assert_eq!(unprotect(&stored).as_deref(), Some(secret));

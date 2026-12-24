@@ -53,7 +53,7 @@ impl DockModel {
         let pin = self
             .pins
             .get(index)
-            .ok_or_else(|| format!("Indeks pin Dock tidak ditemukan: {index}"))?;
+            .ok_or_else(|| format!("There is no Dock pin at index {index}"))?;
         platform.launch_target(&pin.target, &pin.args, &pin.working_dir)
     }
 }

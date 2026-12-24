@@ -11,7 +11,7 @@ use crate::features::calendar::{Date, WEEKDAYS};
 use crate::features::config::replace_file;
 use crate::features::screen_time::{duration_label, Counter, ScreenTime};
 use crate::os::windows::window_tasks::{idle_time, today};
-use crate::{UsageAppData, UsageDayData};
+use crate::{ScreenTimeAppData, ScreenTimeDayData};
 
 use super::AppController;
 
@@ -114,11 +114,11 @@ impl AppController {
             .max()
             .unwrap_or(0)
             .max(1);
-        let days: Vec<UsageDayData> = week
+        let days: Vec<ScreenTimeDayData> = week
             .iter()
-            .map(|(date, total)| UsageDayData {
+            .map(|(date, total)| ScreenTimeDayData {
                 name: if *date == today {
-                    "Hari ini".into()
+                    "Today".into()
                 } else {
                     WEEKDAYS[date.weekday()].into()
                 },
@@ -129,18 +129,18 @@ impl AppController {
             .collect();
         let apps = time.apps(today);
         let longest = apps.first().map_or(1, |(_, seconds)| (*seconds).max(1));
-        let apps: Vec<UsageAppData> = apps
+        let apps: Vec<ScreenTimeAppData> = apps
             .iter()
             .take(SHOWN_APPS)
-            .map(|(name, seconds)| UsageAppData {
+            .map(|(name, seconds)| ScreenTimeAppData {
                 name: (*name).into(),
                 label: duration_label(*seconds).into(),
                 share: *seconds as f32 / longest as f32,
             })
             .collect();
         let window = &self.settings_window;
-        window.set_usage_total(duration_label(time.total(today)).into());
-        window.set_usage_days(ModelRc::from(days.as_slice()));
-        window.set_usage_apps(ModelRc::from(apps.as_slice()));
+        window.set_screen_time_total(duration_label(time.total(today)).into());
+        window.set_screen_time_days(ModelRc::from(days.as_slice()));
+        window.set_screen_time_apps(ModelRc::from(apps.as_slice()));
     }
 }

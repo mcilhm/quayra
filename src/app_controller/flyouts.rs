@@ -10,7 +10,7 @@ use slint::winit_030::{winit, WinitWindowAccessor};
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode};
 
 use crate::features::calendar::{month_grid, month_label, shifted_month, WEEKDAYS};
-use crate::features::config::schema::TaskbarItem;
+use crate::features::config::schema::BarItem;
 use crate::features::dock::take_from_folder;
 use crate::features::launcher::LauncherEffect;
 use crate::os::traits::{PlatformServices, PowerAction};
@@ -33,7 +33,7 @@ use crate::ui_bridge::flyout_vm::{
 };
 use crate::ui_bridge::{physical_size, rgba_icon_to_slint_image};
 use crate::{
-    DeviceData, FlyoutPage, LoadData, PlaceData, QuickAction, SystemAction, TaskbarItemKind,
+    DeviceData, FlyoutPage, LoadData, ShortcutData, QuickAction, SystemAction, BarItemKind,
 };
 
 use super::{on_ui_thread, AppController};
@@ -67,7 +67,7 @@ pub(super) struct FlyoutState {
 /// What a panel was opened from.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Source {
-    Bar(TaskbarItemKind),
+    Bar(BarItemKind),
     /// Index of the pin.
     DockFolder(usize),
 }
@@ -80,15 +80,15 @@ struct Open {
     center: f32,
 }
 
-fn page_of(kind: TaskbarItemKind) -> FlyoutPage {
+fn page_of(kind: BarItemKind) -> FlyoutPage {
     match kind {
-        TaskbarItemKind::System => FlyoutPage::System,
-        TaskbarItemKind::Tray => FlyoutPage::Tray,
-        TaskbarItemKind::Status => FlyoutPage::Controls,
-        TaskbarItemKind::Notifications | TaskbarItemKind::Clock | TaskbarItemKind::Weather => {
+        BarItemKind::System => FlyoutPage::System,
+        BarItemKind::Tray => FlyoutPage::Tray,
+        BarItemKind::Status => FlyoutPage::Controls,
+        BarItemKind::Notifications | BarItemKind::Clock | BarItemKind::Weather => {
             FlyoutPage::Notifications
         }
-        TaskbarItemKind::Shelf => FlyoutPage::Shelf,
+        BarItemKind::Shelf => FlyoutPage::Shelf,
         _ => FlyoutPage::None,
     }
 }
@@ -101,7 +101,7 @@ fn unix_now() -> i64 {
 
 impl AppController {
     pub(super) fn wire_flyout_callbacks(self: &Rc<Self>) {
-        self.wire_places();
+        self.wire_shortcuts();
         let window = &self.flyout_window;
         let weekdays: Vec<SharedString> = WEEKDAYS.iter().map(|name| (*name).into()).collect();
         window.set_weekdays(ModelRc::from(weekdays.as_slice()));
@@ -199,25 +199,25 @@ impl AppController {
         self.refresh_sensors();
         self.refresh_language();
         // Players report their songs from now on.
-        if self.bar_has(TaskbarItem::Activity) {
+        if self.bar_has(BarItem::Activity) {
             self.send_quick_request(QuickRequest::Refresh);
         }
     }
 
     fn refresh_sensors(&self) {
-        self.taskbar_window
+        self.top_bar_window
             .set_sensors(sensor_icons(privacy::read()).into());
     }
 
     pub(super) fn refresh_language(&self) {
-        self.taskbar_window
+        self.top_bar_window
             .set_language(active_language().unwrap_or_default().into());
     }
 
-    pub(super) fn toggle_flyout(self: &Rc<Self>, kind: TaskbarItemKind, center: f32) {
+    pub(super) fn toggle_flyout(self: &Rc<Self>, kind: BarItemKind, center: f32) {
         let page = match kind {
-            TaskbarItemKind::Activity if self.activity_is_media.get() => FlyoutPage::Controls,
-            TaskbarItemKind::Activity => FlyoutPage::Notifications,
+            BarItemKind::Activity if self.activity_is_media.get() => FlyoutPage::Controls,
+            BarItemKind::Activity => FlyoutPage::Notifications,
             _ => page_of(kind),
         };
         self.toggle_source(Open {
@@ -251,8 +251,8 @@ impl AppController {
     }
 
     /// Opens a panel without a click, from the corner of the screen it belongs to.
-    pub(super) fn open_page_of(self: &Rc<Self>, kind: TaskbarItemKind) {
-        let bar = self.taskbar_bounds.get();
+    pub(super) fn open_page_of(self: &Rc<Self>, kind: BarItemKind) {
+        let bar = self.top_bar_bounds.get();
         self.open_flyout(Open {
             source: Source::Bar(kind),
             page: page_of(kind),
@@ -267,7 +267,7 @@ impl AppController {
         }
         if self.flyouts.open.take().is_some() {
             self.flyouts.load_timer.stop();
-            self.taskbar_window.set_has_open_item(false);
+            self.top_bar_window.set_has_open_item(false);
             let _ = self.flyout_window.hide();
             self.flyout_window.set_page(FlyoutPage::None);
             // Images are only needed while they are on screen.
@@ -282,9 +282,9 @@ impl AppController {
         self.hide_launcher();
         self.flyouts.open.set(Some(open));
         if let Source::Bar(kind) = open.source {
-            self.taskbar_window.set_open_item(kind);
+            self.top_bar_window.set_open_item(kind);
         }
-        self.taskbar_window
+        self.top_bar_window
             .set_has_open_item(matches!(open.source, Source::Bar(_)));
         self.flyout_window.set_pending_action(SystemAction::None);
         match open.page {
@@ -359,7 +359,7 @@ impl AppController {
         let screen = metrics.monitor_rect;
         let px = |logical: f64| (logical * metrics.scale_factor).round() as i32;
         let margin = px(SCREEN_MARGIN);
-        let bar = self.taskbar_bounds.get();
+        let bar = self.top_bar_bounds.get();
         let top = bar.y + bar.height + margin;
         let available = screen.y + screen.height - margin - top;
         self.flyout_window
@@ -407,15 +407,15 @@ impl AppController {
 
     fn show_shelf(&self) {
         let shelf = self.flyouts.shelf.borrow();
-        self.taskbar_window.set_shelf_count(shelf.len() as i32);
+        self.top_bar_window.set_shelf_count(shelf.len() as i32);
         if !self.is_page_open(FlyoutPage::Shelf) {
             return;
         }
-        let rows: Vec<PlaceData> = shelf
+        let rows: Vec<ShortcutData> = shelf
             .iter()
             .map(|path| {
                 let name = Path::new(path).file_name().unwrap_or(OsStr::new(path));
-                self.place(&name.to_string_lossy(), path, false)
+                self.shortcut(&name.to_string_lossy(), path, false)
             })
             .collect();
         drop(shelf);
@@ -423,7 +423,7 @@ impl AppController {
         self.layout_flyout();
     }
 
-    fn place(&self, name: &str, target: &str, running: bool) -> PlaceData {
+    fn shortcut(&self, name: &str, target: &str, running: bool) -> ShortcutData {
         let size = [physical_size(24.0, self.scale.get())];
         let icon = self
             .domain
@@ -431,7 +431,7 @@ impl AppController {
             .platform
             .load_icon(target, &size)
             .pop();
-        PlaceData {
+        ShortcutData {
             name: name.into(),
             has_icon: icon.is_some(),
             icon: icon
@@ -481,17 +481,17 @@ impl AppController {
         };
         let folder = self.domain.borrow().dock_model.pins().get(index).cloned();
         let Some(folder) = folder else { return };
-        let rows: Vec<PlaceData> = folder
+        let rows: Vec<ShortcutData> = folder
             .items
             .iter()
-            .map(|pin| self.place(&pin.name, &pin.target, self.is_pin_running(pin)))
+            .map(|pin| self.shortcut(&pin.name, &pin.target, self.is_pin_running(pin)))
             .collect();
         self.flyout_window.set_folder_title(folder.name.into());
         self.flyout_window
             .set_folder(ModelRc::from(rows.as_slice()));
     }
 
-    fn wire_places(self: &Rc<Self>) {
+    fn wire_shortcuts(self: &Rc<Self>) {
         let window = &self.flyout_window;
         let weak = Rc::downgrade(self);
         window.on_shelf_opened(move |index| {
@@ -674,7 +674,7 @@ impl AppController {
             QuickAction::Power => {
                 self.flyouts.load_timer.stop();
                 self.open_flyout(Open {
-                    source: Source::Bar(TaskbarItemKind::System),
+                    source: Source::Bar(BarItemKind::System),
                     page: FlyoutPage::System,
                     center: self.flyouts.open.get().map_or(0.0, |open| open.center),
                 });
@@ -761,7 +761,7 @@ impl AppController {
         // What was there before Quayra started is not news.
         let seen = self.flyouts.seen_until.get().unwrap_or(newest);
         self.flyouts.seen_until.set(Some(seen));
-        self.taskbar_window.set_has_news(newest > seen);
+        self.top_bar_window.set_has_news(newest > seen);
     }
 
     fn newest_notification(&self) -> i64 {
@@ -785,7 +785,7 @@ impl AppController {
         let newest = self.newest_notification();
         let seen = self.flyouts.seen_until.get().unwrap_or(0);
         self.flyouts.seen_until.set(Some(newest.max(seen)));
-        self.taskbar_window.set_has_news(false);
+        self.top_bar_window.set_has_news(false);
         self.layout_flyout();
     }
 

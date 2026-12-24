@@ -1,12 +1,12 @@
 import { ThemeTokens } from "../theme/tokens.slint";
 import { Glyph, Label } from "../components/controls.slint";
 
-export enum TaskbarItemKind {
+export enum BarItemKind {
     system, foreground, activity, launcher, task-view, tray, shelf, sensors, language, status, weather, notifications, settings, clock,
 }
 
 component BarItem inherits Rectangle {
-    in property <TaskbarItemKind> kind;
+    in property <BarItemKind> kind;
     in property <image> brand-icon;
     in property <string> foreground-app;
     in property <string> clock;
@@ -20,36 +20,36 @@ component BarItem inherits Rectangle {
     in property <string> weather;
     in property <string> weather-glyph;
     in property <bool> has-news;
-    in property <TaskbarItemKind> open-item;
+    in property <BarItemKind> open-item;
     in property <bool> has-open-item;
     // Passes the item's center in window coordinates.
-    callback action(TaskbarItemKind, length);
+    callback action(BarItemKind, length);
 
-    private property <bool> interactive: root.kind != TaskbarItemKind.foreground && root.kind != TaskbarItemKind.sensors;
+    private property <bool> interactive: root.kind != BarItemKind.foreground && root.kind != BarItemKind.sensors;
     // Items without anything to say take no space.
-    private property <bool> empty: (root.kind == TaskbarItemKind.language && root.language == "")
-        || (root.kind == TaskbarItemKind.sensors && root.sensors == "")
-        || (root.kind == TaskbarItemKind.activity && root.activity == "")
-        || (root.kind == TaskbarItemKind.shelf && root.shelf-count == 0)
-        || (root.kind == TaskbarItemKind.weather && root.weather == "");
+    private property <bool> empty: (root.kind == BarItemKind.language && root.language == "")
+        || (root.kind == BarItemKind.sensors && root.sensors == "")
+        || (root.kind == BarItemKind.activity && root.activity == "")
+        || (root.kind == BarItemKind.shelf && root.shelf-count == 0)
+        || (root.kind == BarItemKind.weather && root.weather == "");
     private property <bool> open: root.has-open-item && root.open-item == root.kind;
-    private property <string> glyph: root.kind == TaskbarItemKind.launcher ? "\u{e721}"
-        : root.kind == TaskbarItemKind.task-view ? "\u{e7c4}"
-        : root.kind == TaskbarItemKind.tray ? "\u{e70d}"
-        : root.kind == TaskbarItemKind.notifications ? "\u{ea8f}"
-        : root.kind == TaskbarItemKind.settings ? "\u{e713}"
-        : root.kind == TaskbarItemKind.sensors ? root.sensors
-        : root.kind == TaskbarItemKind.activity ? root.activity-glyph
-        : root.kind == TaskbarItemKind.shelf ? "\u{e8b7}"
-        : root.kind == TaskbarItemKind.weather ? root.weather-glyph
-        : root.kind == TaskbarItemKind.status ? root.status-icons : "";
-    private property <string> text: root.kind == TaskbarItemKind.foreground ? root.foreground-app
-        : root.kind == TaskbarItemKind.clock ? root.clock
-        : root.kind == TaskbarItemKind.language ? root.language
-        : root.kind == TaskbarItemKind.activity ? root.activity
-        : root.kind == TaskbarItemKind.shelf ? root.shelf-count
-        : root.kind == TaskbarItemKind.weather ? root.weather
-        : root.kind == TaskbarItemKind.status ? root.battery : "";
+    private property <string> glyph: root.kind == BarItemKind.launcher ? "\u{e721}"
+        : root.kind == BarItemKind.task-view ? "\u{e7c4}"
+        : root.kind == BarItemKind.tray ? "\u{e70d}"
+        : root.kind == BarItemKind.notifications ? "\u{ea8f}"
+        : root.kind == BarItemKind.settings ? "\u{e713}"
+        : root.kind == BarItemKind.sensors ? root.sensors
+        : root.kind == BarItemKind.activity ? root.activity-glyph
+        : root.kind == BarItemKind.shelf ? "\u{e8b7}"
+        : root.kind == BarItemKind.weather ? root.weather-glyph
+        : root.kind == BarItemKind.status ? root.status-icons : "";
+    private property <string> text: root.kind == BarItemKind.foreground ? root.foreground-app
+        : root.kind == BarItemKind.clock ? root.clock
+        : root.kind == BarItemKind.language ? root.language
+        : root.kind == BarItemKind.activity ? root.activity
+        : root.kind == BarItemKind.shelf ? root.shelf-count
+        : root.kind == BarItemKind.weather ? root.weather
+        : root.kind == BarItemKind.status ? root.battery : "";
 
     visible: !root.empty;
     width: root.empty ? 0px : max(30px, content.preferred-width);
@@ -57,7 +57,7 @@ component BarItem inherits Rectangle {
     background: area.pressed ? ThemeTokens.pressed
         : root.open ? ThemeTokens.selected
         : root.interactive && area.has-hover ? ThemeTokens.hover
-        : root.kind == TaskbarItemKind.activity ? ThemeTokens.card : transparent;
+        : root.kind == BarItemKind.activity ? ThemeTokens.card : transparent;
 
     content := HorizontalLayout {
         padding-left: 8px;
@@ -65,26 +65,26 @@ component BarItem inherits Rectangle {
         spacing: 6px;
         alignment: center;
 
-        if root.kind == TaskbarItemKind.system : VerticalLayout {
+        if root.kind == BarItemKind.system : VerticalLayout {
             alignment: center;
             Image { width: round(18px / 1phx) * 1phx; height: self.width; source: root.brand-icon; }
         }
         if root.glyph != "" : Glyph {
             text: root.glyph;
-            font-size: root.kind == TaskbarItemKind.tray ? 10px : 14px;
-            letter-spacing: root.kind == TaskbarItemKind.status || root.kind == TaskbarItemKind.sensors ? 7px : 0px;
-            color: root.kind == TaskbarItemKind.sensors ? ThemeTokens.accent : ThemeTokens.text-primary;
+            font-size: root.kind == BarItemKind.tray ? 10px : 14px;
+            letter-spacing: root.kind == BarItemKind.status || root.kind == BarItemKind.sensors ? 7px : 0px;
+            color: root.kind == BarItemKind.sensors ? ThemeTokens.accent : ThemeTokens.text-primary;
         }
         if root.text != "" : Label {
             text: root.text;
             font-size: 12.5px;
-            font-weight: root.kind == TaskbarItemKind.foreground ? 600 : 400;
-            max-width: root.kind == TaskbarItemKind.activity ? 320px : 240px;
+            font-weight: root.kind == BarItemKind.foreground ? 600 : 400;
+            max-width: root.kind == BarItemKind.activity ? 320px : 240px;
         }
     }
 
     // Something arrived since the panel was last open.
-    if root.kind == TaskbarItemKind.notifications && root.has-news : Rectangle {
+    if root.kind == BarItemKind.notifications && root.has-news : Rectangle {
         x: parent.width / 2 + 3px;
         y: 5px;
         width: 7px;
@@ -98,31 +98,31 @@ component BarItem inherits Rectangle {
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.action(root.kind, root.absolute-position.x + root.width / 2); }
         accessible-role: AccessibleRole.button;
-        accessible-label: root.kind == TaskbarItemKind.system ? "Menu sistem"
-            : root.kind == TaskbarItemKind.launcher ? "Cari"
-            : root.kind == TaskbarItemKind.task-view ? "Tampilan tugas"
-            : root.kind == TaskbarItemKind.tray ? "Ikon tray"
-            : root.kind == TaskbarItemKind.activity ? root.activity
-            : root.kind == TaskbarItemKind.shelf ? "Rak file, " + root.shelf-count + " item"
-            : root.kind == TaskbarItemKind.weather ? "Cuaca " + root.weather
-            : root.kind == TaskbarItemKind.language ? "Ganti bahasa keyboard"
-            : root.kind == TaskbarItemKind.status ? "Kontrol cepat"
-            : root.kind == TaskbarItemKind.notifications ? "Notifikasi"
-            : root.kind == TaskbarItemKind.clock ? "Kalender dan notifikasi"
-            : "Pengaturan Quayra";
+        accessible-label: root.kind == BarItemKind.system ? "System menu"
+            : root.kind == BarItemKind.launcher ? "Search"
+            : root.kind == BarItemKind.task-view ? "Task View"
+            : root.kind == BarItemKind.tray ? "Tray icons"
+            : root.kind == BarItemKind.activity ? root.activity
+            : root.kind == BarItemKind.shelf ? "Shelf, " + root.shelf-count + (root.shelf-count == 1 ? " file" : " files")
+            : root.kind == BarItemKind.weather ? "Weather " + root.weather
+            : root.kind == BarItemKind.language ? "Switch keyboard language"
+            : root.kind == BarItemKind.status ? "Quick controls"
+            : root.kind == BarItemKind.notifications ? "Notifications"
+            : root.kind == BarItemKind.clock ? "Calendar and notifications"
+            : "Quayra settings";
         accessible-action-default => { root.action(root.kind, root.absolute-position.x + root.width / 2); }
     }
 }
 
-export component TaskbarWindow inherits Window {
+export component TopBarWindow inherits Window {
     no-frame: true;
     background: transparent;
     always-on-top: true;
-    title: "Quayra Taskbar";
+    title: "Quayra Top Bar";
 
-    in property <[TaskbarItemKind]> left-items;
-    in property <[TaskbarItemKind]> center-items;
-    in property <[TaskbarItemKind]> right-items;
+    in property <[BarItemKind]> left-items;
+    in property <[BarItemKind]> center-items;
+    in property <[BarItemKind]> right-items;
     in property <image> brand-icon;
     in property <string> foreground-app;
     in property <string> clock;
@@ -138,10 +138,10 @@ export component TaskbarWindow inherits Window {
     // Files are being dragged over the bar.
     in property <bool> drop-target;
     in property <bool> has-news;
-    in property <TaskbarItemKind> open-item;
+    in property <BarItemKind> open-item;
     in property <bool> has-open-item;
     in property <length> panel-width: 760px;
-    callback action(TaskbarItemKind, length);
+    callback action(BarItemKind, length);
 
     width: root.panel-width;
     height: 32px;
@@ -186,7 +186,7 @@ export component TaskbarWindow inherits Window {
         if root.drop-target : Rectangle {
             background: ThemeTokens.accent;
             Label {
-                text: "Lepas untuk menaruh di rak";
+                text: "Drop to put on the shelf";
                 color: ThemeTokens.on-accent;
                 font-weight: 600;
                 horizontal-alignment: center;

@@ -24,7 +24,7 @@ export struct SettingsItemData {
     position: int,
 }
 
-export struct UsageDayData {
+export struct ScreenTimeDayData {
     name: string,
     label: string,
     // Of the busiest day, 0 to 1.
@@ -32,7 +32,7 @@ export struct UsageDayData {
     is-today: bool,
 }
 
-export struct UsageAppData {
+export struct ScreenTimeAppData {
     name: string,
     label: string,
     // Of the most used application, 0 to 1.
@@ -128,14 +128,14 @@ component PushButton inherits Rectangle {
 }
 
 // One column per day. The label above names the hovered day, or today.
-component UsageWeek inherits VerticalLayout {
-    in property <[UsageDayData]> days;
+component ScreenTimeWeek inherits VerticalLayout {
+    in property <[ScreenTimeDayData]> days;
     private property <int> hovered: -1;
     private property <int> shown: root.hovered >= 0 ? root.hovered : root.days.length - 1;
     padding: 16px;
     spacing: 12px;
     HorizontalLayout {
-        Label { text: "7 hari terakhir"; font-weight: 600; horizontal-stretch: 1; }
+        Label { text: "Last 7 days"; font-weight: 600; horizontal-stretch: 1; }
         if root.days.length > 0 : Label {
             text: root.days[root.shown].name + ": " + root.days[root.shown].label;
             color: ThemeTokens.text-secondary;
@@ -176,12 +176,12 @@ component UsageWeek inherits VerticalLayout {
     }
 }
 
-component UsageApps inherits VerticalLayout {
-    in property <[UsageAppData]> apps;
+component ScreenTimeApps inherits VerticalLayout {
+    in property <[ScreenTimeAppData]> apps;
     padding: 16px;
     spacing: 12px;
-    Label { text: "Aplikasi hari ini"; font-weight: 600; }
-    if root.apps.length == 0 : Label { text: "Belum ada pemakaian yang tercatat hari ini."; color: ThemeTokens.text-secondary; }
+    Label { text: "Apps used today"; font-weight: 600; }
+    if root.apps.length == 0 : Label { text: "No app use recorded today."; color: ThemeTokens.text-secondary; }
     for app in root.apps : HorizontalLayout {
         height: 22px;
         spacing: 12px;
@@ -202,7 +202,7 @@ component UsageApps inherits VerticalLayout {
 }
 
 export component SettingsWindow inherits Window {
-    title: "Pengaturan Quayra";
+    title: "Quayra settings";
     width: 820px;
     height: 600px;
     default-font-family: ThemeTokens.text-font;
@@ -218,7 +218,7 @@ export component SettingsWindow inherits Window {
     in property <[SettingsToggleData]> dock-toggles;
     in property <[SettingsToggleData]> launcher-toggles;
     in property <[SettingsToggleData]> calendar-toggles;
-    in property <[SettingsToggleData]> usage-toggles;
+    in property <[SettingsToggleData]> screen-time-toggles;
     in property <[string]> cities;
     in property <int> city;
     in property <bool> has-feed;
@@ -226,9 +226,9 @@ export component SettingsWindow inherits Window {
     in property <[string]> corner-actions;
     // Top left, top right, bottom left, bottom right.
     in property <[int]> corners;
-    in property <string> usage-total;
-    in property <[UsageDayData]> usage-days;
-    in property <[UsageAppData]> usage-apps;
+    in property <string> screen-time-total;
+    in property <[ScreenTimeDayData]> screen-time-days;
+    in property <[ScreenTimeAppData]> screen-time-apps;
     in property <[SettingsItemData]> items;
     in property <int> icon-size;
     in property <int> magnified-size;
@@ -247,7 +247,7 @@ export component SettingsWindow inherits Window {
     // Corner and action.
     callback corner-chosen(int, int);
     callback page-opened(int);
-    callback usage-cleared();
+    callback screen-time-cleared();
 
     in-out property <int> page;
 
@@ -273,12 +273,12 @@ export component SettingsWindow inherits Window {
                 Label { text: "Quayra"; font-family: ThemeTokens.display-font; font-size: 16px; font-weight: 600; horizontal-stretch: 1; }
             }
             for item[index] in [
-                { glyph: "\u{e713}", text: "Umum" },
+                { glyph: "\u{e713}", text: "General" },
                 { glyph: "\u{e8fc}", text: "Dock" },
-                { glyph: "\u{e90e}", text: "Bar atas" },
+                { glyph: "\u{e90e}", text: "Top bar" },
                 { glyph: "\u{e721}", text: "Launcher" },
-                { glyph: "\u{e787}", text: "Kalender" },
-                { glyph: "\u{e916}", text: "Waktu layar" },
+                { glyph: "\u{e787}", text: "Calendar" },
+                { glyph: "\u{e916}", text: "Screen time" },
             ] : NavItem {
                 glyph: item.glyph;
                 text: item.text;
@@ -288,7 +288,7 @@ export component SettingsWindow inherits Window {
             Rectangle { vertical-stretch: 1; }
             Label {
                 height: 32px;
-                text: root.feedback == "" ? "Versi " + root.version : root.feedback;
+                text: root.feedback == "" ? "Version " + root.version : root.feedback;
                 font-size: 12px;
                 color: ThemeTokens.text-secondary;
                 wrap: word-wrap;
@@ -304,23 +304,23 @@ export component SettingsWindow inherits Window {
 
                 Heading {
                     height: 32px;
-                    text: root.page == 0 ? "Umum" : root.page == 1 ? "Dock" : root.page == 2 ? "Bar atas"
-                        : root.page == 3 ? "Launcher" : root.page == 4 ? "Kalender" : "Waktu layar";
+                    text: root.page == 0 ? "General" : root.page == 1 ? "Dock" : root.page == 2 ? "Top bar"
+                        : root.page == 3 ? "Launcher" : root.page == 4 ? "Calendar" : "Screen time";
                 }
 
                 if root.page == 0 : Toggles { items: root.general-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
-                if root.page == 0 : Label { height: 28px; text: "Start Windows"; font-weight: 600; vertical-alignment: bottom; }
+                if root.page == 0 : Label { height: 28px; text: "Windows Start"; font-weight: 600; vertical-alignment: bottom; }
                 if root.page == 0 : Toggles { items: root.start-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
 
-                if root.page == 0 : Label { height: 28px; text: "Sudut layar"; font-weight: 600; vertical-alignment: bottom; }
+                if root.page == 0 : Label { height: 28px; text: "Hot corners"; font-weight: 600; vertical-alignment: bottom; }
                 if root.page == 0 : Card {
-                    for name[index] in ["Kiri atas", "Kanan atas", "Kiri bawah", "Kanan bawah"] : VerticalLayout {
+                    for name[index] in ["Top left", "Top right", "Bottom left", "Bottom right"] : VerticalLayout {
                         if index > 0 : Divider { }
                         Row {
                             label: name;
                             ComboBox {
                                 width: 200px;
-                                accessible-label: "Aksi sudut " + name;
+                                accessible-label: name + " corner";
                                 model: root.corner-actions;
                                 current-index: root.corners[index];
                                 selected => { root.corner-chosen(index, self.current-index); }
@@ -330,7 +330,7 @@ export component SettingsWindow inherits Window {
                 }
 
                 if root.page == 1 : Card {
-                    for name[index] in ["Ukuran ikon", "Ukuran saat diperbesar", "Jarak dari bawah"] : VerticalLayout {
+                    for name[index] in ["Icon size", "Enlarged icon size", "Distance from bottom"] : VerticalLayout {
                         if index > 0 : Divider { }
                         Row {
                             label: name;
@@ -358,7 +358,7 @@ export component SettingsWindow inherits Window {
                 if root.page == 1 : Toggles { items: root.dock-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
 
                 if root.page == 2 : Toggles { items: root.bar-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
-                if root.page == 2 : Label { height: 28px; text: "Posisi"; font-weight: 600; vertical-alignment: bottom; }
+                if root.page == 2 : Label { height: 28px; text: "Position"; font-weight: 600; vertical-alignment: bottom; }
                 if root.page == 2 : Card {
                     for item[index] in root.items : VerticalLayout {
                         if index > 0 : Divider { }
@@ -371,7 +371,7 @@ export component SettingsWindow inherits Window {
                                 background: ThemeTokens.hover;
                                 HorizontalLayout {
                                     padding: 2px;
-                                    for name[pos] in ["Kiri", "Tengah", "Kanan", "Sembunyi"] : Rectangle {
+                                    for name[pos] in ["Left", "Center", "Right", "Hidden"] : Rectangle {
                                         width: 77px;
                                         border-radius: ThemeTokens.radius-control;
                                         background: item.position == pos ? ThemeTokens.surface-raised
@@ -400,25 +400,25 @@ export component SettingsWindow inherits Window {
                 }
 
                 if root.page == 3 : Card {
-                    Row { label: "Buka launcher"; Label { text: root.launcher-hotkey; font-weight: 600; } }
+                    Row { label: "Open launcher"; Label { text: root.launcher-hotkey; font-weight: 600; } }
                     Divider { }
-                    Row { label: "Buka riwayat clipboard"; Label { text: root.clipboard-hotkey; font-weight: 600; } }
+                    Row { label: "Open clipboard history"; Label { text: root.clipboard-hotkey; font-weight: 600; } }
                     Divider { }
                     Row {
-                        label: "Shortcut, quicklinks, dan snippets";
-                        hint: "Diatur di config.toml, lalu jalankan \"Muat ulang konfigurasi\".";
-                        PushButton { text: "Buka berkas"; clicked => { root.edit-config(); } }
+                        label: "Shortcuts, quicklinks, and snippets";
+                        hint: "Edit config.toml, then run Reload configuration.";
+                        PushButton { text: "Open file"; clicked => { root.edit-config(); } }
                     }
                 }
                 if root.page == 3 : Toggles { items: root.launcher-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
 
                 if root.page == 4 : Card {
                     Row {
-                        label: "Kota";
-                        hint: "Untuk jadwal sholat dan cuaca.";
+                        label: "City";
+                        hint: "For prayer times and weather.";
                         ComboBox {
                             width: 200px;
-                            accessible-label: "Kota";
+                            accessible-label: "City";
                             model: root.cities;
                             current-index: root.city;
                             selected => { root.city-chosen(self.current-index); }
@@ -430,9 +430,9 @@ export component SettingsWindow inherits Window {
                     VerticalLayout {
                         padding: 16px;
                         spacing: 10px;
-                        Label { text: "Alamat kalender iCal"; }
+                        Label { text: "iCal calendar address"; }
                         Label {
-                            text: "Di Google Calendar: Setelan kalender, Integrasikan kalender, Alamat rahasia dalam format iCal. Alamat disimpan terenkripsi.";
+                            text: "In Google Calendar, open the calendar's settings and copy the secret address in iCal format. Quayra stores it encrypted.";
                             font-size: 12px;
                             color: ThemeTokens.text-secondary;
                             wrap: word-wrap;
@@ -442,16 +442,16 @@ export component SettingsWindow inherits Window {
                             feed := LineEdit {
                                 horizontal-stretch: 1;
                                 input-type: InputType.password;
-                                accessible-label: "Alamat kalender iCal";
-                                placeholder-text: root.has-feed ? "Kalender sudah terhubung" : "https://";
+                                accessible-label: "iCal calendar address";
+                                placeholder-text: root.has-feed ? "Calendar connected" : "https://";
                                 accepted(text) => { root.feed-saved(text); self.text = ""; }
                             }
                             PushButton {
-                                text: root.feed-busy ? "Memeriksa" : "Simpan";
+                                text: root.feed-busy ? "Checking" : "Save";
                                 enabled: feed.text != "" && !root.feed-busy;
                                 clicked => { root.feed-saved(feed.text); feed.text = ""; }
                             }
-                            if root.has-feed : PushButton { text: "Hapus"; clicked => { root.feed-saved(""); } }
+                            if root.has-feed : PushButton { text: "Remove"; clicked => { root.feed-saved(""); } }
                         }
                     }
                 }
@@ -460,18 +460,18 @@ export component SettingsWindow inherits Window {
                     VerticalLayout {
                         padding: 16px;
                         spacing: 2px;
-                        Label { text: "Hari ini"; color: ThemeTokens.text-secondary; }
-                        Heading { text: root.usage-total; font-size: 28px; }
+                        Label { text: "Today"; color: ThemeTokens.text-secondary; }
+                        Heading { text: root.screen-time-total; font-size: 28px; }
                     }
                     Divider { }
-                    UsageWeek { days: root.usage-days; }
+                    ScreenTimeWeek { days: root.screen-time-days; }
                     Divider { }
-                    UsageApps { apps: root.usage-apps; }
+                    ScreenTimeApps { apps: root.screen-time-apps; }
                 }
-                if root.page == 5 : Toggles { items: root.usage-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
+                if root.page == 5 : Toggles { items: root.screen-time-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
                 if root.page == 5 : HorizontalLayout {
                     alignment: start;
-                    PushButton { text: "Hapus catatan"; clicked => { root.usage-cleared(); } }
+                    PushButton { text: "Clear screen time"; clicked => { root.screen-time-cleared(); } }
                 }
             }
         }

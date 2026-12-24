@@ -60,7 +60,7 @@ impl ActiveWindow {
     /// Sends Ctrl+V if this window has the focus, so text never lands somewhere else.
     pub fn paste(self) -> Result<(), String> {
         if unsafe { GetForegroundWindow() } != self.0 {
-            return Err("Jendela tujuan tidak aktif. Teks sudah ada di clipboard.".to_string());
+            return Err("The target window is not active. The text is on the clipboard.".to_string());
         }
         press_keys(&[VK_CONTROL, VK_V]);
         Ok(())
@@ -68,7 +68,7 @@ impl ActiveWindow {
 
     pub fn arrange(self, placement: WindowPlacement) -> Result<(), String> {
         let failed = |_| {
-            "Windows menolak memindahkan jendela ini. Mungkin berjalan sebagai administrator."
+            "Windows did not allow moving this window. It may be running as administrator."
                 .to_string()
         };
         match placement {
@@ -87,7 +87,7 @@ impl ActiveWindow {
                 let mut outer = RECT::default();
                 unsafe { GetWindowRect(self.0, &mut outer) }.map_err(failed)?;
                 let visible = visible_bounds(self.0)
-                    .ok_or_else(|| "Posisi jendela tidak dapat dibaca.".to_string())?;
+                    .ok_or_else(|| "Could not read the window position.".to_string())?;
                 let target = placed(placement, work_area_of(self.0), visible);
                 // Windows positions the outer frame, which includes invisible resize borders.
                 unsafe {

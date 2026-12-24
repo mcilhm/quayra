@@ -17,12 +17,12 @@ pub enum Prayer {
 impl Prayer {
     pub fn name(self) -> &'static str {
         match self {
-            Self::Fajr => "Subuh",
-            Self::Sunrise => "Terbit",
-            Self::Dhuhr => "Zuhur",
-            Self::Asr => "Asar",
-            Self::Maghrib => "Magrib",
-            Self::Isha => "Isya",
+            Self::Fajr => "Fajr",
+            Self::Sunrise => "Sunrise",
+            Self::Dhuhr => "Dhuhr",
+            Self::Asr => "Asr",
+            Self::Maghrib => "Maghrib",
+            Self::Isha => "Isha",
         }
     }
 }

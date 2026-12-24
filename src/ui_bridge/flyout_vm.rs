@@ -92,7 +92,7 @@ pub fn quick_data(state: &QuickState, status: Option<&SystemStatus>) -> QuickDat
         battery: battery
             .map(|battery| {
                 let state = if battery.charging {
-                    ", mengisi daya"
+                    ", charging"
                 } else {
                     ""
                 };

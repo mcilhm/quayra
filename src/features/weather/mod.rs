@@ -32,12 +32,12 @@ impl Sky {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Clear => "Cerah",
-            Self::Cloudy => "Berawan",
-            Self::Fog => "Berkabut",
-            Self::Rain => "Hujan",
-            Self::Snow => "Salju",
-            Self::Storm => "Badai petir",
+            Self::Clear => "Clear",
+            Self::Cloudy => "Cloudy",
+            Self::Fog => "Fog",
+            Self::Rain => "Rain",
+            Self::Snow => "Snow",
+            Self::Storm => "Storm",
         }
     }
 }
@@ -63,7 +63,7 @@ mod tests {
 
     #[test]
     fn codes_map_to_labels_and_the_request_hides_the_exact_place() {
-        assert_eq!(Sky::from_code(0).label(), "Cerah");
+        assert_eq!(Sky::from_code(0).label(), "Clear");
         assert_eq!(Sky::from_code(3), Sky::Cloudy);
         assert_eq!(Sky::from_code(61), Sky::Rain);
         assert_eq!(Sky::from_code(96), Sky::Storm);

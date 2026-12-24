@@ -102,7 +102,7 @@ pub fn png_size(png: &[u8]) -> Option<(u32, u32)> {
         .then(|| Some((number(16)?, number(20)?)))?
 }
 
-/// The picture scaled down to fit `max_width` and `max_height`.
+/// The image scaled down to fit `max_width` and `max_height`.
 pub fn preview(png: &[u8], max_width: u32, max_height: u32) -> Option<RgbaIcon> {
     let _com = ComGuard::init();
     (|| unsafe {
@@ -167,7 +167,7 @@ mod tests {
         assert_eq!(shown.data, [255, 0, 0, 255, 0, 0, 255, 255]);
         let (rows, ..) = bitmap_rows(&png).unwrap();
         assert_eq!(rows, [0, 0, 255, 255, 255, 0, 0, 255]);
-        assert!(preview(b"bukan gambar", 10, 10).is_none());
+        assert!(preview(b"not an image", 10, 10).is_none());
         assert_eq!(png_size(b"\x89PNG\r\n\x1a\n"), None);
     }
 }

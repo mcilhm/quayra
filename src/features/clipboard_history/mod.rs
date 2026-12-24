@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 /// Longer text is usually a document or a log, not something to paste again from a list.
 const MAX_TEXT_BYTES: usize = 100_000;
 const MAX_TOTAL_BYTES: usize = 2_000_000;
-/// Pictures are stored as files, so there are fewer of them.
+/// Images are stored as files, so there are fewer of them.
 const MAX_IMAGES: usize = 30;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,7 +21,7 @@ pub enum Clip {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImageClip {
-    /// Derived from the content, so the same picture is stored once. Hexadecimal, because
+    /// Derived from the content, so the same image is stored once. Hexadecimal, because
     /// TOML has no unsigned 64-bit numbers.
     pub id: String,
     pub width: u32,
@@ -53,25 +53,28 @@ impl Clip {
                 let first = paths.first().map_or("", |path| file_name(path));
                 match paths.len() {
                     0 | 1 => first.to_string(),
-                    count => format!("{first} dan {} lainnya", count - 1),
+                    count => format!("{first} and {} more", count - 1),
                 }
             }
-            Self::Image(image) => format!("Gambar {} × {}", image.width, image.height),
+            Self::Image(image) => format!("Image {} × {}", image.width, image.height),
         }
     }
 
     pub fn description(&self) -> String {
         match self {
             Self::Text(text) => {
-                let characters = text.chars().count();
+                let characters = match text.chars().count() {
+                    1 => "1 character".to_string(),
+                    count => format!("{count} characters"),
+                };
                 match text.lines().count() {
-                    0 | 1 => format!("{characters} karakter"),
-                    lines => format!("{characters} karakter, {lines} baris"),
+                    0 | 1 => characters,
+                    lines => format!("{characters}, {lines} lines"),
                 }
             }
             Self::Files(paths) if paths.len() == 1 => "1 file".to_string(),
-            Self::Files(paths) => format!("{} file", paths.len()),
-            Self::Image(_) => "Gambar".to_string(),
+            Self::Files(paths) => format!("{} files", paths.len()),
+            Self::Image(_) => "Image".to_string(),
         }
     }
 
@@ -133,7 +136,7 @@ impl ClipboardHistory {
         self.items.iter()
     }
 
-    /// Whether the picture with this id is still part of the history.
+    /// Whether the image with this id is still part of the history.
     pub fn has_image(&self, id: &str) -> bool {
         self.items
             .iter()
@@ -170,23 +173,23 @@ mod tests {
     #[test]
     fn newest_comes_first_without_duplicates_blank_or_huge_text() {
         let mut history = ClipboardHistory::default();
-        assert!(history.push(text("satu"), 3));
-        assert!(history.push(text("dua"), 3));
-        assert!(!history.push(text("dua"), 3));
+        assert!(history.push(text("one"), 3));
+        assert!(history.push(text("two"), 3));
+        assert!(!history.push(text("two"), 3));
         assert!(!history.push(text("  \n"), 3));
         assert!(!history.push(text(&"x".repeat(MAX_TEXT_BYTES + 1)), 3));
-        assert!(history.push(text("satu"), 3));
-        assert_eq!(titles(&history), ["satu", "dua"]);
+        assert!(history.push(text("one"), 3));
+        assert_eq!(titles(&history), ["one", "two"]);
 
-        history.push(text("tiga"), 3);
-        history.push(text("empat"), 3);
-        assert_eq!(titles(&history), ["empat", "tiga", "satu"]);
-        history.remove(&text("tiga"));
-        assert_eq!(titles(&history), ["empat", "satu"]);
+        history.push(text("three"), 3);
+        history.push(text("four"), 3);
+        assert_eq!(titles(&history), ["four", "three", "one"]);
+        history.remove(&text("three"));
+        assert_eq!(titles(&history), ["four", "one"]);
     }
 
     #[test]
-    fn total_size_and_number_of_pictures_are_bounded_and_the_newest_survive() {
+    fn total_size_and_number_of_images_are_bounded_and_the_newest_survive() {
         let mut history = ClipboardHistory::default();
         for i in 0..30 {
             history.push(
@@ -208,9 +211,9 @@ mod tests {
     #[test]
     fn every_kind_roundtrips_and_old_files_with_plain_text_still_load() {
         let mut history = ClipboardHistory::default();
-        history.push(text("\n  baris \"satu\"\r\nbaris dua\t\\"), 5);
+        history.push(text("\n  line \"one\"\r\nline two\t\\"), 5);
         history.push(
-            Clip::Files(vec!["C:\\Data\\Laporan.pdf".into(), "D:\\b.txt".into()]),
+            Clip::Files(vec!["C:\\Data\\Report.pdf".into(), "D:\\b.txt".into()]),
             5,
         );
         history.push(image("00ff"), 5);
@@ -222,14 +225,14 @@ mod tests {
         assert_eq!(
             titles(&history),
             [
-                "Gambar 640 × 480",
-                "Laporan.pdf dan 1 lainnya",
-                "baris \"satu\""
+                "Image 640 × 480",
+                "Report.pdf and 1 more",
+                "line \"one\""
             ]
         );
         let files = &history.items[1];
-        assert!(files.contains("laporan") && !files.contains("gambar"));
-        assert!(history.items[2].description().ends_with("3 baris"));
+        assert!(files.contains("report") && !files.contains("image"));
+        assert!(history.items[2].description().ends_with("3 lines"));
 
         let old: ClipboardHistory = toml::from_str("items = [\"a\", \"b\"]").unwrap();
         assert_eq!(titles(&old), ["a", "b"]);

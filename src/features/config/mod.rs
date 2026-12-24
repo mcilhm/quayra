@@ -38,7 +38,7 @@ pub fn load_or_init_config_at(path: &Path) -> ConfigLoadOutcome {
         Ok(raw) => match toml::from_str::<AppConfig>(&raw) {
             Ok(mut config) => ConfigLoadOutcome {
                 config: {
-                    config.taskbar.add_new_items();
+                    config.top_bar.add_new_items();
                     config
                 },
                 path: path.to_path_buf(),
@@ -48,7 +48,7 @@ pub fn load_or_init_config_at(path: &Path) -> ConfigLoadOutcome {
                 config: AppConfig::default(),
                 path: path.to_path_buf(),
                 warning: Some(format!(
-                    "Format config.toml tidak valid ({err}). Memakai konfigurasi bawaan sementara."
+                    "config.toml has a mistake ({err}). Using the default settings for now."
                 )),
             },
         },
@@ -56,7 +56,7 @@ pub fn load_or_init_config_at(path: &Path) -> ConfigLoadOutcome {
             config: AppConfig::default(),
             path: path.to_path_buf(),
             warning: Some(format!(
-                "Gagal membaca {} ({err}). Memakai konfigurasi bawaan sementara.",
+                "Could not read {} ({err}). Using the default settings for now.",
                 path.display()
             )),
         },
@@ -65,11 +65,11 @@ pub fn load_or_init_config_at(path: &Path) -> ConfigLoadOutcome {
 
 pub fn save_config_at(path: &Path, config: &AppConfig) -> Result<(), String> {
     let serialized =
-        toml::to_string_pretty(config).map_err(|e| format!("Gagal menyusun TOML: {e}"))?;
+        toml::to_string_pretty(config).map_err(|e| format!("Could not write the settings as TOML: {e}"))?;
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)
-                .map_err(|e| format!("Gagal membuat direktori {}: {e}", parent.display()))?;
+                .map_err(|e| format!("Could not create the folder {}: {e}", parent.display()))?;
         }
     }
     replace_file(path, serialized.as_bytes())
@@ -80,7 +80,7 @@ pub fn replace_file(path: &Path, content: &[u8]) -> Result<(), String> {
     let temporary = path.with_extension("tmp");
     std::fs::write(&temporary, content)
         .and_then(|()| std::fs::rename(&temporary, path))
-        .map_err(|e| format!("Gagal menyimpan {}: {e}", path.display()))
+        .map_err(|e| format!("Could not save {}: {e}", path.display()))
 }
 
 #[cfg(test)]

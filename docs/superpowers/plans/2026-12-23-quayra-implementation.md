@@ -1,8 +1,10 @@
 # Quayra Implementation Plan
 
+> Finished. This plan built the first version and is kept as a record. The design document describes Quayra as it is now.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build **Quayra**, a single-binary 100% offline Windows desktop utility in Rust + Slint `~1.19` (Direct3D) combining a minimal-RAM glassmorphism Floating Dock and an instant `Alt + Space` Command Launcher.
+**Goal:** Build **Quayra**, a single-binary 100% offline Windows desktop utility in Rust + Slint `~1.19` (Direct3D) with a Dock and a launcher that opens with `Alt + Space`.
 
 **Architecture:** Dual persistent frameless transparent Slint windows (`DockWindow` with `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` and `LauncherWindow` with event-driven show/hide on main-thread `WM_HOTKEY` and `WindowEvent::Focused(false)`), strictly separated into declarative UI (`ui/` + `src/ui_bridge/`), pure safe OS-agnostic domain features (`src/features/`), and Win32 platform services (`src/os/windows/`). `build.rs` embeds `assets/ico/icon.ico` directly into the PE header and pre-decodes `assets/png/quayra-light-64.png` and `assets/png/quayra-dark-64.png` into `16 KB` RGBA8 buffers matching the official dual-mode palette (Light Mode `#FAF9F6`/`#C94A22` primary default + Dark Mode `#141517`/`#DE5A30`).
 
@@ -16,7 +18,7 @@
 - Startup MUST enforce Direct3D: `slint::BackendSelector::new().backend_name("winit".into()).require_d3d().select()`.
 - `[profile.release]` MUST set `opt-level = "z"`, `lto = true`, `codegen-units = 1`, `strip = true`, `panic = "abort"`.
 - Release binary MUST use `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]` and embed `assets/ico/icon.ico` as its PE executable icon via `build.rs`.
-- UI theme MUST default to **Mode Terang (Utama)** (`Surface #FAF9F6`, `Border #D8D6CE`, `Foreground #141517`, `Accent #C94A22`) and fully support **Mode Gelap** (`Surface #141517`, `Border #2B2D33`, `Foreground #F5F4F0`, `Accent #DE5A30`) via `config.toml` and live Launcher command switching.
+- UI theme MUST default to **light mode** (`Surface #FAF9F6`, `Border #D8D6CE`, `Foreground #141517`, `Accent #C94A22`) and fully support **dark mode** (`Surface #141517`, `Border #2B2D33`, `Foreground #F5F4F0`, `Accent #DE5A30`) via `config.toml` and live Launcher command switching.
 - 100% offline: zero network crates (`reqwest`, `ureq`, `hyper`), zero `tokio`, zero WebView/Chromium, zero telemetry.
 - Zero background polling loops (`thread::sleep` timers) for hotkey or focus detection; all wakeups MUST be Win32/winit event-driven.
 - Strict dependency boundary: `src/features/` MUST contain zero `unsafe` blocks and MUST NOT import `slint` or `windows`.
@@ -488,7 +490,7 @@ git commit -m "feat(os-windowing): add Win32 HWND/DWM styling, DPI positioning, 
 
 - [ ] **Step 1: Build modular Slint UI components (`ui/theme/`, `ui/components/`, `ui/windows/`, `ui/app.slint`)**
 
-Implement the dual-mode **Command Horizon** palette from Spec §6.6 (**Mode Terang Utama** + **Mode Gelap**) via `export global ThemeTokens` in `ui/theme/tokens.slint`:
+Implement the light and dark palette via `export global ThemeTokens` in `ui/theme/tokens.slint`:
 - `tokens.slint`: `in-out property <bool> dark-mode: false;` exposing reactive computed properties:
   - Light (Default): `surface-glass: rgba(250, 249, 246, 0.92)` (`#FAF9F6`), `border-subtle: #D8D6CE`, `text-primary: #141517`, `text-secondary: #5C5A54`, `accent: #C94A22`, `row-selected-bg: rgba(201, 74, 34, 0.12)`
   - Dark: `surface-glass: rgba(20, 21, 23, 0.90)` (`#141517`), `border-subtle: #2B2D33`, `text-primary: #F5F4F0`, `text-secondary: #A3A098`, `accent: #DE5A30`, `row-selected-bg: rgba(222, 90, 48, 0.16)`

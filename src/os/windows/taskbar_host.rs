@@ -93,17 +93,17 @@ fn state_file() -> Option<PathBuf> {
 
 /// Safe to call repeatedly; Explorer may show the taskbar again on its own.
 pub fn hide() -> Result<(), String> {
-    let file = state_file().ok_or("LOCALAPPDATA tidak tersedia.")?;
+    let file = state_file().ok_or("LOCALAPPDATA is not set.")?;
     if !file.exists() {
         let saved = file
             .parent()
             .map_or(Ok(()), fs::create_dir_all)
             .and_then(|()| fs::write(&file, auto_hide_state().to_string()));
         // Without a record there is no way back after a crash, so leave the taskbar alone.
-        saved.map_err(|e| format!("Taskbar tidak disembunyikan, gagal menyimpan status: {e}"))?;
+        saved.map_err(|e| format!("The Windows taskbar stays visible because its state could not be saved: {e}"))?;
     }
     start_watchdog()
-        .map_err(|e| format!("Taskbar tidak disembunyikan, pengawas gagal berjalan: {e}"))?;
+        .map_err(|e| format!("The Windows taskbar stays visible because the watchdog could not start: {e}"))?;
     // Auto-hide releases the space the taskbar reserves; hiding the window alone does not.
     set_auto_hide_state(ABS_AUTOHIDE);
     for bar in all_taskbars() {

@@ -43,24 +43,24 @@ fn get(url: &str) -> std::result::Result<String, String> {
     // Feed addresses work like passwords, so they never travel unencrypted.
     let address = url
         .strip_prefix("https://")
-        .ok_or("Alamat harus diawali https://")?;
+        .ok_or("The address must start with https://")?;
     let (host, path) = match address.find(['/', '?']) {
         Some(at) => address.split_at(at),
         None => (address, "/"),
     };
     if host.is_empty() || host.contains(['@', ':']) {
-        return Err("Alamat itu tidak dikenali.".to_string());
+        return Err("That address is not valid.".to_string());
     }
     // The messages must not repeat the address.
     let (status, body) = request(host, path)
-        .map_err(|error| format!("Tidak bisa terhubung ({:#010x}).", error.code().0))?;
+        .map_err(|error| format!("Could not connect ({:#010x}).", error.code().0))?;
     if status != 200 {
-        return Err(format!("Server menjawab dengan kode {status}."));
+        return Err(format!("The server answered with code {status}."));
     }
     if body.len() > MAX_LENGTH {
-        return Err("Jawaban server terlalu besar.".to_string());
+        return Err("The server sent too much data.".to_string());
     }
-    String::from_utf8(body).map_err(|_| "Jawaban server bukan teks.".to_string())
+    String::from_utf8(body).map_err(|_| "The server did not send text.".to_string())
 }
 
 /// Status and body. Windows checks the certificate and follows redirects to other `https`
@@ -134,7 +134,7 @@ pub fn weather(latitude: f64, longitude: f64) -> std::result::Result<Weather, St
             is_day: number("is_day")? != 0.0,
         })
     })()
-    .map_err(|_| "Jawaban layanan cuaca tidak dikenali.".to_string())
+    .map_err(|_| "The weather service sent an unexpected answer.".to_string())
 }
 
 /// Blocks; call from a worker thread.
@@ -149,7 +149,7 @@ pub fn calendar_feed(url: &str) -> std::result::Result<String, String> {
     if text.trim_start().starts_with("BEGIN:VCALENDAR") {
         Ok(text)
     } else {
-        Err("Alamat itu tidak berisi kalender iCal.".to_string())
+        Err("There is no iCal calendar at that address.".to_string())
     }
 }
 
@@ -160,14 +160,14 @@ mod tests {
     #[test]
     fn unsafe_or_odd_addresses_are_refused_before_any_connection() {
         for url in [
-            "http://contoh.test/a.ics",
-            "file:///C:/rahasia.ics",
+            "http://example.test/a.ics",
+            "file:///C:/secret.ics",
             "https://",
-            "https://nama:sandi@contoh.test/a.ics",
-            "https://contoh.test:8443/a.ics",
+            "https://name:password@example.test/a.ics",
+            "https://example.test:8443/a.ics",
         ] {
             let error = calendar_feed(url).unwrap_err();
-            assert!(!error.contains("contoh.test"), "{error}");
+            assert!(!error.contains("example.test"), "{error}");
         }
     }
 }

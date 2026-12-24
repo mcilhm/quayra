@@ -229,7 +229,7 @@ impl ShellEventReceiver {
             .chain(std::iter::once(0))
             .collect();
         let hmodule = unsafe { GetModuleHandleW(PCWSTR::null()) }
-            .map_err(|e| format!("GetModuleHandleW gagal: {e}"))?;
+            .map_err(|e| format!("GetModuleHandleW failed: {e}"))?;
         let hinstance = HINSTANCE(hmodule.0);
 
         let wc = WNDCLASSEXW {
@@ -260,7 +260,7 @@ impl ShellEventReceiver {
                 None,
             )
         }
-        .map_err(|e| format!("CreateWindowExW helper gagal: {e}"))?;
+        .map_err(|e| format!("CreateWindowExW failed: {e}"))?;
 
         SHELL_EVENT_CALLBACK.with(|slot| {
             *slot.borrow_mut() = Some(Box::new(callback));

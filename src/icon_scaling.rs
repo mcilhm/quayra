@@ -97,7 +97,7 @@ impl RgbaIcon {
     }
 }
 
-/// A picture for a Dock folder: up to four of its icons on a rounded plate.
+/// A image for a Dock folder: up to four of its icons on a rounded plate.
 pub fn folder_icon(icons: &[RgbaIcon]) -> RgbaIcon {
     const SIZE: usize = 256;
     const CORNER: f32 = 48.0;

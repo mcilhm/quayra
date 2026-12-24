@@ -91,48 +91,48 @@ pub struct DockConfig {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct TaskbarConfig {
+pub struct TopBarConfig {
     pub enabled: bool,
     /// Hide the Windows taskbar while Quayra runs.
     pub hide_windows_taskbar: bool,
     pub margin_top_px: u32,
-    pub left: Vec<TaskbarItem>,
-    pub center: Vec<TaskbarItem>,
-    pub right: Vec<TaskbarItem>,
+    pub left: Vec<BarItem>,
+    pub center: Vec<BarItem>,
+    pub right: Vec<BarItem>,
     /// Items this file has been offered. New ones get their usual place once, so hidden
     /// items stay hidden after an update.
     #[serde(default)]
-    pub known: Vec<TaskbarItem>,
+    pub known_items: Vec<BarItem>,
 }
 
-impl Default for TaskbarConfig {
+impl Default for TopBarConfig {
     fn default() -> Self {
         Self {
             enabled: true,
             hide_windows_taskbar: true,
             margin_top_px: 0,
-            left: vec![TaskbarItem::System, TaskbarItem::Foreground],
-            center: vec![TaskbarItem::Activity],
+            left: vec![BarItem::System, BarItem::Foreground],
+            center: vec![BarItem::Activity],
             right: vec![
-                TaskbarItem::Sensors,
-                TaskbarItem::Shelf,
-                TaskbarItem::Launcher,
-                TaskbarItem::TaskView,
-                TaskbarItem::Tray,
-                TaskbarItem::Language,
-                TaskbarItem::Status,
-                TaskbarItem::Weather,
-                TaskbarItem::Notifications,
-                TaskbarItem::Clock,
+                BarItem::Sensors,
+                BarItem::Shelf,
+                BarItem::Launcher,
+                BarItem::TaskView,
+                BarItem::Tray,
+                BarItem::Language,
+                BarItem::Status,
+                BarItem::Weather,
+                BarItem::Notifications,
+                BarItem::Clock,
             ],
-            known: TaskbarItem::ALL.to_vec(),
+            known_items: BarItem::ALL.to_vec(),
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum TaskbarItem {
+pub enum BarItem {
     /// Menu with settings and power options.
     System,
     Foreground,
@@ -156,7 +156,7 @@ pub enum TaskbarItem {
     Clock,
 }
 
-impl TaskbarItem {
+impl BarItem {
     pub const ALL: [Self; 14] = [
         Self::System,
         Self::Foreground,
@@ -177,18 +177,18 @@ impl TaskbarItem {
     const ADDED_LATER: [Self; 3] = [Self::Activity, Self::Shelf, Self::Weather];
 }
 
-impl TaskbarConfig {
+impl TopBarConfig {
     /// Places items that appeared in an update.
     pub fn add_new_items(&mut self) {
-        let known: Vec<TaskbarItem> = if self.known.is_empty() {
-            let old = TaskbarItem::ALL.into_iter();
-            old.filter(|item| !TaskbarItem::ADDED_LATER.contains(item))
+        let known: Vec<BarItem> = if self.known_items.is_empty() {
+            let old = BarItem::ALL.into_iter();
+            old.filter(|item| !BarItem::ADDED_LATER.contains(item))
                 .collect()
         } else {
-            self.known.clone()
+            self.known_items.clone()
         };
         let usual = Self::default();
-        for item in TaskbarItem::ALL {
+        for item in BarItem::ALL {
             let placed = [&self.left, &self.center, &self.right]
                 .iter()
                 .any(|group| group.contains(&item));
@@ -202,7 +202,7 @@ impl TaskbarConfig {
                 self.right.insert(self.right.len().saturating_sub(1), item);
             }
         }
-        self.known = TaskbarItem::ALL.to_vec();
+        self.known_items = BarItem::ALL.to_vec();
     }
 }
 
@@ -280,7 +280,7 @@ impl Default for LauncherConfig {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ClipboardConfig {
-    /// Keep a local, encrypted history of copied text.
+    /// Keep a local, encrypted history of copied text, images, and file paths.
     pub enabled: bool,
     pub hotkey: String,
     pub max_items: usize,
@@ -420,7 +420,7 @@ pub enum CornerAction {
 /// What happens when the pointer rests in a corner of the screen.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct CornersConfig {
+pub struct HotCornersConfig {
     pub top_left: CornerAction,
     pub top_right: CornerAction,
     pub bottom_left: CornerAction,
@@ -432,14 +432,16 @@ pub struct CornersConfig {
 pub struct AppConfig {
     pub general: GeneralConfig,
     pub dock: DockConfig,
-    pub taskbar: TaskbarConfig,
+    /// Was called `taskbar` before the first release.
+    #[serde(alias = "taskbar")]
+    pub top_bar: TopBarConfig,
     pub launcher: LauncherConfig,
     pub clipboard: ClipboardConfig,
     pub files: FilesConfig,
     pub location: LocationConfig,
     pub calendar: CalendarConfig,
     pub screen_time: ScreenTimeConfig,
-    pub corners: CornersConfig,
+    pub hot_corners: HotCornersConfig,
     pub quicklinks: Vec<QuicklinkConfig>,
     pub snippets: Vec<SnippetConfig>,
 }
@@ -449,14 +451,14 @@ impl Default for AppConfig {
         Self {
             general: GeneralConfig::default(),
             dock: DockConfig::default(),
-            taskbar: TaskbarConfig::default(),
+            top_bar: TopBarConfig::default(),
             launcher: LauncherConfig::default(),
             clipboard: ClipboardConfig::default(),
             files: FilesConfig::default(),
             location: LocationConfig::default(),
             calendar: CalendarConfig::default(),
             screen_time: ScreenTimeConfig::default(),
-            corners: CornersConfig::default(),
+            hot_corners: HotCornersConfig::default(),
             quicklinks: default_quicklinks(),
             snippets: Vec::new(),
         }
@@ -472,22 +474,22 @@ mod tests {
         let old =
             "[taskbar]\nleft = [\"foreground\"]\ncenter = []\nright = [\"launcher\", \"clock\"]";
         let mut config: AppConfig = toml::from_str(old).unwrap();
-        assert!(config.taskbar.known.is_empty());
-        config.taskbar.add_new_items();
-        assert_eq!(config.taskbar.left, [TaskbarItem::Foreground]);
-        assert_eq!(config.taskbar.center, [TaskbarItem::Activity]);
+        assert!(config.top_bar.known_items.is_empty());
+        config.top_bar.add_new_items();
+        assert_eq!(config.top_bar.left, [BarItem::Foreground]);
+        assert_eq!(config.top_bar.center, [BarItem::Activity]);
         assert_eq!(
-            config.taskbar.right,
+            config.top_bar.right,
             [
-                TaskbarItem::Launcher,
-                TaskbarItem::Shelf,
-                TaskbarItem::Weather,
-                TaskbarItem::Clock
+                BarItem::Launcher,
+                BarItem::Shelf,
+                BarItem::Weather,
+                BarItem::Clock
             ]
         );
-        config.taskbar.center.clear();
-        config.taskbar.add_new_items();
-        assert!(config.taskbar.center.is_empty());
+        config.top_bar.center.clear();
+        config.top_bar.add_new_items();
+        assert!(config.top_bar.center.is_empty());
     }
 
     #[test]
@@ -495,14 +497,14 @@ mod tests {
         let mut config = AppConfig::default();
         config.dock.pins.push(PinConfig {
             items: vec![PinConfig::new("A", "a.exe"), PinConfig::new("B", "b.exe")],
-            ..PinConfig::new("Kerja", "")
+            ..PinConfig::new("Work", "")
         });
-        config.corners.top_left = CornerAction::TaskView;
+        config.hot_corners.top_left = CornerAction::TaskView;
         let text = toml::to_string_pretty(&config).unwrap();
         assert_eq!(toml::from_str::<AppConfig>(&text).unwrap(), config);
 
         assert!(config.location.coordinates().is_some());
-        config.location.city = "Tidak ada".into();
+        config.location.city = "None".into();
         assert_eq!(config.location.coordinates(), None);
         config.location.latitude = Some(-6.9);
         config.location.longitude = Some(107.6);

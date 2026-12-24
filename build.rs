@@ -32,6 +32,9 @@ fn main() {
         println!("cargo:rerun-if-changed=assets/ico/icon.ico");
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/ico/icon.ico");
+        // Task Manager shows the description as the name of the program.
+        res.set("FileDescription", "Quayra");
+        res.set("ProductName", "Quayra");
         res.compile()
             .expect("Failed to compile Windows PE icon resource from assets/ico/icon.ico");
     }

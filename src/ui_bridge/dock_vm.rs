@@ -32,8 +32,8 @@ impl DockExtra {
 
     fn kind(self) -> DockItemKind {
         match self {
-            Self::Downloads => DockItemKind::Folder,
-            Self::RecycleBin => DockItemKind::Trash,
+            Self::Downloads => DockItemKind::Downloads,
+            Self::RecycleBin => DockItemKind::RecycleBin,
         }
     }
 }
@@ -111,7 +111,7 @@ pub fn build_dock_items(
                     .collect();
                 let folder = folder_icon(&contents);
                 let icons = sizes.iter().map(|size| folder.resized(*size)).collect();
-                (DockItemKind::Group, icons)
+                (DockItemKind::Folder, icons)
             };
             DockItemData {
                 name: SharedString::from(pin.name.as_str()),

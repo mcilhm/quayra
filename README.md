@@ -1,105 +1,105 @@
 # Quayra
 
-Dock, bar atas, dan launcher untuk Windows 10/11 dalam satu aplikasi. Quayra menggantikan
-taskbar Windows dan ditulis dengan Rust dan Slint. Quayra bekerja tanpa internet, kecuali Anda
-menyalakan cuaca atau agenda.
+A Dock, a top bar, and a launcher for Windows 10 and 11 in one app. Quayra replaces the Windows
+taskbar. It is written in Rust with Slint and works offline, unless you turn on the weather or
+the agenda.
 
-## Memasang
+## Install
 
-Butuh [Rust](https://rustup.rs) dan Visual Studio Build Tools (komponen C++).
+You need [Rust](https://rustup.rs) and the Visual Studio Build Tools with the C++ workload.
 
 ```powershell
 .\scripts\install.ps1
 ```
 
-Skrip ini membangun Quayra, memasangnya di `%LOCALAPPDATA%\Programs\Quayra`, dan membuat
-shortcut di Start Menu. Untuk menghapusnya, jalankan dengan `-Uninstall`.
+The script builds Quayra, installs it in `%LOCALAPPDATA%\Programs\Quayra`, and adds a Start menu
+shortcut. Run it with `-Uninstall` to remove Quayra.
 
-Tutup Muelle, Raycast, atau PowerToys Run lebih dulu, karena memakai taskbar atau
-`Alt+Space` yang sama. Untuk menjalankan Quayra otomatis, nyalakan **Jalankan saat Windows
-menyala** di Pengaturan.
+Close Muelle, Raycast, or PowerToys Run first. They use the same taskbar or the same `Alt+Space`
+shortcut. To start Quayra with Windows, turn on **Start with Windows** in Quayra settings.
 
-## Bar atas
+If the build stops with `STATUS_STACK_BUFFER_OVERRUN`, the computer ran out of memory. Close a few
+large apps and run the script again.
 
-| Item | Klik untuk |
+## Top bar
+
+| Item | What a click does |
 | --- | --- |
-| Logo Quayra | Pengaturan, Task Manager, kunci, tidur, mulai ulang, matikan |
-| Tengah bar | Lagu yang diputar, atau sholat dan acara dalam 20 menit ke depan |
-| Cari, Tampilan tugas | Membuka launcher atau semua jendela |
-| Rak | File yang dititipkan; geser file ke bar untuk menaruh, geser keluar untuk mengambil |
-| Panah | Ikon tray semua aplikasi, dengan klik kiri, klik ganda, dan klik kanan |
-| Jaringan, volume, baterai | Wi-Fi, Bluetooth, volume, kecerahan, media, mode gelap, beban CPU dan memori, baterai perangkat Bluetooth |
-| Lonceng, cuaca, atau jam | Kalender, jadwal sholat, agenda, dan notifikasi |
+| Quayra logo | Settings, Task Manager, lock, sleep, restart, shut down |
+| Center | Opens the controls of the song that is playing, or the calendar for a prayer or event in the next 20 minutes |
+| Shelf | Shows the files you parked. Drag a file onto the bar to park it, and drag it out to use it |
+| Search, Task View | Opens the launcher or all windows |
+| Arrow | Tray icons of all apps, with click, double click, and right click |
+| Network, volume, battery | Wi-Fi, Bluetooth, volume, brightness, media, dark mode, CPU and memory load, battery of Bluetooth devices |
+| Weather, bell, or clock | Calendar, prayer times, agenda, and notifications |
 
-Ikon mikrofon atau kamera muncul selama ada aplikasi yang memakainya. Bahasa keyboard muncul
-jika ada lebih dari satu. Posisi tiap item diatur di Pengaturan, halaman Bar atas.
+A microphone or camera icon appears while an app uses one. The keyboard language appears if you
+have more than one. Choose the place of each item in Quayra settings, on the Top bar page.
 
-Rak hanya mengingat letak file, tidak menyalin atau memindahkannya, dan kosong lagi saat Quayra
-ditutup.
+The shelf remembers where files are. It does not copy or move them, and it is empty again after
+you quit Quayra.
 
-Aplikasi yang sudah berjalan diminta mengirim ulang ikon tray-nya saat Quayra dibuka. Beberapa
-aplikasi mengabaikan permintaan itu, dan baru muncul setelah dibuka ulang atau jika Quayra
-berjalan lebih dulu.
+When Quayra starts, it asks running apps to send their tray icons again. Some apps ignore this.
+Their icons appear after you restart those apps, or if Quayra starts before them.
 
-## Start Windows
+## Windows Start
 
-Di Pengaturan, halaman Umum, tombol Start di Dock bisa dihilangkan, dan tombol Windows di
-keyboard bisa membuka Quayra sebagai gantinya. Kombinasi seperti Win+E tetap berfungsi.
+On the General page of Quayra settings you can hide the Start button in the Dock and let the
+Windows key open Quayra. Shortcuts such as Win+E still work.
 
 ## Dock
 
-| Tindakan | Hasil |
+| Action | Result |
 | --- | --- |
-| Klik ikon | Membuka aplikasi, menampilkan jendelanya, atau meminimalkan jendela yang aktif |
-| Arahkan kursor | Pratinjau jendela; klik untuk pindah, × untuk menutup |
-| Klik kanan | Pilih jendela, buka jendela baru, pin atau lepas pin, tutup |
-| Geser pin | Mengubah urutan |
-| Geser pin ke atas pin lain | Menggabungkan keduanya menjadi folder; namanya bisa diganti di `config.toml` |
+| Click an icon | Opens the app, shows its window, or minimizes the active window |
+| Point at an icon | Previews of its windows. Click one to switch to it, or × to close it |
+| Right-click | Choose a window, open a new one, pin or unpin, close |
+| Drag a pin | Changes the order |
+| Drag a pin onto another | Puts both in a folder. You can rename the folder in `config.toml` |
 
-## Sudut layar
+## Hot corners
 
-Setiap sudut layar bisa diberi aksi di Pengaturan, halaman Umum, misalnya menampilkan desktop
-atau mengunci layar. Sudut tidak bekerja selama ada aplikasi layar penuh.
+Each corner of the screen can have an action, such as showing the desktop or locking the PC. Set
+them on the General page. Hot corners pause while an app fills the screen.
 
 ## Launcher
 
-| Tombol | Fungsi |
+| Key | Function |
 | --- | --- |
-| `Alt+Space` | Buka atau tutup launcher |
-| `Ctrl+Alt+V` | Riwayat clipboard |
-| `Enter` | Jalankan, buka, atau tempel |
-| `Ctrl+Enter` | Salin tanpa menempel, atau tampilkan file di foldernya |
-| `Ctrl+Delete` | Hapus dari riwayat |
-| `Esc` | Kembali atau tutup |
+| `Alt+Space` | Open or close the launcher |
+| `Ctrl+Alt+V` | Clipboard history |
+| `Enter` | Run, open, or paste |
+| `Ctrl+Enter` | Copy without pasting, or show a file in its folder |
+| `Ctrl+Delete` | Delete an entry from the clipboard history |
+| `Esc` | Go back or close |
 
-Ketik nama aplikasi atau file, hitungan seperti `125 * 48`, atau perintah seperti `kunci`,
-`setengah kiri`, dan `riwayat clipboard`. Aplikasi yang sering dipakai naik ke atas.
+Type the name of an app or file, a calculation such as `125 * 48`, or a command such as `lock`,
+`left half`, or `clipboard history`. Apps you use often move up.
 
-## Konfigurasi
+## Configuration
 
-Sebagian besar pengaturan ada di jendela Pengaturan. Sisanya ada di
-`%APPDATA%\Quayra\config.toml`. Buka lewat perintah **Buka berkas konfigurasi**, lalu
-jalankan **Muat ulang konfigurasi**. Jika ada `config.toml` di samping `quayra.exe`, berkas itu yang
-dipakai.
+Most options are in Quayra settings. The rest are in `%APPDATA%\Quayra\config.toml`. Open the file
+with the command **Open configuration file**, then run **Reload configuration**. If there is a
+`config.toml` next to `quayra.exe`, Quayra uses that one.
 
 ```toml
 [files]
-folders = ['D:\Proyek']            # dicari selain Desktop, Documents, Downloads, dst.
+folders = ['D:\Projects']           # searched besides Desktop, Documents, Downloads, and so on
 
 [[quicklinks]]
 name = "GitHub"
-keyword = "gh"                      # ketik: gh slint
+keyword = "gh"                      # type: gh slint
 url = "https://github.com/search?q={query}"
 
 [[snippets]]
-name = "Alamat kantor"
-keyword = "alamat"
+name = "Office address"
+keyword = "address"
 text = """
-Jl. Contoh No. 1
+1 Example Street
 Jakarta"""
 ```
 
-Untuk jadwal sholat dan cuaca di kota yang tidak ada di daftar, tulis koordinatnya:
+If your city is not in the list, write its coordinates for prayer times and weather:
 
 ```toml
 [location]
@@ -108,35 +108,35 @@ latitude = -6.81
 longitude = 107.62
 ```
 
-Komentar di `config.toml` hilang saat pengaturan disimpan dari jendela Pengaturan.
+Saving from Quayra settings removes the comments in `config.toml`.
 
-## Privasi
+## Privacy
 
-- **Riwayat clipboard** berisi teks, gambar, dan letak file. Semuanya disimpan di komputer ini dan
-  dienkripsi untuk akun Windows Anda. Isi yang ditandai rahasia oleh password manager tidak
-  disimpan. Matikan di Pengaturan, atau hapus lewat perintah **Hapus riwayat clipboard**.
-- **Waktu layar** hanya mencatat nama aplikasi dan lamanya, selama 30 hari. Judul jendela tidak
-  dicatat. Matikan atau hapus di Pengaturan, halaman Waktu layar.
-- **Jadwal sholat** dihitung di komputer ini.
-- **Cuaca** (bawaannya mati) menghubungi `api.open-meteo.com` dengan koordinat yang dibulatkan ke
-  sekitar 11 km.
-- **Agenda** (bawaannya mati) hanya menghubungi alamat iCal yang Anda isi. Alamat itu disimpan
-  terenkripsi, di luar `config.toml`.
+- Clipboard history holds text, images, and file paths. It stays on this PC, encrypted for your
+  Windows account. Quayra skips what password managers mark as secret. Turn it off in Quayra
+  settings, or run **Clear clipboard history**.
+- Screen time records app names and durations for 30 days, never window titles. Turn it off or
+  clear it on the Screen time page.
+- Prayer times are calculated on this PC.
+- Weather is off by default. It contacts `api.open-meteo.com` with coordinates rounded to about
+  11 km.
+- The agenda is off by default. It contacts only the iCal address you enter, which Quayra stores
+  encrypted and outside `config.toml`.
 
-## Jika taskbar Windows tidak kembali
+## If the Windows taskbar does not come back
 
-Taskbar kembali saat Quayra ditutup, juga setelah crash. Jika tidak:
+The taskbar comes back when you quit Quayra, and also after a crash. If it does not:
 
 ```powershell
 & "$env:LOCALAPPDATA\Programs\Quayra\quayra.exe" --restore
 ```
 
-## Pengembangan
+## Development
 
 ```powershell
 cargo test
 cargo clippy --all-targets
 ```
 
-Rancangan dan alasannya ada di
+The design and the reasons behind it are in
 [docs/superpowers/specs](docs/superpowers/specs/2026-12-23-quayra-design.md).

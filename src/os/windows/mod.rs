@@ -12,7 +12,7 @@ pub mod keyboard;
 pub mod monitor;
 pub mod notifications;
 pub mod online;
-pub mod pictures;
+pub mod clip_images;
 pub mod power;
 pub mod privacy;
 pub mod process;
@@ -34,21 +34,21 @@ pub mod windows_key;
 use std::path::Path;
 
 use self::icons::{IconCache, LAUNCHER_ICON_CACHE_CAP};
-use self::pictures::PictureStore;
+use self::clip_images::ClipImageStore;
 use crate::features::clipboard_history::Clip;
 use crate::os::traits::{PlatformServices, PowerAction, RgbaIcon};
 
 pub struct WindowsPlatform {
     launcher_icon_cache: IconCache,
-    /// Pictures from the clipboard history.
-    pub pictures: PictureStore,
+    /// Images from the clipboard history.
+    pub clip_images: ClipImageStore,
 }
 
 impl WindowsPlatform {
     /// `data_folder` is where Quayra keeps its own files.
     pub fn new(data_folder: &Path) -> Self {
         Self {
-            pictures: PictureStore::new(data_folder.join("clips")),
+            clip_images: ClipImageStore::new(data_folder.join("clips")),
             launcher_icon_cache: IconCache::new(LAUNCHER_ICON_CACHE_CAP),
         }
     }
@@ -85,9 +85,9 @@ impl PlatformServices for WindowsPlatform {
             Clip::Files(paths) => clipboard::set_files(paths),
             Clip::Image(image) => clipboard::set_png(
                 &self
-                    .pictures
+                    .clip_images
                     .load(&image.id)
-                    .ok_or("Gambar ini sudah tidak tersimpan.")?,
+                    .ok_or("This image is no longer saved.")?,
             ),
         }
     }

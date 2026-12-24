@@ -5,10 +5,11 @@ use slint::{Model, ModelRc, SharedString};
 
 use crate::features::config::schema::PinConfig;
 use crate::features::dock::{ungroup, ResolvedPin};
+use crate::features::launcher::LauncherState;
 use crate::os::traits::PlatformServices;
 use crate::os::windows::process::{aliased_app_id, packaged_app_id};
 use crate::os::windows::window_ops::empty_recycle_bin;
-use crate::os::windows::window_tasks::list_window_tasks;
+use crate::os::windows::window_tasks::{list_window_tasks, program_description};
 use crate::ui_bridge::dock_vm::{dock_extras, dock_icon_sizes, sync_dock_items};
 use crate::ui_bridge::{extract_initial_glyph, icon_model};
 use crate::{DockAction, DockItemData};
@@ -48,7 +49,7 @@ impl AppController {
         let mut groups = vec![Vec::new(); rows.len()];
         let pin_keys: Vec<_> = pins.iter().map(pin_keys).collect();
         let mut running_keys = Vec::new();
-        let mut foreground = String::from("Desktop");
+        let mut foreground = None;
 
         for task in tasks.iter() {
             let keys = task_keys(task);
@@ -77,12 +78,9 @@ impl AppController {
                         .map(|row| row.icons)
                         .filter(|icons| icons.row_count() > 0);
                     let icons = cached.unwrap_or_else(|| self.window_icons(task, &sizes));
-                    let name = task
-                        .app_id
-                        .as_ref()
-                        .and_then(|_| task.launch_target())
-                        .and_then(|target| domain.launcher_state.app_name(&target))
-                        .map_or_else(|| application_name(task), str::to_string);
+                    let name = self
+                        .app_name(task, &domain.launcher_state)
+                        .unwrap_or_else(|| task.title.clone());
                     let index = rows.len();
                     rows.push(DockItemData {
                         initial: extract_initial_glyph(&name).into(),
@@ -97,7 +95,13 @@ impl AppController {
             };
 
             if task.active {
-                foreground = rows[index].name.to_string();
+                // The name the user gave the pin comes first, but a folder is not an app.
+                let pin = pins.get(index).filter(|pin| pin.items.is_empty());
+                foreground = Some((
+                    pin.map(|pin| pin.name.clone())
+                        .or_else(|| self.app_name(task, &domain.launcher_state)),
+                    task.title.clone(),
+                ));
             }
             groups[index].push(task);
         }
@@ -123,21 +127,50 @@ impl AppController {
             .iter()
             .map(|group| group.iter().map(|task| task.id).collect())
             .collect::<Vec<Vec<WindowTaskId>>>();
-        self.taskbar_window
-            .set_foreground_app(foreground.as_str().into());
+        let shown = match &foreground {
+            Some((name, title)) => name.as_ref().unwrap_or(title).as_str(),
+            None => "Desktop",
+        };
+        self.top_bar_window.set_foreground_app(shown.into());
         let count_changed = rows.len() != domain.dock_item_count;
         domain.dock_item_count = rows.len();
         drop(domain);
-        let app = if foreground == "Desktop" {
-            ""
-        } else {
-            &foreground
+        // Titles can hold private text, so an app without a name is counted without one.
+        let counted = match &foreground {
+            Some((name, _)) => name.as_deref().unwrap_or("Other"),
+            None => "",
         };
-        self.count_screen_time(Some(app));
+        self.count_screen_time(Some(counted));
         sync_dock_items(&self.dock_window, rows);
         if count_changed {
             self.reposition_dock();
         }
+    }
+
+    /// The name in the Start menu for Store apps, otherwise what the program calls itself.
+    fn app_name(&self, task: &WindowTask, launcher: &LauncherState) -> Option<String> {
+        if task.app_id.is_some() {
+            let target = task.launch_target()?;
+            if let Some(name) = launcher.app_name(&target) {
+                return Some(name.to_string());
+            }
+        }
+        let executable = task.executable.as_deref()?;
+        let file = executable.file_stem()?.to_str()?;
+        // Hosts the windows of other apps.
+        if file.eq_ignore_ascii_case("ApplicationFrameHost") {
+            return None;
+        }
+        let mut names = self.program_names.borrow_mut();
+        let name = names.entry(executable.to_path_buf()).or_insert_with(|| {
+            // Calls itself Windows Explorer, which nothing else in Windows does any more.
+            if file.eq_ignore_ascii_case("explorer") {
+                "File Explorer".to_string()
+            } else {
+                program_description(executable).unwrap_or_else(|| file.to_string())
+            }
+        });
+        Some(name.clone())
     }
 
     pub(super) fn activate_running_dock_item(&self, index: usize) -> bool {
@@ -170,7 +203,7 @@ impl AppController {
                     task.close();
                 }
             }
-            DockAction::EmptyTrash => {
+            DockAction::EmptyRecycleBin => {
                 // Windows asks for confirmation in its own dialog, which must not block the UI.
                 std::thread::spawn(empty_recycle_bin);
             }
@@ -338,21 +371,3 @@ fn executable_key(path: &Path) -> Option<String> {
     Some(path.file_stem()?.to_str()?.to_lowercase())
 }
 
-fn application_name(task: &WindowTask) -> String {
-    let Some(name) = task
-        .executable
-        .as_deref()
-        .and_then(Path::file_stem)
-        .and_then(|name| name.to_str())
-    else {
-        return task.title.clone();
-    };
-    if name.eq_ignore_ascii_case("taskmgr") {
-        return "Task Manager".into();
-    }
-    let mut chars = name.chars();
-    let Some(first) = chars.next() else {
-        return task.title.clone();
-    };
-    first.to_uppercase().chain(chars).collect()
-}

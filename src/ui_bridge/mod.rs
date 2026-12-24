@@ -66,7 +66,7 @@ mod tests {
             pending_confirm: false,
         };
         let ui_row = launcher_vm::map_row_to_ui(&row, None);
-        assert_eq!(ui_row.category.as_str(), "Kalkulator");
+        assert_eq!(ui_row.category.as_str(), "Calculator");
         assert!(!ui_row.has_icon && !ui_row.glyph.is_empty());
 
         let mut dock = crate::features::config::schema::DockConfig::default();

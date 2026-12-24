@@ -26,14 +26,14 @@ if ($Uninstall) {
     Remove-ItemProperty $runKey -Name Quayra -ErrorAction SilentlyContinue
     Remove-Item $shortcut, $installed -ErrorAction SilentlyContinue
     if ((Test-Path $installDir) -and -not (Get-ChildItem $installDir)) { Remove-Item $installDir }
-    Write-Host "Quayra dihapus. Pengaturan tetap ada di $env:APPDATA\Quayra."
+    Write-Host "Quayra is uninstalled. Your settings are still in $env:APPDATA\Quayra."
     return
 }
 
 Push-Location (Split-Path $PSScriptRoot)
 try {
     cargo build --release
-    if ($LASTEXITCODE -ne 0) { throw 'Build gagal.' }
+    if ($LASTEXITCODE -ne 0) { throw 'The build failed.' }
     $built = Resolve-Path 'target\release\quayra.exe'
 } finally {
     Pop-Location
@@ -49,4 +49,4 @@ $link.WorkingDirectory = $installDir
 $link.Save()
 
 Start-Process $installed
-Write-Host "Quayra terpasang di $installDir dan sudah berjalan."
+Write-Host "Quayra is installed in $installDir and running."

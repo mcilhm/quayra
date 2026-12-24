@@ -33,12 +33,12 @@ fn enable_shutdown_privilege() -> Result<(), String> {
             &mut token,
         )
     }
-    .map_err(|e| format!("Gagal membuka token proses: {e}"))?;
+    .map_err(|e| format!("Could not open the process token: {e}"))?;
     let _guard = HandleGuard(token);
 
     let mut luid = LUID::default();
     unsafe { LookupPrivilegeValueW(PCWSTR::null(), SE_SHUTDOWN_NAME, &mut luid) }
-        .map_err(|e| format!("Gagal mencari privilege shutdown: {e}"))?;
+        .map_err(|e| format!("Could not look up the shutdown privilege: {e}"))?;
 
     let mut tp = TOKEN_PRIVILEGES {
         PrivilegeCount: 1,
@@ -48,20 +48,20 @@ fn enable_shutdown_privilege() -> Result<(), String> {
     tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
 
     unsafe { AdjustTokenPrivileges(token, false, Some(&tp), 0, None, None) }
-        .map_err(|e| format!("Gagal mengaktifkan privilege shutdown: {e}"))
+        .map_err(|e| format!("Could not enable the shutdown privilege: {e}"))
 }
 
 pub fn execute_windows_power(action: PowerAction) -> Result<(), String> {
     match action {
         PowerAction::Lock => {
-            unsafe { LockWorkStation() }.map_err(|e| format!("Gagal mengunci layar: {e}"))
+            unsafe { LockWorkStation() }.map_err(|e| format!("Could not lock the screen: {e}"))
         }
         PowerAction::Sleep => {
             let ok = unsafe { SetSuspendState(false, false, false) };
             if ok.as_bool() {
                 Ok(())
             } else {
-                Err("Gagal mengaktifkan mode Sleep Windows.".to_string())
+                Err("Windows could not go to sleep.".to_string())
             }
         }
         PowerAction::Restart | PowerAction::ShutDown => {
@@ -72,9 +72,9 @@ pub fn execute_windows_power(action: PowerAction) -> Result<(), String> {
                 EWX_POWEROFF | EWX_HYBRID_SHUTDOWN
             };
             unsafe { ExitWindowsEx(how, SHTDN_REASON_MAJOR_OTHER) }
-                .map_err(|e| format!("Windows menolak permintaan ini: {e}"))
+                .map_err(|e| format!("Windows refused this request: {e}"))
         }
         PowerAction::SignOut => unsafe { ExitWindowsEx(EWX_LOGOFF, SHTDN_REASON_MAJOR_OTHER) }
-            .map_err(|e| format!("Gagal keluar dari akun: {e}")),
+            .map_err(|e| format!("Could not sign out: {e}")),
     }
 }

@@ -1,22 +1,22 @@
 //! Month grid and relative times for the notification panel.
 
-pub const WEEKDAYS: [&str; 7] = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
+pub const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const DAYS: [&str; 7] = [
-    "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu",
+    "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
 ];
 const MONTHS: [&str; 12] = [
-    "Januari",
-    "Februari",
-    "Maret",
+    "January",
+    "February",
+    "March",
     "April",
-    "Mei",
-    "Juni",
-    "Juli",
-    "Agustus",
+    "May",
+    "June",
+    "July",
+    "August",
     "September",
-    "Oktober",
+    "October",
     "November",
-    "Desember",
+    "December",
 ];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -72,6 +72,13 @@ impl Date {
         (self.day_number() + 3).rem_euclid(7) as usize
     }
 
+    /// "Thu, 24 Dec"
+    pub fn short_label(self) -> String {
+        let month = &MONTHS[self.month as usize - 1][..3];
+        format!("{}, {} {month}", WEEKDAYS[self.weekday()], self.day)
+    }
+
+    /// "Thursday, 24 December"
     pub fn long_label(self) -> String {
         format!(
             "{}, {} {}",
@@ -110,10 +117,10 @@ pub fn month_grid(year: i32, month: u32) -> Vec<u32> {
 pub fn relative_time(now: i64, then: i64) -> String {
     let minutes = (now - then).max(0) / 60;
     match minutes {
-        0 => "Baru saja".to_string(),
-        1..=59 => format!("{minutes} mnt"),
-        60..=1_439 => format!("{} jam", minutes / 60),
-        _ => format!("{} hari", minutes / 1_440),
+        0 => "Just now".to_string(),
+        1..=59 => format!("{minutes} min"),
+        60..=1_439 => format!("{} h", minutes / 60),
+        _ => format!("{} d", minutes / 1_440),
     }
 }
 
@@ -125,7 +132,8 @@ mod tests {
     fn weekdays_and_month_lengths_match_known_dates() {
         let date = |year, month, day| Date { year, month, day };
         assert_eq!(date(1970, 1, 1).day_number(), 0);
-        assert_eq!(date(2026, 12, 24).long_label(), "Kamis, 24 Desember");
+        assert_eq!(date(2026, 12, 24).long_label(), "Thursday, 24 December");
+        assert_eq!(date(2026, 5, 3).short_label(), "Sun, 3 May");
         assert_eq!(date(2024, 2, 29).weekday(), 3);
 
         for day in [-800_000, -1, 0, 59, 11_016, 20_811] {
@@ -150,9 +158,9 @@ mod tests {
         };
         assert_eq!(shifted_month(december, 1), (2027, 1));
         assert_eq!(shifted_month(december, -12), (2025, 12));
-        assert_eq!(relative_time(1_000, 990), "Baru saja");
-        assert_eq!(relative_time(10_000, 10_000 - 300), "5 mnt");
-        assert_eq!(relative_time(100_000, 100_000 - 7_200), "2 jam");
-        assert_eq!(relative_time(1_000_000, 1_000_000 - 200_000), "2 hari");
+        assert_eq!(relative_time(1_000, 990), "Just now");
+        assert_eq!(relative_time(10_000, 10_000 - 300), "5 min");
+        assert_eq!(relative_time(100_000, 100_000 - 7_200), "2 h");
+        assert_eq!(relative_time(1_000_000, 1_000_000 - 200_000), "2 d");
     }
 }

@@ -99,7 +99,7 @@ impl SearchEngine {
             results.push(MatchCandidate {
                 title: format!("= {}", calc.formatted_result),
                 subtitle: format!(
-                    "{} (Tekan Enter untuk salin ke Clipboard)",
+                    "{} (press Enter to copy)",
                     calc.normalized_expr
                 ),
                 icon_source: None,
@@ -144,8 +144,8 @@ impl SearchEngine {
             self.snippets.push(snippet);
         }
 
-        // Among equal matches the shortest title is the closest one: "Riwayat clipboard"
-        // has to come before "Hapus riwayat clipboard".
+        // Among equal matches the shortest title is the closest one: "Clipboard history"
+        // has to come before "Clear clipboard history".
         scored.sort_by(|a, b| {
             b.0.cmp(&a.0)
                 .then_with(|| a.1.title.len().cmp(&b.1.title.len()))
@@ -296,12 +296,12 @@ fn link_row(link: &QuicklinkConfig, query: &str) -> MatchCandidate {
     } else if query.is_empty() {
         (
             link.name.clone(),
-            format!("Ketik kata kunci setelah '{}'", link.keyword),
+            format!("Type your search after '{}'", link.keyword),
         )
     } else {
         (
             format!("{}: {query}", link.name),
-            "Buka di browser".to_string(),
+            "Open in browser".to_string(),
         )
     };
     MatchCandidate {
@@ -351,7 +351,7 @@ mod tests {
         vec![
             IndexedApp {
                 name: "Visual Studio Code".to_string(),
-                subtitle: "Aplikasi".to_string(),
+                subtitle: "App".to_string(),
                 launch_path: "C:\\Program Files\\Microsoft VS Code\\Code.exe".to_string(),
                 args: String::new(),
                 working_dir: String::new(),
@@ -359,7 +359,7 @@ mod tests {
             },
             IndexedApp {
                 name: "7-Zip File Manager".to_string(),
-                subtitle: "Aplikasi".to_string(),
+                subtitle: "App".to_string(),
                 launch_path: "C:\\Program Files\\7-Zip\\7zFM.exe".to_string(),
                 args: String::new(),
                 working_dir: String::new(),
@@ -380,7 +380,7 @@ mod tests {
     }
 
     #[test]
-    fn fuzzy_search_matches_apps_and_indonesian_or_english_system_keywords() {
+    fn fuzzy_search_matches_apps_and_command_keywords() {
         let mut engine = SearchEngine::new(sample_apps(), 8);
 
         let vsc = engine.query("vsc", 0);
@@ -388,7 +388,7 @@ mod tests {
         assert_eq!(vsc[0].title, "Visual Studio Code");
         assert_eq!(vsc[0].action, CandidateAction::LaunchApp(0));
 
-        let sleep = engine.query("tidur", 0);
+        let sleep = engine.query("suspend", 0);
         assert!(sleep
             .iter()
             .any(|c| c.action == CandidateAction::SystemCommand(SystemCommandId::Sleep)));
@@ -396,9 +396,9 @@ mod tests {
         assert!(!engine
             .query("note", 0)
             .iter()
-            .any(|row| row.title.contains("tengah")));
+            .any(|row| row.title.contains("Center")));
 
-        let lock = engine.query("kunci", 0);
+        let lock = engine.query("lock", 0);
         assert!(lock
             .iter()
             .any(|c| c.action == CandidateAction::SystemCommand(SystemCommandId::LockScreen)));
@@ -428,7 +428,7 @@ mod tests {
             url: "https://yt.test/?q={query}".into(),
         }];
         let link = |query: &str| CandidateAction::OpenLink(format!("https://yt.test/?q={query}"));
-        assert_eq!(engine.query("yt lagu", 0)[0].action, link("lagu"));
+        assert_eq!(engine.query("yt song", 0)[0].action, link("song"));
         let fallback = engine.query("zzqqxxjj", 0);
         assert_eq!(fallback.len(), 1);
         assert_eq!(fallback[0].action, link("zzqqxxjj"));
@@ -439,20 +439,20 @@ mod tests {
     fn snippets_and_clipboard_items_paste_their_full_text() {
         let mut engine = SearchEngine::new(Vec::new(), 8);
         engine.snippets = vec![SnippetConfig {
-            name: "Alamat kantor".into(),
+            name: "Office address".into(),
             keyword: "alamat".into(),
-            text: "Jl. Contoh 1\nJakarta".into(),
+            text: "1 Example Street\nJakarta".into(),
         }];
         let rows = engine.query("alamat", 0);
         assert!(rows
             .iter()
             .any(|row| row.action
-                == CandidateAction::Paste(Clip::Text("Jl. Contoh 1\nJakarta".into()))));
+                == CandidateAction::Paste(Clip::Text("1 Example Street\nJakarta".into()))));
         assert_eq!(engine.snippets.len(), 1);
 
         let mut history = ClipboardHistory::default();
         history.push(Clip::Text("Invoice April".into()), 10);
-        history.push(Clip::Text("nomor resi".into()), 10);
+        history.push(Clip::Text("tracking number".into()), 10);
         assert_eq!(engine.query_clipboard(&history, "").len(), 2);
         let found = engine.query_clipboard(&history, "invoice");
         assert_eq!(
@@ -466,7 +466,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("quayra_search_{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         for i in 0..5 {
-            std::fs::write(root.join(format!("studio catatan {i}.txt")), "").unwrap();
+            std::fs::write(root.join(format!("studio notes {i}.txt")), "").unwrap();
         }
         let mut engine = SearchEngine::new(sample_apps(), 8);
         engine.files = FileIndex::build(std::slice::from_ref(&root));

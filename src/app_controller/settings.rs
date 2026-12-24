@@ -3,7 +3,7 @@ use std::rc::Rc;
 use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, ModelRc, SharedString};
 
-use crate::features::config::schema::{AppConfig, CornerAction, LocationConfig, TaskbarItem};
+use crate::features::config::schema::{AppConfig, CornerAction, LocationConfig, BarItem};
 use crate::features::config::{load_or_init_config_at, save_config_at};
 use crate::features::launcher::LauncherEffect;
 use crate::features::location::CITIES;
@@ -11,58 +11,58 @@ use crate::os::windows::autostart;
 use crate::os::windows::hwnd::extract_hwnd;
 use crate::os::windows::window_ops::{open_task_view, switch_language};
 use crate::os::windows::window_style::{attach_brand_window_icon, use_dark_title_bar};
-use crate::{SettingsItemData, SettingsToggle, SettingsToggleData, TaskbarItemKind, ThemeTokens};
+use crate::{SettingsItemData, SettingsToggle, SettingsToggleData, BarItemKind, ThemeTokens};
 
 use super::AppController;
 
-const ITEMS: [(TaskbarItem, &str); 14] = [
-    (TaskbarItem::System, "Menu sistem"),
-    (TaskbarItem::Foreground, "Nama aplikasi aktif"),
-    (TaskbarItem::Activity, "Musik dan yang akan datang"),
-    (TaskbarItem::Launcher, "Cari"),
-    (TaskbarItem::TaskView, "Tampilan tugas"),
-    (TaskbarItem::Tray, "Ikon tray"),
-    (TaskbarItem::Shelf, "Rak file"),
-    (TaskbarItem::Sensors, "Mikrofon dan kamera dipakai"),
-    (TaskbarItem::Language, "Bahasa keyboard"),
-    (TaskbarItem::Status, "Jaringan, volume, baterai"),
-    (TaskbarItem::Weather, "Cuaca"),
-    (TaskbarItem::Notifications, "Notifikasi"),
-    (TaskbarItem::Settings, "Pengaturan Quayra"),
-    (TaskbarItem::Clock, "Tanggal dan jam"),
+const ITEMS: [(BarItem, &str); 14] = [
+    (BarItem::System, "System menu"),
+    (BarItem::Foreground, "Active app"),
+    (BarItem::Activity, "Now playing and next event"),
+    (BarItem::Launcher, "Search"),
+    (BarItem::TaskView, "Task View"),
+    (BarItem::Tray, "Tray icons"),
+    (BarItem::Shelf, "Shelf"),
+    (BarItem::Sensors, "Microphone and camera in use"),
+    (BarItem::Language, "Keyboard language"),
+    (BarItem::Status, "Network, volume, battery"),
+    (BarItem::Weather, "Weather"),
+    (BarItem::Notifications, "Notifications"),
+    (BarItem::Settings, "Quayra settings"),
+    (BarItem::Clock, "Date and time"),
 ];
 
-fn item_kind(item: TaskbarItem) -> TaskbarItemKind {
+fn item_kind(item: BarItem) -> BarItemKind {
     match item {
-        TaskbarItem::System => TaskbarItemKind::System,
-        TaskbarItem::Foreground => TaskbarItemKind::Foreground,
-        TaskbarItem::Activity => TaskbarItemKind::Activity,
-        TaskbarItem::Shelf => TaskbarItemKind::Shelf,
-        TaskbarItem::Weather => TaskbarItemKind::Weather,
-        TaskbarItem::Launcher => TaskbarItemKind::Launcher,
-        TaskbarItem::TaskView => TaskbarItemKind::TaskView,
-        TaskbarItem::Tray => TaskbarItemKind::Tray,
-        TaskbarItem::Sensors => TaskbarItemKind::Sensors,
-        TaskbarItem::Language => TaskbarItemKind::Language,
-        TaskbarItem::Status => TaskbarItemKind::Status,
-        TaskbarItem::Notifications => TaskbarItemKind::Notifications,
-        TaskbarItem::Settings => TaskbarItemKind::Settings,
-        TaskbarItem::Clock => TaskbarItemKind::Clock,
+        BarItem::System => BarItemKind::System,
+        BarItem::Foreground => BarItemKind::Foreground,
+        BarItem::Activity => BarItemKind::Activity,
+        BarItem::Shelf => BarItemKind::Shelf,
+        BarItem::Weather => BarItemKind::Weather,
+        BarItem::Launcher => BarItemKind::Launcher,
+        BarItem::TaskView => BarItemKind::TaskView,
+        BarItem::Tray => BarItemKind::Tray,
+        BarItem::Sensors => BarItemKind::Sensors,
+        BarItem::Language => BarItemKind::Language,
+        BarItem::Status => BarItemKind::Status,
+        BarItem::Notifications => BarItemKind::Notifications,
+        BarItem::Settings => BarItemKind::Settings,
+        BarItem::Clock => BarItemKind::Clock,
     }
 }
 
 const CORNER_ACTIONS: [(CornerAction, &str); 8] = [
-    (CornerAction::None, "Tidak ada"),
-    (CornerAction::Launcher, "Buka launcher"),
-    (CornerAction::TaskView, "Tampilan tugas"),
-    (CornerAction::ShowDesktop, "Tampilkan desktop"),
-    (CornerAction::Notifications, "Notifikasi"),
-    (CornerAction::Controls, "Kontrol cepat"),
-    (CornerAction::Lock, "Kunci layar"),
-    (CornerAction::Screenshot, "Cuplikan layar"),
+    (CornerAction::None, "None"),
+    (CornerAction::Launcher, "Open launcher"),
+    (CornerAction::TaskView, "Task View"),
+    (CornerAction::ShowDesktop, "Show desktop"),
+    (CornerAction::Notifications, "Notifications"),
+    (CornerAction::Controls, "Quick controls"),
+    (CornerAction::Lock, "Lock"),
+    (CornerAction::Screenshot, "Take a screenshot"),
 ];
 
-const USAGE_PAGE: i32 = 5;
+const SCREEN_TIME_PAGE: i32 = 5;
 
 impl AppController {
     fn wire_extra_settings(self: &Rc<Self>) {
@@ -91,7 +91,7 @@ impl AppController {
             let action = CORNER_ACTIONS.get(action as usize);
             if let (Some(ctrl), Some((action, _))) = (weak.upgrade(), action) {
                 ctrl.update_settings(|config| {
-                    let corners = &mut config.corners;
+                    let corners = &mut config.hot_corners;
                     *match corner {
                         0 => &mut corners.top_left,
                         1 => &mut corners.top_right,
@@ -110,12 +110,12 @@ impl AppController {
         });
         let weak = Rc::downgrade(self);
         window.on_page_opened(move |page| {
-            if let Some(ctrl) = weak.upgrade().filter(|_| page == USAGE_PAGE) {
+            if let Some(ctrl) = weak.upgrade().filter(|_| page == SCREEN_TIME_PAGE) {
                 ctrl.show_screen_time();
             }
         });
         let weak = Rc::downgrade(self);
-        window.on_usage_cleared(move || {
+        window.on_screen_time_cleared(move || {
             if let Some(ctrl) = weak.upgrade() {
                 ctrl.clear_screen_time();
             }
@@ -157,19 +157,19 @@ impl AppController {
             }
         });
         let weak = Rc::downgrade(self);
-        self.taskbar_window.on_action(move |item, center| {
+        self.top_bar_window.on_action(move |item, center| {
             if let Some(ctrl) = weak.upgrade() {
                 match item {
-                    TaskbarItemKind::Launcher => {
+                    BarItemKind::Launcher => {
                         ctrl.close_flyout();
                         ctrl.toggle_launcher();
                     }
-                    TaskbarItemKind::Settings => ctrl.show_settings(),
-                    TaskbarItemKind::TaskView => open_task_view(),
-                    TaskbarItemKind::Language => switch_language(),
-                    TaskbarItemKind::Foreground | TaskbarItemKind::Sensors => {}
+                    BarItemKind::Settings => ctrl.show_settings(),
+                    BarItemKind::TaskView => open_task_view(),
+                    BarItemKind::Language => switch_language(),
+                    BarItemKind::Foreground | BarItemKind::Sensors => {}
                     // Without its own tray, Quayra can only show the one Windows has.
-                    TaskbarItemKind::Tray if ctrl.tray_host.borrow().is_none() => {
+                    BarItemKind::Tray if ctrl.tray_host.borrow().is_none() => {
                         ctrl.toggle_taskbar_peek();
                     }
                     panel => ctrl.toggle_flyout(panel, center),
@@ -192,9 +192,9 @@ impl AppController {
                 };
                 ctrl.update_settings(|config| {
                     let groups = [
-                        &mut config.taskbar.left,
-                        &mut config.taskbar.center,
-                        &mut config.taskbar.right,
+                        &mut config.top_bar.left,
+                        &mut config.top_bar.center,
+                        &mut config.top_bar.right,
                     ];
                     for (index, group) in groups.into_iter().enumerate() {
                         let already_placed = group.contains(&item);
@@ -210,15 +210,15 @@ impl AppController {
 
     pub(super) fn sync_settings_view(&self) {
         let domain = self.domain.borrow();
-        let bar = &domain.config.taskbar;
+        let bar = &domain.config.top_bar;
         let groups = [&bar.left, &bar.center, &bar.right];
-        let model = |items: &[TaskbarItem]| -> ModelRc<TaskbarItemKind> {
+        let model = |items: &[BarItem]| -> ModelRc<BarItemKind> {
             let items: Vec<_> = items.iter().map(|item| item_kind(*item)).collect();
             ModelRc::from(items.as_slice())
         };
-        self.taskbar_window.set_left_items(model(groups[0]));
-        self.taskbar_window.set_center_items(model(groups[1]));
-        self.taskbar_window.set_right_items(model(groups[2]));
+        self.top_bar_window.set_left_items(model(groups[0]));
+        self.top_bar_window.set_center_items(model(groups[1]));
+        self.top_bar_window.set_right_items(model(groups[2]));
 
         let rows: Vec<_> = ITEMS
             .iter()
@@ -271,7 +271,7 @@ impl AppController {
             SettingsToggle::Agenda,
         ]));
         self.settings_window
-            .set_usage_toggles(toggles(&[SettingsToggle::ScreenTime]));
+            .set_screen_time_toggles(toggles(&[SettingsToggle::ScreenTime]));
         let city = &domain.config.location.city;
         let city = CITIES
             .iter()
@@ -279,7 +279,7 @@ impl AppController {
         self.settings_window
             .set_city(city.map_or(-1, |index| index as i32));
         self.settings_window.set_has_feed(self.has_calendar_feed());
-        let corners = &domain.config.corners;
+        let corners = &domain.config.hot_corners;
         let corners = [
             corners.top_left,
             corners.top_right,
@@ -345,7 +345,7 @@ impl AppController {
         match toggle {
             SettingsToggle::Autostart => {
                 let feedback = match autostart::set_enabled(enabled) {
-                    Ok(()) => "Perubahan tersimpan".to_string(),
+                    Ok(()) => "Changes saved".to_string(),
                     Err(error) => error,
                 };
                 self.sync_settings_view();
@@ -387,8 +387,8 @@ impl AppController {
                     domain.config.calendar = outcome.config.calendar;
                     domain.config.location = outcome.config.location;
                     domain.config.screen_time = outcome.config.screen_time;
-                    domain.config.corners = outcome.config.corners;
-                    domain.config.taskbar = outcome.config.taskbar;
+                    domain.config.hot_corners = outcome.config.hot_corners;
+                    domain.config.top_bar = outcome.config.top_bar;
                     domain.config.dock = outcome.config.dock;
                     domain.config.clipboard = outcome.config.clipboard;
                     domain.config.files = outcome.config.files;
@@ -411,11 +411,11 @@ impl AppController {
                 self.sync_windows_key();
                 self.sync_settings_view();
                 self.sync_windows_taskbar();
-                self.update_taskbar_visibility();
+                self.update_top_bar_visibility();
                 self.rebuild_dock();
                 self.watch_foreground();
                 self.settings_window
-                    .set_feedback("Perubahan tersimpan".into());
+                    .set_feedback("Changes saved".into());
             }
             Err(error) => {
                 self.sync_settings_view();
@@ -428,50 +428,50 @@ impl AppController {
 /// Label and explanation.
 fn toggle_text(toggle: SettingsToggle) -> (&'static str, &'static str) {
     match toggle {
-        SettingsToggle::Autostart => ("Jalankan saat Windows menyala", ""),
-        SettingsToggle::DarkMode => ("Mode gelap", ""),
+        SettingsToggle::Autostart => ("Start with Windows", ""),
+        SettingsToggle::DarkMode => ("Dark mode", ""),
         SettingsToggle::ReplaceTaskbar => (
-            "Sembunyikan taskbar Windows",
-            "Taskbar kembali saat Quayra ditutup.",
+            "Hide the Windows taskbar",
+            "It comes back when you quit Quayra.",
         ),
-        SettingsToggle::ShowStart => ("Tampilkan tombol Start di Dock", ""),
+        SettingsToggle::ShowStart => ("Show the Start button in the Dock", ""),
         SettingsToggle::WindowsKey => (
-            "Tombol Windows membuka Quayra",
-            "Start Windows tidak muncul lagi. Kombinasi seperti Win+E tetap berfungsi.",
+            "Open Quayra with the Windows key",
+            "Replaces the Start menu. Shortcuts such as Win+E still work.",
         ),
-        SettingsToggle::TopBar => ("Tampilkan bar atas", ""),
+        SettingsToggle::TopBar => ("Show the top bar", ""),
         SettingsToggle::AutoHide => (
-            "Sembunyikan Dock saat tertutup jendela",
-            "Muncul lagi saat kursor menyentuh tepi bawah layar.",
+            "Hide the Dock when a window covers it",
+            "Move the pointer to the bottom edge to bring it back.",
         ),
-        SettingsToggle::Magnification => ("Perbesar ikon di bawah kursor", ""),
-        SettingsToggle::Previews => ("Pratinjau jendela", ""),
-        SettingsToggle::Indicators => ("Indikator aplikasi terbuka", ""),
-        SettingsToggle::Downloads => ("Tampilkan Downloads", ""),
-        SettingsToggle::RecycleBin => ("Tampilkan Recycle Bin", ""),
+        SettingsToggle::Magnification => ("Enlarge icons under the pointer", ""),
+        SettingsToggle::Previews => ("Show window previews", ""),
+        SettingsToggle::Indicators => ("Mark running apps", ""),
+        SettingsToggle::Downloads => ("Show Downloads", ""),
+        SettingsToggle::RecycleBin => ("Show Recycle Bin", ""),
         SettingsToggle::Clipboard => (
-            "Simpan riwayat clipboard",
-            "Hanya teks, terenkripsi di komputer ini. Teks rahasia dari password manager dilewati.",
+            "Keep clipboard history",
+            "Encrypted on this PC. Skips what password managers mark as secret.",
         ),
         SettingsToggle::PrayerTimes => (
-            "Jadwal sholat",
-            "Dihitung di komputer ini dengan metode Kemenag, tanpa internet.",
+            "Prayer times",
+            "Calculated offline with the Indonesian Kemenag method.",
         ),
         SettingsToggle::Weather => (
-            "Cuaca",
-            "Memakai internet: meminta cuaca ke open-meteo.com dengan lokasi yang dibulatkan.",
+            "Weather",
+            "Uses the internet. Sends a rounded location to open-meteo.com.",
         ),
         SettingsToggle::Agenda => (
             "Agenda",
-            "Memakai internet: membaca kalender dari alamat di bawah.",
+            "Uses the internet. Reads the calendar address below.",
         ),
         SettingsToggle::ScreenTime => (
-            "Catat waktu layar",
-            "Hanya nama aplikasi dan lamanya, di komputer ini, selama 30 hari.",
+            "Record screen time",
+            "App names and durations only, kept on this PC for 30 days.",
         ),
         SettingsToggle::Files => (
-            "Cari file di folder pribadi",
-            "Desktop, Documents, Downloads, Pictures, Music, dan Videos.",
+            "Search personal folders",
+            "Desktop, Documents, Downloads, Pictures, Music, and Videos.",
         ),
     }
 }
@@ -496,8 +496,8 @@ fn config_toggle(config: &mut AppConfig, toggle: SettingsToggle) -> Option<&mut 
         SettingsToggle::ScreenTime => &mut config.screen_time.enabled,
         SettingsToggle::ShowStart => &mut config.dock.show_start,
         SettingsToggle::WindowsKey => &mut config.launcher.windows_key,
-        SettingsToggle::ReplaceTaskbar => &mut config.taskbar.hide_windows_taskbar,
-        SettingsToggle::TopBar => &mut config.taskbar.enabled,
+        SettingsToggle::ReplaceTaskbar => &mut config.top_bar.hide_windows_taskbar,
+        SettingsToggle::TopBar => &mut config.top_bar.enabled,
         SettingsToggle::AutoHide => &mut config.dock.auto_hide,
         SettingsToggle::Magnification => &mut config.dock.magnification,
         SettingsToggle::Previews => &mut config.dock.window_previews,

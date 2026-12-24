@@ -495,7 +495,7 @@ mod tests {
     fn data(hwnd: u32, id: u32, flags: NOTIFY_ICON_DATA_FLAGS) -> IconData {
         let mut data: IconData = unsafe { zeroed() };
         (data.hwnd, data.id, data.flags, data.callback) = (hwnd, id, flags.0, 0x8001);
-        for (unit, target) in "Uji".encode_utf16().zip(&mut data.tip) {
+        for (unit, target) in "Test".encode_utf16().zip(&mut data.tip) {
             *target = unit;
         }
         data
@@ -519,7 +519,7 @@ mod tests {
         assert!(!update_icons(NIM_SETVERSION, &version));
         ICONS.with_borrow(|icons| {
             assert_eq!(icons.len(), 2);
-            assert_eq!((icons[0].tip.as_str(), icons[0].version), ("Uji", 4));
+            assert_eq!((icons[0].tip.as_str(), icons[0].version), ("Test", 4));
         });
         assert!(update_icons(NIM_DELETE, &data(10, 1, NOTIFY_ICON_DATA_FLAGS(0))));
         assert!(!update_icons(NIM_DELETE, &data(10, 1, NOTIFY_ICON_DATA_FLAGS(0))));

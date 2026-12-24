@@ -1,4 +1,5 @@
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -39,7 +40,7 @@ use crate::ui_bridge::launcher_vm::{
 };
 use crate::{
     DockWindow, FlyoutWindow, LauncherRowData, LauncherWindow, PreviewWindow, SettingsWindow,
-    TaskbarWindow, ThemeTokens,
+    TopBarWindow, ThemeTokens,
 };
 
 mod day_info;
@@ -68,7 +69,7 @@ struct RuntimeDomain {
 pub struct AppController {
     domain: RefCell<RuntimeDomain>,
     dock_window: DockWindow,
-    taskbar_window: TaskbarWindow,
+    top_bar_window: TopBarWindow,
     settings_window: SettingsWindow,
     dock_task_groups: RefCell<Vec<Vec<WindowTaskId>>>,
     window_tasks: RefCell<Vec<WindowTask>>,
@@ -78,9 +79,9 @@ pub struct AppController {
     dock_tucked: Cell<bool>,
     dock_bounds: Cell<PhysicalRect>,
     dock_reservation: RefCell<Option<EdgeReservation>>,
-    taskbar_reservation: RefCell<Option<EdgeReservation>>,
+    top_bar_reservation: RefCell<Option<EdgeReservation>>,
     taskbar_peeking: Cell<bool>,
-    taskbar_bounds: Cell<PhysicalRect>,
+    top_bar_bounds: Cell<PhysicalRect>,
     /// Tells a restart of Explorer from messages Quayra sends itself.
     explorer_taskbar: Cell<Option<HWND>>,
     tray_host: RefCell<Option<TrayHost>>,
@@ -98,14 +99,16 @@ pub struct AppController {
     screen_time: ScreenTimeState,
     corner_watches: RefCell<Vec<CornerWatch>>,
     bar_accepts_files: Cell<bool>,
+    /// Names of running programs, which take a file access to find out.
+    program_names: RefCell<HashMap<PathBuf, String>>,
     /// The clipboard entry in the detail view.
     shown_clip: RefCell<Option<Clip>>,
     preview_window: PreviewWindow,
     previews: PreviewState,
     recycle_bin_timer: Timer,
     status_monitor: RefCell<Option<StatusMonitor>>,
-    taskbar_visible: Cell<bool>,
-    taskbar_clock: Timer,
+    top_bar_visible: Cell<bool>,
+    top_bar_clock: Timer,
     launcher_window: LauncherWindow,
     launcher_rows_model: Rc<VecModel<LauncherRowData>>,
     hotkey_guards: RefCell<Vec<HotkeyGuard>>,
@@ -143,7 +146,7 @@ impl AppController {
         let scale = primary_monitor_metrics().scale_factor;
 
         let dock_window = DockWindow::new()?;
-        let taskbar_window = TaskbarWindow::new()?;
+        let top_bar_window = TopBarWindow::new()?;
         let settings_window = SettingsWindow::new()?;
         let preview_window = PreviewWindow::new()?;
         let flyout_window = FlyoutWindow::new()?;
@@ -171,7 +174,7 @@ impl AppController {
                 dock_item_count,
             }),
             dock_window,
-            taskbar_window,
+            top_bar_window,
             settings_window,
             dock_task_groups: RefCell::new(Vec::new()),
             window_tasks: RefCell::new(Vec::new()),
@@ -181,9 +184,9 @@ impl AppController {
             dock_tucked: Cell::new(false),
             dock_bounds: Cell::default(),
             dock_reservation: RefCell::default(),
-            taskbar_reservation: RefCell::default(),
+            top_bar_reservation: RefCell::default(),
             taskbar_peeking: Cell::new(false),
-            taskbar_bounds: Cell::default(),
+            top_bar_bounds: Cell::default(),
             explorer_taskbar: Cell::new(taskbar_host::main_taskbar()),
             tray_host: RefCell::default(),
             windows_key: RefCell::default(),
@@ -197,13 +200,14 @@ impl AppController {
             screen_time: ScreenTimeState::default(),
             corner_watches: RefCell::default(),
             bar_accepts_files: Cell::new(false),
+            program_names: RefCell::default(),
             shown_clip: RefCell::default(),
             preview_window,
             previews: PreviewState::default(),
             recycle_bin_timer: Timer::default(),
             status_monitor: RefCell::default(),
-            taskbar_visible: Cell::new(false),
-            taskbar_clock: Timer::default(),
+            top_bar_visible: Cell::new(false),
+            top_bar_clock: Timer::default(),
             launcher_window,
             launcher_rows_model,
             hotkey_guards: RefCell::default(),
@@ -237,7 +241,7 @@ impl AppController {
         controller.setup_shell_events();
         controller.apply_launcher_config();
         controller.realize_and_position_dock()?;
-        controller.update_taskbar_visibility();
+        controller.update_top_bar_visibility();
         controller.watch_foreground();
         controller.sync_windows_key();
         controller.start_bar_services();
@@ -591,7 +595,7 @@ impl AppController {
                 &self.launcher_window,
                 clip,
                 self.scale.get(),
-                &platform.pictures,
+                &platform.clip_images,
             );
             *self.shown_clip.borrow_mut() = clip.cloned();
         }
@@ -629,7 +633,7 @@ impl AppController {
                     let mut dom = self.domain.borrow_mut();
                     let state = &mut dom.launcher_state;
                     if state.mode() == LauncherMode::Everything && state.banner().is_none() {
-                        state.set_banner(Some("Riwayat clipboard dihapus.".to_string()));
+                        state.set_banner(Some("Clipboard history cleared.".to_string()));
                     }
                 }
                 self.refresh_launcher_view();
@@ -663,7 +667,7 @@ impl AppController {
     fn apply_theme(&self, dark: bool) {
         let themes = [
             self.dock_window.global::<ThemeTokens>(),
-            self.taskbar_window.global::<ThemeTokens>(),
+            self.top_bar_window.global::<ThemeTokens>(),
             self.flyout_window.global::<ThemeTokens>(),
             self.preview_window.global::<ThemeTokens>(),
             self.settings_window.global::<ThemeTokens>(),
@@ -695,7 +699,7 @@ impl AppController {
     fn show_brand_images(&self) {
         let dark = self.domain.borrow().config.general.theme.is_dark();
         let image = |logical| brand_image(dark, logical, self.scale.get());
-        self.taskbar_window.set_brand_icon(image(18.0));
+        self.top_bar_window.set_brand_icon(image(18.0));
         self.launcher_window.set_brand_icon(image(18.0));
         self.settings_window.set_brand_icon(image(28.0));
     }
@@ -736,7 +740,7 @@ impl AppController {
         self.restart_day_info();
         self.sync_windows_taskbar();
         self.update_dock_visibility();
-        self.update_taskbar_visibility();
+        self.update_top_bar_visibility();
         self.watch_foreground();
 
         if let Some(hk_err) = self.rebind_hotkeys() {
@@ -750,7 +754,7 @@ impl AppController {
             self.domain
                 .borrow_mut()
                 .launcher_state
-                .set_banner(Some("Konfigurasi berhasil dimuat ulang.".to_string()));
+                .set_banner(Some("Configuration reloaded.".to_string()));
         }
 
         self.refresh_launcher_view();

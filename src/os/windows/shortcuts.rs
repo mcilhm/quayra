@@ -244,7 +244,7 @@ mod tests {
         let raw = vec![
             IndexedApp {
                 name: "Visual Studio Code".to_string(),
-                subtitle: "Aplikasi".to_string(),
+                subtitle: "App".to_string(),
                 launch_path: "C:\\VSCode\\Code.exe".to_string(),
                 args: String::new(),
                 working_dir: String::new(),
@@ -252,7 +252,7 @@ mod tests {
             },
             IndexedApp {
                 name: "visual studio code".to_string(),
-                subtitle: "Aplikasi".to_string(),
+                subtitle: "App".to_string(),
                 launch_path: "C:\\Program Files\\VSCode\\Code.exe".to_string(),
                 args: String::new(),
                 working_dir: String::new(),
@@ -260,7 +260,7 @@ mod tests {
             },
             IndexedApp {
                 name: "Broken Shortcut".to_string(),
-                subtitle: "Aplikasi".to_string(),
+                subtitle: "App".to_string(),
                 launch_path: "   ".to_string(),
                 args: String::new(),
                 working_dir: String::new(),

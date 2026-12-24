@@ -25,7 +25,7 @@ export struct PrayerData { name: string, time: string, next: bool }
 export struct AgendaData { time: string, title: string }
 
 // A file on the shelf or an application in a Dock folder.
-export struct PlaceData { name: string, icon: image, has-icon: bool, running: bool }
+export struct ShortcutData { name: string, icon: image, has-icon: bool, running: bool }
 
 export struct DeviceData { name: string, battery: string }
 
@@ -63,39 +63,39 @@ component SystemPage inherits VerticalLayout {
     padding: 6px;
     alignment: start;
 
-    MenuRow { glyph: "\u{e946}"; text: "Tentang PC ini"; clicked => { root.chosen(SystemAction.about); } }
-    MenuRow { glyph: "\u{e713}"; text: "Pengaturan Windows"; clicked => { root.chosen(SystemAction.windows-settings); } }
-    MenuRow { glyph: "\u{e771}"; text: "Pengaturan Quayra"; clicked => { root.chosen(SystemAction.quayra-settings); } }
+    MenuRow { glyph: "\u{e946}"; text: "About this PC"; clicked => { root.chosen(SystemAction.about); } }
+    MenuRow { glyph: "\u{e713}"; text: "Windows settings"; clicked => { root.chosen(SystemAction.windows-settings); } }
+    MenuRow { glyph: "\u{e771}"; text: "Quayra settings"; clicked => { root.chosen(SystemAction.quayra-settings); } }
     MenuRow { glyph: "\u{e9d9}"; text: "Task Manager"; clicked => { root.chosen(SystemAction.task-manager); } }
-    MenuRow { glyph: "\u{e90e}"; text: "Tampilkan taskbar Windows"; clicked => { root.chosen(SystemAction.show-taskbar); } }
+    MenuRow { glyph: "\u{e90e}"; text: "Show the Windows taskbar"; clicked => { root.chosen(SystemAction.show-taskbar); } }
     VerticalLayout { padding: 5px; Divider { } }
-    MenuRow { glyph: "\u{e72e}"; text: "Kunci layar"; clicked => { root.chosen(SystemAction.lock); } }
+    MenuRow { glyph: "\u{e72e}"; text: "Lock"; clicked => { root.chosen(SystemAction.lock); } }
     MenuRow {
         glyph: "\u{e708}";
         emphasized: root.pending == SystemAction.sleep;
-        text: self.emphasized ? "Klik lagi untuk tidur" : "Tidur";
+        text: self.emphasized ? "Click again to sleep" : "Sleep";
         clicked => { root.chosen(SystemAction.sleep); }
     }
     MenuRow {
         glyph: "\u{e777}";
         emphasized: root.pending == SystemAction.restart;
-        text: self.emphasized ? "Klik lagi untuk mulai ulang" : "Mulai ulang";
+        text: self.emphasized ? "Click again to restart" : "Restart";
         clicked => { root.chosen(SystemAction.restart); }
     }
     MenuRow {
         glyph: "\u{e7e8}";
         emphasized: root.pending == SystemAction.shut-down;
-        text: self.emphasized ? "Klik lagi untuk mematikan" : "Matikan";
+        text: self.emphasized ? "Click again to shut down" : "Shut down";
         clicked => { root.chosen(SystemAction.shut-down); }
     }
     MenuRow {
         glyph: "\u{f3b1}";
         emphasized: root.pending == SystemAction.sign-out;
-        text: self.emphasized ? "Klik lagi untuk keluar dari akun" : "Keluar dari akun";
+        text: self.emphasized ? "Click again to sign out" : "Sign out";
         clicked => { root.chosen(SystemAction.sign-out); }
     }
     VerticalLayout { padding: 5px; Divider { } }
-    MenuRow { glyph: "\u{e711}"; text: "Tutup Quayra"; clicked => { root.chosen(SystemAction.quit); } }
+    MenuRow { glyph: "\u{e711}"; text: "Quit Quayra"; clicked => { root.chosen(SystemAction.quit); } }
 }
 
 component TrayPage inherits Rectangle {
@@ -110,9 +110,9 @@ component TrayPage inherits Rectangle {
         padding: 16px;
         spacing: 4px;
         alignment: center;
-        Label { text: "Belum ada ikon tray"; font-weight: 600; horizontal-alignment: center; }
+        Label { text: "No tray icons yet"; font-weight: 600; horizontal-alignment: center; }
         Label {
-            text: "Aplikasi yang berjalan di latar belakang muncul di sini.";
+            text: "Apps running in the background appear here.";
             font-size: 12px;
             color: ThemeTokens.text-secondary;
             horizontal-alignment: center;
@@ -157,7 +157,7 @@ component TrayPage inherits Rectangle {
         height: 28px;
         font-size: 12px;
         color: ThemeTokens.text-secondary;
-        text: root.hovered >= 0 ? root.items[root.hovered].tip : root.items.length + " aplikasi di latar belakang";
+        text: root.hovered >= 0 ? root.items[root.hovered].tip : root.items.length + (root.items.length == 1 ? " background app" : " background apps");
     }
 }
 
@@ -243,7 +243,7 @@ component ControlsPage inherits VerticalLayout {
             glyph: "\u{e701}";
             text: "Wi-Fi";
             on: root.quick.wifi;
-            state: self.on ? "Aktif" : "Mati";
+            state: self.on ? "On" : "Off";
             clicked => { root.action(QuickAction.wifi); }
         }
         if root.quick.has-bluetooth : QuickTile {
@@ -251,7 +251,7 @@ component ControlsPage inherits VerticalLayout {
             glyph: "\u{e702}";
             text: "Bluetooth";
             on: root.quick.bluetooth;
-            state: self.on ? "Aktif" : "Mati";
+            state: self.on ? "On" : "Off";
             clicked => { root.action(QuickAction.bluetooth); }
         }
     }
@@ -260,16 +260,16 @@ component ControlsPage inherits VerticalLayout {
         QuickTile {
             width: 154px;
             glyph: "\u{e708}";
-            text: "Mode gelap";
+            text: "Dark mode";
             on: ThemeTokens.dark-mode;
-            state: self.on ? "Aktif" : "Mati";
+            state: self.on ? "On" : "Off";
             clicked => { root.action(QuickAction.dark-mode); }
         }
         QuickTile {
             width: 154px;
             glyph: "\u{e7a8}";
-            text: "Cuplikan";
-            state: "Ambil layar";
+            text: "Screenshot";
+            state: "Select an area";
             clicked => { root.action(QuickAction.screenshot); }
         }
     }
@@ -288,7 +288,7 @@ component ControlsPage inherits VerticalLayout {
                 IconButton {
                     glyph: root.quick.muted ? "\u{e74f}" : root.quick.volume < 34 ? "\u{e993}" : root.quick.volume < 67 ? "\u{e994}" : "\u{e995}";
                     glyph-size: 16px;
-                    label: root.quick.muted ? "Nyalakan suara" : "Bisukan";
+                    label: root.quick.muted ? "Unmute" : "Mute";
                     clicked => { root.action(QuickAction.mute); }
                 }
                 LevelSlider {
@@ -302,7 +302,7 @@ component ControlsPage inherits VerticalLayout {
                 spacing: 8px;
                 Glyph { width: 32px; text: "\u{e706}"; }
                 LevelSlider {
-                    label: "Kecerahan";
+                    label: "Brightness";
                     minimum: 1;
                     value: root.quick.brightness;
                     changed(value) => { root.brightness-changed(value); }
@@ -327,17 +327,17 @@ component ControlsPage inherits VerticalLayout {
                 Label { text: root.quick.media-title; font-weight: 600; }
                 if root.quick.media-artist != "" : Label { text: root.quick.media-artist; font-size: 11.5px; color: ThemeTokens.text-secondary; }
             }
-            VerticalLayout { alignment: center; IconButton { glyph: "\u{e892}"; label: "Sebelumnya"; clicked => { root.action(QuickAction.previous); } } }
+            VerticalLayout { alignment: center; IconButton { glyph: "\u{e892}"; label: "Previous"; clicked => { root.action(QuickAction.previous); } } }
             VerticalLayout {
                 alignment: center;
                 IconButton {
                     glyph: root.quick.media-playing ? "\u{e769}" : "\u{e768}";
-                    label: root.quick.media-playing ? "Jeda" : "Putar";
+                    label: root.quick.media-playing ? "Pause" : "Play";
                     glyph-size: 16px;
                     clicked => { root.action(QuickAction.play-pause); }
                 }
             }
-            VerticalLayout { alignment: center; IconButton { glyph: "\u{e893}"; label: "Berikutnya"; clicked => { root.action(QuickAction.next); } } }
+            VerticalLayout { alignment: center; IconButton { glyph: "\u{e893}"; label: "Next"; clicked => { root.action(QuickAction.next); } } }
         }
     }
     Rectangle {
@@ -351,11 +351,11 @@ component ControlsPage inherits VerticalLayout {
             HorizontalLayout {
                 spacing: 20px;
                 Meter { label: "CPU"; percent: root.system-load.cpu; }
-                Meter { label: "Memori"; percent: root.system-load.memory; }
+                Meter { label: "Memory"; percent: root.system-load.memory; }
             }
             HorizontalLayout {
                 spacing: 6px;
-                Label { text: "Jaringan"; font-size: 12px; color: ThemeTokens.text-secondary; horizontal-stretch: 1; }
+                Label { text: "Network"; font-size: 12px; color: ThemeTokens.text-secondary; horizontal-stretch: 1; }
                 Glyph { text: "\u{e74b}"; font-size: 10px; color: ThemeTokens.text-secondary; }
                 Label { text: root.system-load.received; font-size: 12px; font-weight: 600; }
                 Rectangle { width: 8px; }
@@ -379,8 +379,8 @@ component ControlsPage inherits VerticalLayout {
             Label { text: root.quick.battery; font-size: 12px; }
         }
         Rectangle { horizontal-stretch: 1; }
-        IconButton { glyph: "\u{e713}"; label: "Pengaturan Windows"; clicked => { root.action(QuickAction.settings); } }
-        IconButton { glyph: "\u{e7e8}"; label: "Opsi daya"; clicked => { root.action(QuickAction.power); } }
+        IconButton { glyph: "\u{e713}"; label: "Windows settings"; clicked => { root.action(QuickAction.settings); } }
+        IconButton { glyph: "\u{e7e8}"; label: "Power options"; clicked => { root.action(QuickAction.power); } }
     }
 }
 
@@ -421,8 +421,8 @@ component NotificationsPage inherits VerticalLayout {
         HorizontalLayout {
             height: 32px;
             Label { text: root.month; font-weight: 600; horizontal-stretch: 1; }
-            IconButton { glyph: "\u{e76b}"; glyph-size: 11px; label: "Bulan sebelumnya"; clicked => { root.month-moved(-1); } }
-            IconButton { glyph: "\u{e76c}"; glyph-size: 11px; label: "Bulan berikutnya"; clicked => { root.month-moved(1); } }
+            IconButton { glyph: "\u{e76b}"; glyph-size: 11px; label: "Previous month"; clicked => { root.month-moved(-1); } }
+            IconButton { glyph: "\u{e76c}"; glyph-size: 11px; label: "Next month"; clicked => { root.month-moved(1); } }
         }
         Rectangle {
             height: 24px + 6 * 30px;
@@ -498,7 +498,7 @@ component NotificationsPage inherits VerticalLayout {
             padding-bottom: 12px;
             spacing: 6px;
             Label { text: "Agenda"; font-weight: 600; }
-            if root.agenda.length == 0 : Label { text: "Tidak ada acara sampai besok"; font-size: 12px; color: ThemeTokens.text-secondary; }
+            if root.agenda.length == 0 : Label { text: "No events today or tomorrow"; font-size: 12px; color: ThemeTokens.text-secondary; }
             for event in root.agenda : HorizontalLayout {
                 spacing: 12px;
                 Label { width: 92px; text: event.time; font-size: 12px; color: ThemeTokens.text-secondary; }
@@ -511,7 +511,7 @@ component NotificationsPage inherits VerticalLayout {
         height: 44px;
         padding-left: 16px;
         padding-right: 8px;
-        Label { text: "Notifikasi"; font-weight: 600; horizontal-stretch: 1; }
+        Label { text: "Notifications"; font-weight: 600; horizontal-stretch: 1; }
         if root.items.length > 0 : VerticalLayout {
             alignment: center;
             Rectangle {
@@ -519,11 +519,11 @@ component NotificationsPage inherits VerticalLayout {
                 height: 28px;
                 border-radius: ThemeTokens.radius-control;
                 background: clear.pressed ? ThemeTokens.pressed : clear.has-hover ? ThemeTokens.hover : transparent;
-                clear-label := Label { text: "Hapus semua"; font-size: 12px; }
+                clear-label := Label { text: "Clear all"; font-size: 12px; }
                 clear := TouchArea {
                     mouse-cursor: MouseCursor.pointer;
                     accessible-role: button;
-                    accessible-label: "Hapus semua notifikasi";
+                    accessible-label: "Clear all notifications";
                     accessible-action-default => { root.dismissed-all(); }
                     clicked => { root.dismissed-all(); }
                 }
@@ -537,9 +537,9 @@ component NotificationsPage inherits VerticalLayout {
         padding-bottom: 20px;
         alignment: center;
         spacing: 2px;
-        Label { text: root.readable ? "Tidak ada notifikasi baru" : "Notifikasi tidak bisa dibaca"; horizontal-alignment: center; }
+        Label { text: root.readable ? "No new notifications" : "Quayra can't read notifications"; horizontal-alignment: center; }
         if !root.readable : Label {
-            text: "Izinkan di Pengaturan Windows, Privasi, Notifikasi.";
+            text: "Allow it in Windows settings under Privacy, Notifications.";
             font-size: 12px;
             color: ThemeTokens.text-secondary;
             horizontal-alignment: center;
@@ -595,7 +595,7 @@ component NotificationsPage inherits VerticalLayout {
                             height: 24px;
                             glyph: "\u{e711}";
                             glyph-size: 9px;
-                            label: "Hapus notifikasi " + item.app;
+                            label: "Dismiss " + item.app;
                             clicked => { root.dismissed(index); }
                         }
                     }
@@ -605,9 +605,9 @@ component NotificationsPage inherits VerticalLayout {
     }
 }
 
-component PlacesPage inherits VerticalLayout {
+component ShortcutsPage inherits VerticalLayout {
     in property <string> title;
-    in property <[PlaceData]> items;
+    in property <[ShortcutData]> items;
     in property <string> empty-title;
     in property <string> empty-hint;
     in property <string> remove-label;
@@ -626,7 +626,7 @@ component PlacesPage inherits VerticalLayout {
         Label { text: root.title; font-weight: 600; horizontal-stretch: 1; }
         if root.can-clear && root.items.length > 0 : VerticalLayout {
             alignment: center;
-            IconButton { glyph: "\u{e74d}"; label: "Kosongkan"; clicked => { root.cleared(); } }
+            IconButton { glyph: "\u{e74d}"; label: "Clear shelf"; clicked => { root.cleared(); } }
         }
     }
     if root.items.length == 0 : VerticalLayout {
@@ -681,7 +681,7 @@ export component FlyoutWindow inherits Window {
     no-frame: true;
     background: transparent;
     always-on-top: true;
-    title: "Quayra Panel";
+    title: "Quayra Flyout";
 
     in property <FlyoutPage> page;
     in property <SystemAction> pending-action;
@@ -702,9 +702,9 @@ export component FlyoutWindow inherits Window {
     in property <string> prayer-title;
     in property <[AgendaData]> agenda;
     in property <bool> has-agenda;
-    in property <[PlaceData]> shelf;
+    in property <[ShortcutData]> shelf;
     in property <string> folder-title;
-    in property <[PlaceData]> folder;
+    in property <[ShortcutData]> folder;
     // Space between the bar and the bottom of the screen.
     in property <length> available-height: 800px;
 
@@ -800,13 +800,13 @@ export component FlyoutWindow inherits Window {
             dismissed(index) => { root.notification-dismissed(index); }
             dismissed-all => { root.notifications-cleared(); }
         }
-        shelf-page := PlacesPage {
+        shelf-page := ShortcutsPage {
             visible: root.page == FlyoutPage.shelf;
-            title: "Rak file";
+            title: "Shelf";
             items: root.shelf;
-            empty-title: "Rak masih kosong";
-            empty-hint: "Seret file ke bar atas untuk menaruhnya di sini.";
-            remove-label: "Keluarkan";
+            empty-title: "The shelf is empty";
+            empty-hint: "Drag files onto the top bar to keep them here.";
+            remove-label: "Remove from shelf";
             can-clear: true;
             can-drag: true;
             opened(index) => { root.shelf-opened(index); }
@@ -814,11 +814,11 @@ export component FlyoutWindow inherits Window {
             dragged(index) => { root.shelf-dragged(index); }
             cleared => { root.shelf-cleared(); }
         }
-        folder-page := PlacesPage {
+        folder-page := ShortcutsPage {
             visible: root.page == FlyoutPage.folder;
             title: root.folder-title;
             items: root.folder;
-            remove-label: "Keluarkan dari folder";
+            remove-label: "Remove from folder";
             opened(index) => { root.folder-opened(index); }
             removed(index) => { root.folder-removed(index); }
         }

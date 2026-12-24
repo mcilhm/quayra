@@ -318,26 +318,26 @@ mod tests {
         let text = calendar(&[
             event("DTSTART:20261224T070000Z
             DTEND:20261224T080000Z
-            SUMMARY:Rapat\\, tim
-             kecil"),
+            SUMMARY:Meeting\\, sm
+             all team"),
             event("DTSTART;TZID=Asia/Jakarta:20261224T093000
-            SUMMARY:Kopi
+            SUMMARY:Coffee
             BEGIN:VALARM
-            SUMMARY:Jangan dipakai
+            SUMMARY:Must not be used
             END:VALARM"),
             event("DTSTART;VALUE=DATE:20261225
-            SUMMARY:Libur"),
+            SUMMARY:Day off"),
             event("DTSTART:20261224T100000
             STATUS:CANCELLED
-            SUMMARY:Batal"),
+            SUMMARY:Cancelled"),
         ].concat());
         let found = list(&text, december(24), 2);
         assert_eq!(
             found,
             [
-                (24, "09:30".into(), "Kopi".into()),
-                (24, "14:00".into(), "Rapat, timkecil".into()),
-                (25, "00:00".into(), "Libur".into()),
+                (24, "09:30".into(), "Coffee".into()),
+                (24, "14:00".into(), "Meeting, small team".into()),
+                (25, "00:00".into(), "Day off".into()),
             ]
         );
         assert!(events(&text, december(25), 1, WIB)[0].all_day);

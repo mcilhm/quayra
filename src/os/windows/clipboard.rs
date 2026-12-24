@@ -30,7 +30,7 @@ impl Drop for ClipboardSession {
     }
 }
 
-/// Something that was copied. A picture still has to be encoded, which takes too long for the
+/// Something that was copied. A image still has to be encoded, which takes too long for the
 /// UI thread.
 pub enum Copied {
     Clip(Clip),
@@ -84,7 +84,7 @@ pub fn read_shareable() -> Option<Copied> {
     if let Some(paths) = read_files() {
         return Some(Copied::Clip(Clip::Files(paths)));
     }
-    // Spreadsheets offer their cells as text and as a picture; the text is more useful.
+    // Spreadsheets offer their cells as text and as a image; the text is more useful.
     let text = read_format(CF_UNICODETEXT_ID, |bytes| {
         let text: Vec<u16> = bytes
             .chunks_exact(2)
@@ -169,7 +169,7 @@ pub fn set_files(paths: &[String]) -> Result<(), String> {
 
 pub fn set_png(png: &[u8]) -> Result<(), String> {
     let (rows, width, height) =
-        bitmap_rows(png).ok_or_else(|| "Gambar tidak bisa dibaca.".to_string())?;
+        bitmap_rows(png).ok_or_else(|| "Could not read the image.".to_string())?;
     let header = BITMAPINFOHEADER {
         biSize: size_of::<BITMAPINFOHEADER>() as u32,
         biWidth: width as i32,
@@ -197,17 +197,17 @@ pub fn set_png(png: &[u8]) -> Result<(), String> {
 /// Replaces the clipboard with the same content in one or more formats.
 fn replace(formats: &[(u32, &[u8])]) -> Result<(), String> {
     unsafe { OpenClipboard(HWND::default()) }
-        .map_err(|e| format!("Gagal membuka Clipboard Windows: {e}"))?;
+        .map_err(|e| format!("Could not open the clipboard: {e}"))?;
     let _session = ClipboardSession;
     unsafe { EmptyClipboard() }
-        .map_err(|e| format!("Gagal mengosongkan Clipboard Windows: {e}"))?;
+        .map_err(|e| format!("Could not empty the clipboard: {e}"))?;
 
     for (format, data) in formats {
         let memory = unsafe { GlobalAlloc(GMEM_MOVEABLE, data.len()) }
-            .map_err(|e| format!("Gagal mengalokasikan memori Clipboard: {e}"))?;
+            .map_err(|e| format!("Could not allocate clipboard memory: {e}"))?;
         let locked = unsafe { GlobalLock(memory) };
         let stored = if locked.is_null() {
-            Err("Gagal mengunci memori Clipboard.".to_string())
+            Err("Could not lock clipboard memory.".to_string())
         } else {
             unsafe {
                 std::ptr::copy_nonoverlapping(data.as_ptr(), locked.cast::<u8>(), data.len());
@@ -215,7 +215,7 @@ fn replace(formats: &[(u32, &[u8])]) -> Result<(), String> {
                 // Windows owns the memory once this succeeds.
                 SetClipboardData(*format, HANDLE(memory.0))
                     .map(|_| ())
-                    .map_err(|e| format!("Gagal menyalin ke Clipboard: {e}"))
+                    .map_err(|e| format!("Could not copy to the clipboard: {e}"))
             }
         };
         if let Err(error) = stored {

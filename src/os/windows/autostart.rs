@@ -55,11 +55,11 @@ pub fn set_enabled(enabled: bool) -> Result<(), String> {
     };
     result
         .ok()
-        .map_err(|e| format!("Gagal mengubah pengaturan startup Windows: {e}"))
+        .map_err(|e| format!("Could not change the Windows startup setting: {e}"))
 }
 
 fn command() -> Result<String, String> {
     std::env::current_exe()
         .map(|exe| format!("\"{}\"", exe.display()))
-        .map_err(|e| format!("Lokasi quayra.exe tidak diketahui: {e}"))
+        .map_err(|e| format!("Could not find quayra.exe: {e}"))
 }

@@ -10,7 +10,7 @@ use slint::ModelRc;
 use crate::features::agenda::{events, Event};
 use crate::features::calendar::Date;
 use crate::features::config::replace_file;
-use crate::features::config::schema::TaskbarItem;
+use crate::features::config::schema::BarItem;
 use crate::features::prayer::{clock, next_prayer, prayer_times, Prayer, PrayerTimes};
 use crate::features::weather::{Sky, Weather};
 use crate::os::windows::online;
@@ -63,9 +63,9 @@ fn sky_glyph(weather: &Weather) -> &'static str {
 
 fn left_label(minutes: i32) -> String {
     match (minutes / 60, minutes % 60) {
-        (0, minutes) => format!("{minutes} mnt lagi"),
-        (hours, 0) => format!("{hours} jam lagi"),
-        (hours, minutes) => format!("{hours} jam {minutes} mnt lagi"),
+        (0, minutes) => format!("in {minutes} min"),
+        (hours, 0) => format!("in {hours} h"),
+        (hours, minutes) => format!("in {hours} h {minutes} min"),
     }
 }
 
@@ -89,7 +89,7 @@ impl AppController {
             *self.day.feed_url.borrow_mut() = None;
             *self.day.feed_text.borrow_mut() = None;
             self.refresh_agenda();
-            self.calendar_feed_saved(Ok("Alamat kalender dihapus".to_string()));
+            self.calendar_feed_saved(Ok("Calendar address removed".to_string()));
             return;
         }
         std::thread::spawn(move || {
@@ -101,7 +101,7 @@ impl AppController {
                 let message = result.map(|(url, text)| {
                     *ctrl.day.feed_url.borrow_mut() = Some(url);
                     ctrl.feed_arrived(text);
-                    "Kalender terhubung".to_string()
+                    "Calendar connected".to_string()
                 });
                 ctrl.calendar_feed_saved(message);
             });
@@ -175,8 +175,8 @@ impl AppController {
             ),
             None => Default::default(),
         };
-        self.taskbar_window.set_weather(short.into());
-        self.taskbar_window.set_weather_glyph(glyph.into());
+        self.top_bar_window.set_weather(short.into());
+        self.top_bar_window.set_weather_glyph(glyph.into());
         self.flyout_window.set_weather(long.into());
         self.flyout_window.set_weather_glyph(glyph.into());
     }
@@ -240,17 +240,12 @@ impl AppController {
             .filter(|event| event.end > now || event.start >= now)
             .take(AGENDA_ROWS)
             .map(|event| {
-                let time = if event.all_day {
-                    "seharian".to_string()
-                } else {
-                    clock(event.start.rem_euclid(DAY) as i32)
-                };
-                let label = if event.start >= midnight + DAY {
-                    format!("Besok {time}")
-                } else {
-                    let mut letters = time.chars();
-                    let first = letters.next().map(|c| c.to_uppercase().to_string());
-                    first.unwrap_or_default() + letters.as_str()
+                let time = clock(event.start.rem_euclid(DAY) as i32);
+                let label = match (event.start >= midnight + DAY, event.all_day) {
+                    (false, true) => "All day".to_string(),
+                    (false, false) => time,
+                    (true, true) => "Tomorrow".to_string(),
+                    (true, false) => format!("Tomorrow {time}"),
                 };
                 AgendaData {
                     time: label.into(),
@@ -300,17 +295,17 @@ impl AppController {
                 .chain(event)
                 .filter(|(_, left)| *left <= NOTICE_MINUTES)
                 .min_by_key(|(_, left)| *left)
-                .map(|(name, left)| ("\u{e823}", format!("{name}, {}", left_label(left))))
+                .map(|(name, left)| ("\u{e823}", format!("{name} {}", left_label(left))))
         };
         self.activity_is_media.set(playing.is_some());
         let (glyph, text) = playing.or_else(soon).unwrap_or_default();
-        self.taskbar_window.set_activity_glyph(glyph.into());
-        self.taskbar_window.set_activity(text.into());
+        self.top_bar_window.set_activity_glyph(glyph.into());
+        self.top_bar_window.set_activity(text.into());
     }
 
-    pub(super) fn bar_has(&self, item: TaskbarItem) -> bool {
+    pub(super) fn bar_has(&self, item: BarItem) -> bool {
         let dom = self.domain.borrow();
-        let bar = &dom.config.taskbar;
+        let bar = &dom.config.top_bar;
         let groups = [&bar.left, &bar.center, &bar.right];
         bar.enabled && groups.iter().any(|group| group.contains(&item))
     }

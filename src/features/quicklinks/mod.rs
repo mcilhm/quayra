@@ -55,10 +55,10 @@ mod tests {
     #[test]
     fn keyword_must_be_the_whole_first_word() {
         let link = youtube();
-        assert_eq!(link.argument("yt  lagu baru "), Some("lagu baru"));
+        assert_eq!(link.argument("yt  new song "), Some("new song"));
         assert_eq!(link.argument("YT"), Some(""));
         assert_eq!(link.argument("ytmusic"), None);
-        assert_eq!(link.argument("lagu yt"), None);
+        assert_eq!(link.argument("song yt"), None);
     }
 
     #[test]
@@ -68,9 +68,9 @@ mod tests {
             "https://www.youtube.com/results?search_query=a%26b%3Dc%20%C3%A9%2F%3F"
         );
         let folder = QuicklinkConfig {
-            url: "D:\\Proyek\\{query}".into(),
+            url: "D:\\Projects\\{query}".into(),
             ..youtube()
         };
-        assert_eq!(folder.target("Situs Baru"), "D:\\Proyek\\Situs Baru");
+        assert_eq!(folder.target("New Site"), "D:\\Projects\\New Site");
     }
 }

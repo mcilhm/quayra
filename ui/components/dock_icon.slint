@@ -1,7 +1,7 @@
 import { ThemeTokens } from "../theme/tokens.slint";
 
-export enum DockAction { open-new, toggle-pin, ungroup, close-windows, empty-trash, open-settings, hide-start, quit }
-export enum DockItemKind { app, group, start, folder, trash, launcher }
+export enum DockAction { open-new, toggle-pin, ungroup, close-windows, empty-recycle-bin, open-settings, hide-start, quit }
+export enum DockItemKind { app, folder, start, downloads, recycle-bin, launcher }
 
 export component DockIcon inherits Rectangle {
     in property <string> label;
@@ -178,47 +178,47 @@ export component DockIcon inherits Rectangle {
             }
             if root.windows.length > 0 : MenuSeparator { }
             if root.kind == DockItemKind.app : MenuItem {
-                title: root.windows.length > 0 ? "Buka jendela baru" : "Buka";
+                title: root.windows.length > 0 ? "Open new window" : "Open";
                 activated => { root.action(DockAction.open-new); }
             }
-            if root.kind == DockItemKind.group : MenuItem {
-                title: "Buka folder";
+            if root.kind == DockItemKind.folder : MenuItem {
+                title: "Open folder";
                 activated => { root.activated(); }
             }
-            if root.kind == DockItemKind.group : MenuItem {
-                title: "Bongkar folder";
+            if root.kind == DockItemKind.folder : MenuItem {
+                title: "Ungroup";
                 activated => { root.action(DockAction.ungroup); }
             }
             if root.kind == DockItemKind.app : MenuItem {
-                title: root.pinned ? "Lepas pin dari Dock" : "Pin ke Dock";
+                title: root.pinned ? "Unpin from Dock" : "Pin to Dock";
                 activated => { root.action(DockAction.toggle-pin); }
             }
             if root.windows.length > 0 : MenuItem {
-                title: root.windows.length > 1 ? "Tutup semua jendela" : "Tutup jendela";
+                title: root.windows.length > 1 ? "Close all windows" : "Close window";
                 activated => { root.action(DockAction.close-windows); }
             }
             if root.kind == DockItemKind.start : MenuItem {
-                title: "Buka Start";
+                title: "Open Start";
                 activated => { root.activated(); }
             }
             if root.kind == DockItemKind.start : MenuItem {
-                title: "Hilangkan tombol Start";
+                title: "Hide the Start button";
                 activated => { root.action(DockAction.hide-start); }
             }
-            if root.kind == DockItemKind.folder || root.kind == DockItemKind.trash : MenuItem {
-                title: "Buka";
+            if root.kind == DockItemKind.downloads || root.kind == DockItemKind.recycle-bin : MenuItem {
+                title: "Open";
                 activated => { root.activated(); }
             }
-            if root.kind == DockItemKind.trash : MenuItem {
-                title: "Kosongkan Recycle Bin";
-                activated => { root.action(DockAction.empty-trash); }
+            if root.kind == DockItemKind.recycle-bin : MenuItem {
+                title: "Empty Recycle Bin";
+                activated => { root.action(DockAction.empty-recycle-bin); }
             }
             if root.kind == DockItemKind.launcher : MenuItem {
-                title: "Pengaturan Quayra";
+                title: "Quayra settings";
                 activated => { root.action(DockAction.open-settings); }
             }
             if root.kind == DockItemKind.launcher : MenuItem {
-                title: "Keluar dari Quayra";
+                title: "Quit Quayra";
                 activated => { root.action(DockAction.quit); }
             }
         }

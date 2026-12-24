@@ -88,7 +88,7 @@ fn parse_key_code(token: &str) -> Option<Code> {
 pub fn parse_hotkey_str(spec: &str) -> Result<HotKey, String> {
     let trimmed = spec.trim();
     if trimmed.is_empty() {
-        return Err("Konfigurasi hotkey kosong.".to_string());
+        return Err("The shortcut is empty.".to_string());
     }
 
     let mut modifiers = Modifiers::empty();
@@ -97,7 +97,7 @@ pub fn parse_hotkey_str(spec: &str) -> Result<HotKey, String> {
     for raw_part in trimmed.split('+') {
         let part = raw_part.trim();
         if part.is_empty() {
-            return Err(format!("Format hotkey tidak valid: '{spec}'"));
+            return Err(format!("This is not a valid shortcut: '{spec}'"));
         }
         match part.to_ascii_lowercase().as_str() {
             "alt" => modifiers |= Modifiers::ALT,
@@ -106,10 +106,10 @@ pub fn parse_hotkey_str(spec: &str) -> Result<HotKey, String> {
             "win" | "super" | "meta" | "cmd" => modifiers |= Modifiers::META,
             _ => {
                 let Some(code) = parse_key_code(part) else {
-                    return Err(format!("Tombol hotkey tidak dikenali: '{part}'"));
+                    return Err(format!("Unknown key in shortcut: '{part}'"));
                 };
                 if main_code.is_some() {
-                    return Err(format!("Hotkey memiliki lebih dari satu tombol utama: '{spec}'"));
+                    return Err(format!("The shortcut has more than one main key: '{spec}'"));
                 }
                 main_code = Some(code);
             }
@@ -117,7 +117,7 @@ pub fn parse_hotkey_str(spec: &str) -> Result<HotKey, String> {
     }
 
     let Some(code) = main_code else {
-        return Err(format!("Hotkey tidak memiliki tombol utama: '{spec}'"));
+        return Err(format!("The shortcut has no main key: '{spec}'"));
     };
 
     let mods = if modifiers.is_empty() {
@@ -150,10 +150,10 @@ where
     });
 
     let manager = GlobalHotKeyManager::new()
-        .map_err(|e| format!("Gagal menginisialisasi GlobalHotKeyManager: {e}"))?;
+        .map_err(|e| format!("Could not set up global shortcuts: {e}"))?;
     manager.register(hotkey).map_err(|_| {
         format!(
-            "Shortcut '{spec}' sedang dipakai aplikasi lain. Ubah di config.toml, lalu jalankan perintah Muat ulang konfigurasi."
+            "Another app already uses {spec}. Change it in config.toml, then run Reload configuration."
         )
     })?;
 

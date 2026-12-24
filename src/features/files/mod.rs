@@ -128,24 +128,24 @@ mod tests {
     fn indexes_nested_files_once_and_skips_dependency_and_dot_folders() {
         let root = std::env::temp_dir().join(format!("quayra_files_{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        for folder in ["proyek/src", "proyek/node_modules/paket", ".git"] {
+        for folder in ["project/src", "project/node_modules/paket", ".git"] {
             fs::create_dir_all(root.join(folder)).unwrap();
         }
         for file in [
-            "laporan.pdf",
-            "proyek/src/main.rs",
-            "proyek/node_modules/paket/index.js",
+            "report.pdf",
+            "project/src/main.rs",
+            "project/node_modules/paket/index.js",
             ".git/config",
         ] {
             fs::write(root.join(file), "").unwrap();
         }
 
-        let index = FileIndex::build(&[root.clone(), root.join("proyek"), root.clone()]);
+        let index = FileIndex::build(&[root.clone(), root.join("project"), root.clone()]);
         let mut names: Vec<_> = index.iter().map(|file| file.name).collect();
         names.sort_unstable();
-        assert_eq!(names, ["laporan.pdf", "main.rs", "proyek", "src"]);
+        assert_eq!(names, ["main.rs", "project", "report.pdf", "src"]);
         let main = index.iter().find(|file| file.name == "main.rs").unwrap();
-        assert_eq!(Path::new(&main.path()), root.join("proyek/src/main.rs"));
+        assert_eq!(Path::new(&main.path()), root.join("project/src/main.rs"));
 
         fs::remove_dir_all(&root).unwrap();
     }

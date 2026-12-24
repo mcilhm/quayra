@@ -168,7 +168,7 @@ export component DockWindow inherits Window {
                     zoom: root.zoom;
                     shift: root.drag-shift(idx);
                     activated => {
-                        if item.kind == DockItemKind.group { root.folder-opened(idx, self.absolute-position.x + self.width / 2); }
+                        if item.kind == DockItemKind.folder { root.folder-opened(idx, self.absolute-position.x + self.width / 2); }
                         else { root.pin-activated(idx); }
                     }
                     window-activated(window-index) => { root.window-activated(idx, window-index); }

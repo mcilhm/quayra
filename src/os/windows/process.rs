@@ -127,7 +127,7 @@ pub fn check_executable_exists(target: &str) -> bool {
 pub fn shell_execute_detached(target: &str, args: &str, working_dir: &str) -> Result<(), String> {
     let expanded_target = expand_windows_env(target.trim().trim_matches('"'));
     if expanded_target.is_empty() {
-        return Err("Target peluncuran kosong.".to_string());
+        return Err("There is nothing to open: the target is empty.".to_string());
     }
 
     let file_w: Vec<u16> = expanded_target
@@ -175,7 +175,7 @@ pub fn shell_execute_detached(target: &str, args: &str, working_dir: &str) -> Re
     };
 
     unsafe { ShellExecuteExW(&mut sei) }
-        .map_err(|e| format!("Gagal menjalankan '{expanded_target}': {e}"))
+        .map_err(|e| format!("Could not open '{expanded_target}': {e}"))
 }
 
 #[cfg(test)]

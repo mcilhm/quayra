@@ -5,7 +5,7 @@ use crate::features::launcher::{LauncherMode, LauncherRow, LauncherState, RowCat
 use crate::features::system_commands::SystemCommandId;
 use crate::os::traits::{PlatformServices, WindowPlacement};
 use crate::os::windows::images::preview;
-use crate::os::windows::pictures::PictureStore;
+use crate::os::windows::clip_images::ClipImageStore;
 use crate::ui_bridge::{physical_size, rgba_icon_to_slint_image};
 use crate::{KeyHint, LauncherRowData, LauncherWindow};
 
@@ -16,13 +16,13 @@ const ICON_SIZE: f64 = 28.0;
 
 fn category_label(category: RowCategory) -> &'static str {
     match category {
-        RowCategory::Calculator => "Kalkulator",
-        RowCategory::System => "Perintah",
-        RowCategory::App => "Aplikasi",
+        RowCategory::Calculator => "Calculator",
+        RowCategory::System => "Command",
+        RowCategory::App => "App",
         RowCategory::File => "File",
         RowCategory::Link => "Web",
-        RowCategory::Text => "Teks",
-        RowCategory::Image => "Gambar",
+        RowCategory::Text => "Text",
+        RowCategory::Image => "Image",
     }
 }
 
@@ -109,39 +109,39 @@ pub fn sync_launcher_mode(launcher_win: &LauncherWindow, state: &LauncherState) 
         LauncherMode::Everything => (
             "Quayra",
             "\u{e721}",
-            "Cari aplikasi, file, atau perintah",
-            hints(&[("Jalankan", "Enter"), ("Tutup", "Esc")]),
-            "Tidak ada yang cocok",
-            "Coba kata lain, atau hitungan seperti 125 * 48",
+            "Search apps, files, or commands",
+            hints(&[("Run", "Enter"), ("Close", "Esc")]),
+            "No results",
+            "Try another word, or a calculation such as 125 * 48",
         ),
         LauncherMode::Clipboard => (
-            "Riwayat clipboard",
+            "Clipboard history",
             "\u{e77f}",
-            "Cari teks, gambar, atau file yang pernah disalin",
+            "Search copied text, images, or files",
             hints(&[
-                ("Tempel", "Enter"),
-                ("Salin", "Ctrl Enter"),
-                ("Hapus", "Ctrl Del"),
-                ("Kembali", "Esc"),
+                ("Paste", "Enter"),
+                ("Copy", "Ctrl Enter"),
+                ("Delete", "Ctrl Del"),
+                ("Back", "Esc"),
             ]),
-            "Belum ada isi",
-            "Yang Anda salin akan muncul di sini",
+            "Nothing copied yet",
+            "Things you copy appear here",
         ),
         LauncherMode::Files => (
-            "Cari file",
+            "Search files",
             "\u{e8b7}",
-            "Cari file atau folder",
+            "Search files or folders",
             hints(&[
-                ("Buka", "Enter"),
-                ("Tampilkan di folder", "Ctrl Enter"),
-                ("Kembali", "Esc"),
+                ("Open", "Enter"),
+                ("Show in folder", "Ctrl Enter"),
+                ("Back", "Esc"),
             ]),
             if state.query().is_empty() {
-                "Ketik nama file atau folder"
+                "Type a file or folder name"
             } else {
-                "File tidak ditemukan"
+                "No files found"
             },
-            "Folder lain bisa ditambahkan di bagian [files] pada config.toml",
+            "Add more folders under [files] in config.toml",
         ),
     };
     launcher_win.set_mode_name(name.into());
@@ -163,15 +163,15 @@ pub fn sync_clip_detail(
     launcher_win: &LauncherWindow,
     clip: Option<&Clip>,
     scale: f64,
-    pictures: &PictureStore,
+    images: &ClipImageStore,
 ) {
     launcher_win.set_has_detail(clip.is_some());
-    let mut picture = Image::default();
+    let mut shown_image = Image::default();
     let text = match clip {
         Some(Clip::Text(text)) => text.chars().take(DETAIL_CHARACTERS).collect(),
         Some(Clip::Files(paths)) => paths.join("\n"),
         Some(Clip::Image(image)) => {
-            let shown = pictures.load(&image.id).and_then(|png| {
+            let shown = images.load(&image.id).and_then(|png| {
                 preview(
                     &png,
                     physical_size(DETAIL_SIZE.0, scale),
@@ -180,16 +180,16 @@ pub fn sync_clip_detail(
             });
             match shown {
                 Some(shown) => {
-                    picture = rgba_icon_to_slint_image(&shown);
+                    shown_image = rgba_icon_to_slint_image(&shown);
                     String::new()
                 }
-                None => "Gambar ini sudah tidak tersimpan.".to_string(),
+                None => "This image is no longer saved.".to_string(),
             }
         }
         None => String::new(),
     };
     launcher_win.set_detail_text(text.into());
-    launcher_win.set_detail_image(picture);
+    launcher_win.set_detail_image(shown_image);
     launcher_win.set_detail_info(
         clip.map(|clip| match clip {
             Clip::Image(_) => clip.title(),

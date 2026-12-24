@@ -1,16 +1,17 @@
 use std::ffi::OsString;
 use std::mem::size_of;
 use std::os::windows::ffi::OsStringExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use windows::core::PWSTR;
+use windows::core::{HSTRING, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
 };
-use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
+use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_FileDescription};
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount};
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -18,6 +19,7 @@ use windows::Win32::System::Threading::{
 use windows::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
+use windows::Win32::UI::Shell::{IShellItem2, SHCreateItemFromParsingName};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetForegroundWindow, GetShellWindow, GetWindow, GetWindowLongPtrW,
     GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
@@ -153,6 +155,20 @@ impl WindowTaskId {
     }
 }
 
+/// The name a program gives itself, as Task Manager shows it.
+pub fn program_description(executable: &Path) -> Option<String> {
+    let path = HSTRING::from(executable.as_os_str());
+    let name = unsafe {
+        let item: IShellItem2 = SHCreateItemFromParsingName(&path, None).ok()?;
+        let text = item.GetString(&PKEY_FileDescription).ok()?;
+        let name = text.to_string();
+        CoTaskMemFree(Some(text.0.cast()));
+        name.ok()?
+    };
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
 /// File name of the program that owns `hwnd`, without its extension.
 pub(super) fn program_name(hwnd: HWND) -> Option<String> {
     let owner = WindowTaskId {
@@ -274,14 +290,12 @@ pub fn idle_time() -> Duration {
 pub fn clock_until_next_minute() -> (String, Duration) {
     let now = unsafe { GetLocalTime() };
     let elapsed_ms = u64::from(now.wSecond) * 1_000 + u64::from(now.wMilliseconds);
-    let day = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"][now.wDayOfWeek as usize];
-    let month = [
-        "Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des",
-    ][now.wMonth as usize - 1];
     (
         format!(
-            "{day}, {} {month}  {:02}:{:02}",
-            now.wDay, now.wHour, now.wMinute
+            "{}  {:02}:{:02}",
+            today().short_label(),
+            now.wHour,
+            now.wMinute
         ),
         Duration::from_millis(60_000 - elapsed_ms),
     )

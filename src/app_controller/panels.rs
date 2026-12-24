@@ -31,7 +31,7 @@ use crate::ui_bridge::dock_vm::{
 };
 use crate::ui_bridge::status_vm::{battery_label, status_icons};
 
-use crate::{TaskbarItemKind, ThemeTokens};
+use crate::{BarItemKind, ThemeTokens};
 
 use super::{on_ui_thread, position_passive_window, AppController};
 
@@ -91,7 +91,7 @@ impl AppController {
     }
 
     fn replaces_taskbar(&self) -> bool {
-        self.domain.borrow().config.taskbar.hide_windows_taskbar
+        self.domain.borrow().config.top_bar.hide_windows_taskbar
     }
 
     pub(super) fn sync_windows_taskbar(&self) {
@@ -115,7 +115,7 @@ impl AppController {
         match tray_host.as_ref() {
             Some(host) => host.raise(),
             None => {
-                *tray_host = TrayHost::start(self.taskbar_bounds.get());
+                *tray_host = TrayHost::start(self.top_bar_bounds.get());
                 Timer::single_shot(TRAY_REQUEST_DELAY, || {
                     on_ui_thread(|ctrl| {
                         if let Some(host) = ctrl.tray_host.borrow().as_ref() {
@@ -130,9 +130,9 @@ impl AppController {
     /// Blurs and rounds the panels that exist by now. Repeated after a change of theme.
     pub(super) fn style_panels(&self) {
         let dark = self.domain.borrow().config.general.theme.is_dark();
-        if let Some(hwnd) = extract_hwnd(self.taskbar_window.window()) {
+        if let Some(hwnd) = extract_hwnd(self.top_bar_window.window()) {
             apply_dock_window_style(hwnd);
-            self.taskbar_window
+            self.top_bar_window
                 .global::<ThemeTokens>()
                 .set_acrylic(apply_acrylic(hwnd, dark));
         }
@@ -210,7 +210,7 @@ impl AppController {
         let (area, width, height) = {
             let dom = self.domain.borrow();
             let dock = &dom.config.dock;
-            let replace = dom.config.taskbar.hide_windows_taskbar;
+            let replace = dom.config.top_bar.hide_windows_taskbar;
             let hwnd = extract_hwnd(self.dock_window.window());
             let mut reservation = self.dock_reservation.borrow_mut();
             let area = match hwnd {
@@ -352,15 +352,15 @@ impl AppController {
         self.update_dock_tuck();
     }
 
-    fn reposition_taskbar(&self) {
-        let margin = self.domain.borrow().config.taskbar.margin_top_px;
+    fn reposition_top_bar(&self) {
+        let margin = self.domain.borrow().config.top_bar.margin_top_px;
         let metrics = primary_monitor_metrics();
         let scale = metrics.scale_factor;
         let px = |logical: u32| (f64::from(logical) * scale).round() as i32;
         let thickness = px(margin + TOP_BAR_HEIGHT);
-        let strip = match extract_hwnd(self.taskbar_window.window()) {
+        let strip = match extract_hwnd(self.top_bar_window.window()) {
             Some(hwnd) => self
-                .taskbar_reservation
+                .top_bar_reservation
                 .borrow_mut()
                 .get_or_insert_with(|| EdgeReservation::new(hwnd, ScreenEdge::Top))
                 .reserve(metrics.monitor_rect, thickness),
@@ -369,74 +369,74 @@ impl AppController {
                 ..metrics.monitor_rect
             },
         };
-        self.taskbar_window
+        self.top_bar_window
             .set_panel_width((f64::from(strip.width) / scale) as f32);
         let bounds = PhysicalRect {
             y: strip.y + px(margin),
             height: px(TOP_BAR_HEIGHT),
             ..strip
         };
-        self.taskbar_bounds.set(bounds);
-        position_passive_window(self.taskbar_window.window(), bounds);
+        self.top_bar_bounds.set(bounds);
+        position_passive_window(self.top_bar_window.window(), bounds);
         if let Some(host) = self.tray_host.borrow().as_ref() {
             host.place(bounds);
         }
     }
 
-    pub(super) fn update_taskbar_visibility(self: &Rc<Self>) {
+    pub(super) fn update_top_bar_visibility(self: &Rc<Self>) {
         let (enabled, hide_on_fullscreen) = {
             let domain = self.domain.borrow();
             (
-                domain.config.taskbar.enabled,
+                domain.config.top_bar.enabled,
                 domain.config.dock.hide_on_fullscreen,
             )
         };
         if !enabled {
-            *self.taskbar_reservation.borrow_mut() = None;
+            *self.top_bar_reservation.borrow_mut() = None;
         }
         if !enabled || (hide_on_fullscreen && self.fullscreen_active.get()) {
-            if self.taskbar_visible.replace(false) {
-                self.taskbar_clock.stop();
+            if self.top_bar_visible.replace(false) {
+                self.top_bar_clock.stop();
                 *self.status_monitor.borrow_mut() = None;
-                let _ = self.taskbar_window.hide();
+                let _ = self.top_bar_window.hide();
             }
             return;
         }
 
-        self.reposition_taskbar();
-        if !self.taskbar_visible.get() && self.taskbar_window.show().is_ok() {
-            self.taskbar_visible.set(true);
+        self.reposition_top_bar();
+        if !self.top_bar_visible.get() && self.top_bar_window.show().is_ok() {
+            self.top_bar_visible.set(true);
             *self.status_monitor.borrow_mut() = Some(StatusMonitor::start(|| {
                 on_ui_thread(|ctrl| ctrl.refresh_status());
             }));
             let weak = Rc::downgrade(self);
             let _ = slint::spawn_local(async move {
                 if let Some(ctrl) = weak.upgrade() {
-                    let window = ctrl.taskbar_window.window();
-                    if window.winit_window().await.is_ok() && ctrl.taskbar_visible.get() {
+                    let window = ctrl.top_bar_window.window();
+                    if window.winit_window().await.is_ok() && ctrl.top_bar_visible.get() {
                         ctrl.style_panels();
-                        ctrl.reposition_taskbar();
+                        ctrl.reposition_top_bar();
                         ctrl.accept_files_on_bar();
                     }
                 }
             });
-            self.refresh_taskbar_clock();
+            self.refresh_top_bar_clock();
         }
     }
 
-    fn refresh_taskbar_clock(self: &Rc<Self>) {
+    fn refresh_top_bar_clock(self: &Rc<Self>) {
         let (time, until_next_minute) = clock_until_next_minute();
-        self.taskbar_window.set_clock(time.into());
+        self.top_bar_window.set_clock(time.into());
         if let Some(monitor) = self.status_monitor.borrow_mut().as_mut() {
             monitor.refresh_audio_device();
         }
         self.refresh_status();
         self.refresh_day_info();
         let weak = Rc::downgrade(self);
-        self.taskbar_clock
+        self.top_bar_clock
             .start(TimerMode::SingleShot, until_next_minute, move || {
-                if let Some(ctrl) = weak.upgrade().filter(|ctrl| ctrl.taskbar_visible.get()) {
-                    ctrl.refresh_taskbar_clock();
+                if let Some(ctrl) = weak.upgrade().filter(|ctrl| ctrl.top_bar_visible.get()) {
+                    ctrl.refresh_top_bar_clock();
                 }
             });
     }
@@ -444,9 +444,9 @@ impl AppController {
     fn refresh_status(&self) {
         if let Some(monitor) = self.status_monitor.borrow_mut().as_mut() {
             let status = monitor.read();
-            self.taskbar_window
+            self.top_bar_window
                 .set_status_icons(status_icons(&status).into());
-            self.taskbar_window
+            self.top_bar_window
                 .set_battery(battery_label(&status).into());
         }
         self.show_quick_state();
@@ -457,7 +457,7 @@ impl AppController {
         if self.bar_accepts_files.replace(true) {
             return;
         }
-        self.taskbar_window
+        self.top_bar_window
             .window()
             .on_winit_window_event(|_, event| {
                 use winit::event::WindowEvent::{DroppedFile, HoveredFile, HoveredFileCancelled};
@@ -468,7 +468,7 @@ impl AppController {
                     _ => return EventResult::Propagate,
                 };
                 on_ui_thread(move |ctrl| {
-                    ctrl.taskbar_window.set_drop_target(dropped.is_none());
+                    ctrl.top_bar_window.set_drop_target(dropped.is_none());
                     if let Some(path) = dropped.flatten() {
                         ctrl.put_on_shelf(path);
                     }
@@ -493,7 +493,7 @@ impl AppController {
     }
 
     fn corner_action(&self, corner: Corner) -> CornerAction {
-        let corners = &self.domain.borrow().config.corners;
+        let corners = &self.domain.borrow().config.hot_corners;
         match corner {
             Corner::TopLeft => corners.top_left,
             Corner::TopRight => corners.top_right,
@@ -508,8 +508,8 @@ impl AppController {
             CornerAction::Launcher => self.toggle_launcher(),
             CornerAction::TaskView => open_task_view(),
             CornerAction::ShowDesktop => show_desktop(),
-            CornerAction::Notifications => self.open_page_of(TaskbarItemKind::Notifications),
-            CornerAction::Controls => self.open_page_of(TaskbarItemKind::Status),
+            CornerAction::Notifications => self.open_page_of(BarItemKind::Notifications),
+            CornerAction::Controls => self.open_page_of(BarItemKind::Status),
             CornerAction::Lock => {
                 let result = self
                     .domain
@@ -537,11 +537,11 @@ impl AppController {
                 self.fullscreen_active.set(is_full);
                 self.sync_corners();
                 self.update_dock_visibility();
-                self.update_taskbar_visibility();
+                self.update_top_bar_visibility();
             }
             ShellEvent::ActivateLauncherIpc => self.show_launcher(),
             ShellEvent::WorkAreaChanged => {
-                for reservation in [&self.dock_reservation, &self.taskbar_reservation] {
+                for reservation in [&self.dock_reservation, &self.top_bar_reservation] {
                     if let Some(reservation) = reservation.borrow().as_ref() {
                         reservation.refresh();
                     }
@@ -553,8 +553,8 @@ impl AppController {
                     self.rebuild_dock();
                 }
                 self.reposition_dock();
-                if self.taskbar_visible.get() {
-                    self.reposition_taskbar();
+                if self.top_bar_visible.get() {
+                    self.reposition_top_bar();
                 }
                 self.sync_corners();
             }
@@ -579,13 +579,13 @@ impl AppController {
                     return;
                 }
                 *self.dock_reservation.borrow_mut() = None;
-                *self.taskbar_reservation.borrow_mut() = None;
+                *self.top_bar_reservation.borrow_mut() = None;
                 if let Some(receiver) = self.shell_receiver.borrow().as_ref() {
                     receiver.register_appbar();
                 }
                 self.sync_windows_taskbar();
                 self.reposition_dock();
-                self.update_taskbar_visibility();
+                self.update_top_bar_visibility();
                 if let Some(host) = self.tray_host.borrow().as_ref() {
                     host.request_icons();
                 }

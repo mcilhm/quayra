@@ -8,7 +8,7 @@ use crate::features::system_commands::SystemCommandId;
 use crate::features::usage::UsageStats;
 use crate::os::traits::{IndexedApp, PlatformServices, PowerAction, WindowPlacement};
 
-const CONFIRM_PROMPT: &str = "Tekan Enter sekali lagi untuk konfirmasi (Esc untuk batal)";
+const CONFIRM_PROMPT: &str = "Press Enter again to confirm, or Esc to cancel";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowCategory {
@@ -342,7 +342,7 @@ impl LauncherState {
                     Some(app) => {
                         platform.launch_target(&app.launch_path, &app.args, &app.working_dir)
                     }
-                    None => Err("Entri aplikasi tidak lagi tersedia.".to_string()),
+                    None => Err("This app is no longer available.".to_string()),
                 };
                 self.finish(result, LauncherEffect::HideWindow)
             }
@@ -485,7 +485,7 @@ mod tests {
             _working_dir: &str,
         ) -> Result<(), String> {
             if self.fail_launch {
-                Err("Gagal meluncurkan target uji".to_string())
+                Err("Could not start the test target".to_string())
             } else {
                 self.launched.borrow_mut().push(target.to_string());
                 Ok(())
@@ -522,7 +522,7 @@ mod tests {
         vec![
             IndexedApp {
                 name: "Notepad".to_string(),
-                subtitle: "Aplikasi".to_string(),
+                subtitle: "App".to_string(),
                 launch_path: "notepad.exe".to_string(),
                 args: String::new(),
                 working_dir: String::new(),
@@ -530,7 +530,7 @@ mod tests {
             },
             IndexedApp {
                 name: "Explorer".to_string(),
-                subtitle: "Aplikasi".to_string(),
+                subtitle: "App".to_string(),
                 launch_path: "explorer.exe".to_string(),
                 args: String::new(),
                 working_dir: String::new(),
@@ -558,27 +558,27 @@ mod tests {
         let platform = MockPlatform::new();
         let mut state = LauncherState::new(test_apps(), 8);
 
-        state.on_query_changed("Mulai ulang Windows");
+        state.on_query_changed("Restart Windows");
         assert!(!state.rows().is_empty());
-        assert_eq!(state.rows()[0].title, "Mulai ulang Windows");
+        assert_eq!(state.rows()[0].title, "Restart Windows");
 
         // First Enter arms confirmation without firing power action
         let effect1 = state.activate_selected(&platform);
         assert_eq!(effect1, LauncherEffect::None);
         assert!(platform.power_calls.borrow().is_empty());
         assert!(state.rows()[0].pending_confirm);
-        assert!(state.rows()[0].subtitle.contains("Tekan Enter sekali lagi"));
+        assert!(state.rows()[0].subtitle.contains("Press Enter again"));
 
         // Moving selection disarms confirmation immediately
         state.move_down();
         assert!(state.rows().iter().all(|r| !r.pending_confirm));
 
         // Re-select Restart Windows, arm again, then edit query -> disarms
-        state.on_query_changed("Mulai ulang Windows");
+        state.on_query_changed("Restart Windows");
         let _ = state.activate_selected(&platform);
         assert!(state.rows()[0].pending_confirm);
 
-        state.on_query_changed("Kunci layar");
+        state.on_query_changed("Lock");
         assert!(state.rows().iter().all(|r| !r.pending_confirm));
         // Lock Screen does NOT require double confirmation -> fires immediately on first Enter
         let lock_effect = state.activate_selected(&platform);
@@ -586,7 +586,7 @@ mod tests {
         assert_eq!(*platform.power_calls.borrow(), vec![PowerAction::Lock]);
 
         // Now test full 2-step Enter confirmation on Restart Windows
-        state.on_query_changed("Mulai ulang Windows");
+        state.on_query_changed("Restart Windows");
         assert_eq!(state.activate_selected(&platform), LauncherEffect::None);
         assert_eq!(
             state.activate_selected(&platform),
@@ -603,7 +603,7 @@ mod tests {
         let platform = MockPlatform::new();
         let mut state = LauncherState::new(test_apps(), 8);
 
-        state.on_query_changed("Tutup Quayra");
+        state.on_query_changed("Quit Quayra");
         assert_eq!(state.activate_selected(&platform), LauncherEffect::None);
         assert!(state.rows()[0].pending_confirm);
 
@@ -633,7 +633,7 @@ mod tests {
         state.remember_copy(Clip::Text("pertama".into()), 10);
         state.remember_copy(Clip::Text("kedua".into()), 10);
 
-        state.on_query_changed("Riwayat clipboard");
+        state.on_query_changed("Clipboard history");
         assert_eq!(
             state.activate_selected(&platform),
             LauncherEffect::ClearQuery
@@ -678,7 +678,7 @@ mod tests {
         state.on_query_changed("");
         assert_eq!(state.rows()[0].title, "Notepad");
 
-        state.remember_copy(Clip::Text("rahasia".into()), 10);
+        state.remember_copy(Clip::Text("secret".into()), 10);
         state.open_mode(LauncherMode::Clipboard);
         assert_eq!(state.activate_selected(&platform), LauncherEffect::Paste);
         assert!(state.take_changed_usage().is_none());

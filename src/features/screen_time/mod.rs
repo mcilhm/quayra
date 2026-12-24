@@ -51,10 +51,10 @@ impl ScreenTime {
 
 pub fn duration_label(seconds: u32) -> String {
     match (seconds / 3_600, seconds / 60 % 60) {
-        (0, 0) => "Kurang dari 1 mnt".to_string(),
-        (0, minutes) => format!("{minutes} mnt"),
-        (hours, 0) => format!("{hours} jam"),
-        (hours, minutes) => format!("{hours} jam {minutes} mnt"),
+        (0, 0) => "Less than 1 min".to_string(),
+        (0, minutes) => format!("{minutes} min"),
+        (hours, 0) => format!("{hours} h"),
+        (hours, minutes) => format!("{hours} h {minutes} min"),
     }
 }
 
@@ -121,7 +121,7 @@ mod tests {
             day,
         };
         let mut time = ScreenTime::default();
-        time.add(date(11, 1), "Lama", 60);
+        time.add(date(11, 1), "Old", 60);
         time.add(date(12, 24), "Brave", 60);
         time.add(date(12, 24), "Code", 600);
         time.add(date(12, 24), "Brave", 120);
@@ -132,8 +132,8 @@ mod tests {
         let text = toml::to_string(&time).unwrap();
         assert_eq!(toml::from_str::<ScreenTime>(&text).unwrap(), time);
 
-        assert_eq!(duration_label(30), "Kurang dari 1 mnt");
-        assert_eq!(duration_label(3_600), "1 jam");
-        assert_eq!(duration_label(7_500), "2 jam 5 mnt");
+        assert_eq!(duration_label(30), "Less than 1 min");
+        assert_eq!(duration_label(3_600), "1 h");
+        assert_eq!(duration_label(7_500), "2 h 5 min");
     }
 }

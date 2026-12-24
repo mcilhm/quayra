@@ -80,10 +80,10 @@ impl AppController {
                 self.remember_copy(clip);
                 return;
             }
-            Some(picture) => picture,
+            Some(image) => image,
         };
         // Encoding a screenshot takes long enough to notice.
-        let pictures = self.domain.borrow().platform.pictures.clone();
+        let images = self.domain.borrow().platform.clip_images.clone();
         std::thread::spawn(move || {
             let png = match png {
                 Copied::Png(png) => Some(png),
@@ -92,7 +92,7 @@ impl AppController {
             };
             let clip = png.and_then(|png| {
                 let (width, height) = png_size(&png)?;
-                let id = pictures.save(&png)?;
+                let id = images.save(&png)?;
                 Some(Clip::Image(ImageClip { id, width, height }))
             });
             if let Some(clip) = clip {
@@ -132,12 +132,12 @@ impl AppController {
             Ok(()) => {
                 let history = dom.launcher_state.history();
                 dom.platform
-                    .pictures
+                    .clip_images
                     .remove_unused(|id| history.has_image(id));
             }
             Err(error) => dom
                 .launcher_state
-                .set_banner(Some(format!("Riwayat clipboard tidak tersimpan: {error}"))),
+                .set_banner(Some(format!("Could not save clipboard history: {error}"))),
         }
     }
 
@@ -241,7 +241,7 @@ impl AppController {
         self.hide_launcher();
         let result = match self.previous_window.get() {
             Some(window) => window.arrange(placement),
-            None => Err("Tidak ada jendela aktif untuk diatur.".to_string()),
+            None => Err("There is no active window to move.".to_string()),
         };
         match (result, self.previous_window.get()) {
             (Err(error), _) => self.report_in_launcher(error),

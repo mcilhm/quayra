@@ -2,7 +2,7 @@
 name = "quayra"
 version = "0.1.0"
 edition = "2021"
-description = "Minimal-RAM 100% offline Windows Floating Dock & Command Launcher"
+description = "Dock, top bar, and launcher for Windows"
 build = "build.rs"
 
 [dependencies]
