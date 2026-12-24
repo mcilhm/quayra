@@ -1,9 +1,10 @@
 use slint::{Model, ModelRc, SharedString, VecModel};
 
+use crate::brand_icon::brand_icon;
 use crate::features::config::schema::DockConfig;
 use crate::features::dock::DockModel;
+use crate::icon_scaling::folder_icon;
 use crate::os::traits::PlatformServices;
-use crate::brand_icon::brand_icon;
 use crate::ui_bridge::{extract_initial_glyph, icon_model, physical_size};
 use crate::{DockItemData, DockItemKind, DockWindow};
 
@@ -98,12 +99,28 @@ pub fn build_dock_items(
     dock_model
         .pins()
         .iter()
-        .map(|pin| DockItemData {
-            name: SharedString::from(pin.name.as_str()),
-            initial: SharedString::from(extract_initial_glyph(&pin.name)),
-            icons: icon_model(&platform.load_icon(&pin.target, sizes)),
-            pinned: true,
-            ..Default::default()
+        .map(|pin| {
+            let (kind, icons) = if pin.items.is_empty() {
+                (DockItemKind::App, platform.load_icon(&pin.target, sizes))
+            } else {
+                let contents: Vec<_> = pin
+                    .items
+                    .iter()
+                    .take(4)
+                    .flat_map(|item| platform.load_icon(&item.target, &[96]))
+                    .collect();
+                let folder = folder_icon(&contents);
+                let icons = sizes.iter().map(|size| folder.resized(*size)).collect();
+                (DockItemKind::Group, icons)
+            };
+            DockItemData {
+                name: SharedString::from(pin.name.as_str()),
+                initial: SharedString::from(extract_initial_glyph(&pin.name)),
+                icons: icon_model(&icons),
+                pinned: true,
+                kind,
+                ..Default::default()
+            }
         })
         .collect()
 }

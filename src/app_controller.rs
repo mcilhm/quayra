@@ -4,21 +4,21 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use slint::winit_030::{winit, WinitWindowAccessor};
-use windows::Win32::Foundation::HWND;
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, VecModel};
+use windows::Win32::Foundation::HWND;
 
+use crate::features::clipboard_history::Clip;
 use crate::features::config::schema::AppConfig;
 use crate::features::config::{load_or_init_config_at, resolve_config_path, save_config_at};
-use crate::features::dock::DockModel;
+use crate::features::dock::{merge_pins, DockModel};
 use crate::features::files::FileIndex;
 use crate::features::launcher::{LauncherEffect, LauncherMode, LauncherState};
 use crate::os::traits::{IndexedApp, PlatformServices};
 use crate::os::windows::backdrop::Backdrop;
+use crate::os::windows::hot_corners::CornerWatch;
 use crate::os::windows::hotkey::{register_global_hotkey, HotkeyGuard};
 use crate::os::windows::hwnd::extract_hwnd;
-use crate::os::windows::monitor::{
-    compute_launcher_bounds, primary_monitor_metrics, PhysicalRect,
-};
+use crate::os::windows::monitor::{compute_launcher_bounds, primary_monitor_metrics, PhysicalRect};
 use crate::os::windows::shell_events::ShellEventReceiver;
 use crate::os::windows::status::StatusMonitor;
 use crate::os::windows::taskbar_host::{self, EdgeReservation};
@@ -34,22 +34,27 @@ use crate::os::windows::WindowsPlatform;
 use crate::ui_bridge::brand_image;
 use crate::ui_bridge::dock_vm::apply_dock_view_state;
 use crate::ui_bridge::launcher_vm::{
-    sync_launcher_mode, sync_launcher_rows, LAUNCHER_LOGICAL_HEIGHT, LAUNCHER_LOGICAL_WIDTH,
+    sync_clip_detail, sync_launcher_mode, sync_launcher_rows, LAUNCHER_LOGICAL_HEIGHT,
+    LAUNCHER_LOGICAL_WIDTH,
 };
 use crate::{
     DockWindow, FlyoutWindow, LauncherRowData, LauncherWindow, PreviewWindow, SettingsWindow,
     TaskbarWindow, ThemeTokens,
 };
 
+mod day_info;
 mod dock_tasks;
 mod flyouts;
 mod launcher_data;
 mod panels;
 mod previews;
+mod screen_time;
 mod settings;
 
+use day_info::DayInfo;
 use flyouts::FlyoutState;
 use previews::PreviewState;
+use screen_time::ScreenTimeState;
 
 struct RuntimeDomain {
     config: AppConfig,
@@ -87,6 +92,14 @@ pub struct AppController {
     scale: Cell<f64>,
     flyout_window: FlyoutWindow,
     flyouts: FlyoutState,
+    day: DayInfo,
+    /// Whether the activity in the bar is music rather than something coming up.
+    activity_is_media: Cell<bool>,
+    screen_time: ScreenTimeState,
+    corner_watches: RefCell<Vec<CornerWatch>>,
+    bar_accepts_files: Cell<bool>,
+    /// The clipboard entry in the detail view.
+    shown_clip: RefCell<Option<Clip>>,
     preview_window: PreviewWindow,
     previews: PreviewState,
     recycle_bin_timer: Timer,
@@ -118,7 +131,7 @@ impl AppController {
         let config_path = resolve_config_path(&exe_dir, appdata_dir.as_deref());
         let outcome = load_or_init_config_at(&config_path);
 
-        let mut platform = WindowsPlatform::new();
+        let mut platform = WindowsPlatform::new(config_path.parent().unwrap_or(&exe_dir));
         let dock_model = DockModel::from_config(&outcome.config.dock.pins, &platform);
         let mut launcher_state =
             LauncherState::new(Vec::new(), outcome.config.launcher.max_results);
@@ -179,6 +192,12 @@ impl AppController {
             scale: Cell::new(scale),
             flyout_window,
             flyouts: FlyoutState::default(),
+            day: DayInfo::default(),
+            activity_is_media: Cell::new(false),
+            screen_time: ScreenTimeState::default(),
+            corner_watches: RefCell::default(),
+            bar_accepts_files: Cell::new(false),
+            shown_clip: RefCell::default(),
             preview_window,
             previews: PreviewState::default(),
             recycle_bin_timer: Timer::default(),
@@ -205,6 +224,8 @@ impl AppController {
         controller.apply_theme(theme.is_dark());
         controller.show_brand_images();
         controller.load_launcher_data();
+        controller.load_calendar_feed();
+        controller.load_screen_time();
         controller.rescan_index();
         controller.wire_dock_callbacks();
         controller.wire_settings_callbacks();
@@ -220,6 +241,7 @@ impl AppController {
         controller.watch_foreground();
         controller.sync_windows_key();
         controller.start_bar_services();
+        controller.sync_corners();
         let hotkey_err = controller.rebind_hotkeys();
 
         if let Some(err_msg) = hotkey_err {
@@ -293,6 +315,21 @@ impl AppController {
         });
 
         self.dock_window.on_start_activated(open_start_menu);
+        let weak = Rc::downgrade(self);
+        self.dock_window.on_folder_opened(move |index, center| {
+            if let Some(ctrl) = weak.upgrade() {
+                ctrl.toggle_dock_folder(index as usize, center);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.dock_window.on_pins_merged(move |from, onto| {
+            let weak = weak.clone();
+            Timer::single_shot(Duration::ZERO, move || {
+                if let Some(ctrl) = weak.upgrade() {
+                    ctrl.edit_pins(|pins| merge_pins(pins, from as usize, onto as usize));
+                }
+            });
+        });
         let weak = Rc::downgrade(self);
         self.dock_window
             .on_strip_changed(move |x, y, width, height| {
@@ -548,6 +585,16 @@ impl AppController {
             );
         }
         sync_launcher_mode(&self.launcher_window, launcher_state);
+        let clip = launcher_state.selected_clip();
+        if *self.shown_clip.borrow() != clip.cloned() {
+            sync_clip_detail(
+                &self.launcher_window,
+                clip,
+                self.scale.get(),
+                &platform.pictures,
+            );
+            *self.shown_clip.borrow_mut() = clip.cloned();
+        }
     }
 
     fn handle_launcher_effect(self: &Rc<Self>, effect: LauncherEffect) {
@@ -684,6 +731,9 @@ impl AppController {
         self.show_brand_images();
         self.drawn_revision.set(None);
         self.sync_windows_key();
+        self.sync_corners();
+        self.sync_screen_time();
+        self.restart_day_info();
         self.sync_windows_taskbar();
         self.update_dock_visibility();
         self.update_taskbar_visibility();
@@ -722,8 +772,8 @@ fn position_passive_window(window: &slint::Window, bounds: PhysicalRect) {
 /// Runs `action` on the UI thread; safe to call from hotkey, shell, and worker threads.
 fn on_ui_thread(action: impl FnOnce(&Rc<AppController>) + Send + 'static) {
     let _ = slint::invoke_from_event_loop(move || {
-        let ctrl =
-            UI_THREAD_CONTROLLER.with(|slot| slot.borrow().as_ref().and_then(|weak| weak.upgrade()));
+        let ctrl = UI_THREAD_CONTROLLER
+            .with(|slot| slot.borrow().as_ref().and_then(|weak| weak.upgrade()));
         if let Some(ctrl) = ctrl {
             action(&ctrl);
         }

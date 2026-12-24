@@ -2,7 +2,7 @@ import { ScrollView, Palette } from "std-widgets.slint";
 import { ThemeTokens } from "../theme/tokens.slint";
 import { Divider, Glyph, Heading, IconButton, Label, LevelSlider, MenuRow } from "../components/controls.slint";
 
-export enum FlyoutPage { none, system, tray, controls, notifications }
+export enum FlyoutPage { none, system, tray, controls, notifications, shelf, folder }
 
 export enum SystemAction {
     none, about, windows-settings, quayra-settings, task-manager, show-taskbar,
@@ -18,6 +18,22 @@ export struct NotificationData {
     time: string,
     icon: image,
     has-icon: bool,
+}
+
+export struct PrayerData { name: string, time: string, next: bool }
+
+export struct AgendaData { time: string, title: string }
+
+// A file on the shelf or an application in a Dock folder.
+export struct PlaceData { name: string, icon: image, has-icon: bool, running: bool }
+
+export struct DeviceData { name: string, battery: string }
+
+export struct LoadData {
+    cpu: int,
+    memory: int,
+    received: string,
+    sent: string,
 }
 
 export struct QuickData {
@@ -186,8 +202,33 @@ component QuickTile inherits Rectangle {
     }
 }
 
+component Meter inherits VerticalLayout {
+    in property <string> label;
+    in property <int> percent;
+    spacing: 5px;
+    horizontal-stretch: 1;
+    HorizontalLayout {
+        Label { text: root.label; font-size: 12px; color: ThemeTokens.text-secondary; horizontal-stretch: 1; }
+        Label { text: root.percent + "%"; font-size: 12px; font-weight: 600; }
+    }
+    Rectangle {
+        height: 4px;
+        border-radius: 2px;
+        background: ThemeTokens.track;
+        Rectangle {
+            x: 0px;
+            width: parent.width * clamp(root.percent, 0, 100) / 100;
+            border-radius: 2px;
+            background: ThemeTokens.text-primary;
+            animate width { duration: 200ms; easing: ease-out; }
+        }
+    }
+}
+
 component ControlsPage inherits VerticalLayout {
     in property <QuickData> quick;
+    in property <LoadData> system-load;
+    in property <[DeviceData]> devices;
     callback action(QuickAction);
     callback volume-changed(int);
     callback brightness-changed(int);
@@ -299,6 +340,36 @@ component ControlsPage inherits VerticalLayout {
             VerticalLayout { alignment: center; IconButton { glyph: "\u{e893}"; label: "Berikutnya"; clicked => { root.action(QuickAction.next); } } }
         }
     }
+    Rectangle {
+        border-radius: ThemeTokens.radius-card;
+        background: ThemeTokens.card;
+        border-width: 1px;
+        border-color: ThemeTokens.border;
+        VerticalLayout {
+            padding: 14px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 20px;
+                Meter { label: "CPU"; percent: root.system-load.cpu; }
+                Meter { label: "Memori"; percent: root.system-load.memory; }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                Label { text: "Jaringan"; font-size: 12px; color: ThemeTokens.text-secondary; horizontal-stretch: 1; }
+                Glyph { text: "\u{e74b}"; font-size: 10px; color: ThemeTokens.text-secondary; }
+                Label { text: root.system-load.received; font-size: 12px; font-weight: 600; }
+                Rectangle { width: 8px; }
+                Glyph { text: "\u{e74a}"; font-size: 10px; color: ThemeTokens.text-secondary; }
+                Label { text: root.system-load.sent; font-size: 12px; font-weight: 600; }
+            }
+            for device in root.devices : HorizontalLayout {
+                spacing: 8px;
+                Glyph { text: "\u{e702}"; font-size: 12px; color: ThemeTokens.text-secondary; }
+                Label { text: device.name; font-size: 12px; horizontal-stretch: 1; }
+                Label { text: device.battery; font-size: 12px; font-weight: 600; }
+            }
+        }
+    }
     HorizontalLayout {
         height: 32px;
         if root.quick.has-battery : HorizontalLayout {
@@ -323,6 +394,14 @@ component NotificationsPage inherits VerticalLayout {
     in property <int> current-day;
     in property <[NotificationData]> items;
     in property <bool> readable: true;
+    in property <string> weather;
+    in property <string> weather-glyph;
+    in property <[PrayerData]> prayers;
+    in property <string> prayer-title;
+    in property <[AgendaData]> agenda;
+    in property <bool> has-agenda;
+    // Leaves room for the other sections on small screens.
+    in property <length> list-limit: 330px;
     callback month-moved(int);
     callback opened(int);
     callback dismissed(int);
@@ -333,7 +412,12 @@ component NotificationsPage inherits VerticalLayout {
         padding: 16px;
         padding-bottom: 12px;
         spacing: 6px;
-        Heading { text: root.today; }
+        HorizontalLayout {
+            spacing: 8px;
+            Heading { text: root.today; horizontal-stretch: 1; }
+            if root.weather != "" : Glyph { text: root.weather-glyph; }
+            if root.weather != "" : Label { text: root.weather; }
+        }
         HorizontalLayout {
             height: 32px;
             Label { text: root.month; font-weight: 600; horizontal-stretch: 1; }
@@ -369,6 +453,56 @@ component NotificationsPage inherits VerticalLayout {
                     font-weight: day == root.current-day ? 600 : 400;
                     color: day == root.current-day ? ThemeTokens.on-accent : ThemeTokens.text-primary;
                 }
+            }
+        }
+    }
+    if root.prayers.length > 0 : VerticalLayout {
+        Divider { }
+        VerticalLayout {
+            padding: 16px;
+            padding-top: 12px;
+            padding-bottom: 12px;
+            spacing: 8px;
+            Label { text: root.prayer-title; font-weight: 600; }
+            HorizontalLayout {
+                spacing: 4px;
+                for prayer in root.prayers : Rectangle {
+                    height: 46px;
+                    horizontal-stretch: 1;
+                    border-radius: ThemeTokens.radius-card;
+                    background: prayer.next ? ThemeTokens.accent : ThemeTokens.card;
+                    VerticalLayout {
+                        alignment: center;
+                        Label {
+                            text: prayer.name;
+                            font-size: 11.5px;
+                            horizontal-alignment: center;
+                            color: prayer.next ? ThemeTokens.on-accent : ThemeTokens.text-secondary;
+                        }
+                        Label {
+                            text: prayer.time;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            color: prayer.next ? ThemeTokens.on-accent : ThemeTokens.text-primary;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if root.has-agenda : VerticalLayout {
+        Divider { }
+        VerticalLayout {
+            padding: 16px;
+            padding-top: 12px;
+            padding-bottom: 12px;
+            spacing: 6px;
+            Label { text: "Agenda"; font-weight: 600; }
+            if root.agenda.length == 0 : Label { text: "Tidak ada acara sampai besok"; font-size: 12px; color: ThemeTokens.text-secondary; }
+            for event in root.agenda : HorizontalLayout {
+                spacing: 12px;
+                Label { width: 92px; text: event.time; font-size: 12px; color: ThemeTokens.text-secondary; }
+                Label { text: event.title; horizontal-stretch: 1; }
             }
         }
     }
@@ -412,7 +546,7 @@ component NotificationsPage inherits VerticalLayout {
         }
     }
     if root.items.length > 0 : ScrollView {
-        height: min(root.items.length * 90px + 8px, 330px);
+        height: min(root.items.length * 90px + 8px, root.list-limit);
         VerticalLayout {
             padding-left: 8px;
             padding-right: 8px;
@@ -471,6 +605,78 @@ component NotificationsPage inherits VerticalLayout {
     }
 }
 
+component PlacesPage inherits VerticalLayout {
+    in property <string> title;
+    in property <[PlaceData]> items;
+    in property <string> empty-title;
+    in property <string> empty-hint;
+    in property <string> remove-label;
+    in property <bool> can-clear;
+    in property <bool> can-drag;
+    callback opened(int);
+    callback removed(int);
+    callback dragged(int);
+    callback cleared();
+    padding: 8px;
+    alignment: start;
+
+    HorizontalLayout {
+        height: 36px;
+        padding-left: 8px;
+        Label { text: root.title; font-weight: 600; horizontal-stretch: 1; }
+        if root.can-clear && root.items.length > 0 : VerticalLayout {
+            alignment: center;
+            IconButton { glyph: "\u{e74d}"; label: "Kosongkan"; clicked => { root.cleared(); } }
+        }
+    }
+    if root.items.length == 0 : VerticalLayout {
+        padding: 8px;
+        padding-bottom: 16px;
+        Label { text: root.empty-title; }
+        Label { text: root.empty-hint; font-size: 12px; color: ThemeTokens.text-secondary; }
+    }
+    for item[index] in root.items : Rectangle {
+        height: 40px;
+        border-radius: ThemeTokens.radius-control;
+        background: area.pressed ? ThemeTokens.pressed : area.has-hover ? ThemeTokens.hover : transparent;
+        area := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            accessible-role: button;
+            accessible-label: item.name;
+            accessible-action-default => { root.opened(index); }
+            clicked => { root.opened(index); }
+            moved => {
+                if root.can-drag && (abs(self.mouse-x - self.pressed-x) > 6px || abs(self.mouse-y - self.pressed-y) > 6px) {
+                    root.dragged(index);
+                }
+            }
+        }
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 4px;
+            spacing: 12px;
+            VerticalLayout {
+                alignment: center;
+                width: 24px;
+                if item.has-icon : Image { width: round(24px / 1phx) * 1phx; height: self.width; source: item.icon; }
+                if !item.has-icon : Glyph { width: 24px; height: 24px; text: "\u{e8a5}"; }
+            }
+            Label { text: item.name; horizontal-stretch: 1; font-weight: item.running ? 600 : 400; }
+            VerticalLayout {
+                alignment: center;
+                IconButton {
+                    width: 28px;
+                    height: 28px;
+                    glyph: "\u{e711}";
+                    glyph-size: 9px;
+                    label: root.remove-label + " " + item.name;
+                    clicked => { root.removed(index); }
+                }
+            }
+        }
+    }
+}
+
 export component FlyoutWindow inherits Window {
     no-frame: true;
     background: transparent;
@@ -488,13 +694,30 @@ export component FlyoutWindow inherits Window {
     in property <int> current-day;
     in property <[NotificationData]> notifications;
     in property <bool> notifications-readable: true;
+    in property <LoadData> system-load;
+    in property <[DeviceData]> devices;
+    in property <string> weather;
+    in property <string> weather-glyph;
+    in property <[PrayerData]> prayers;
+    in property <string> prayer-title;
+    in property <[AgendaData]> agenda;
+    in property <bool> has-agenda;
+    in property <[PlaceData]> shelf;
+    in property <string> folder-title;
+    in property <[PlaceData]> folder;
+    // Space between the bar and the bottom of the screen.
+    in property <length> available-height: 800px;
 
     out property <length> panel-width: root.page == FlyoutPage.system ? 264px
         : root.page == FlyoutPage.tray ? tray.preferred-width
-        : root.page == FlyoutPage.controls ? 340px : 372px;
+        : root.page == FlyoutPage.controls ? 340px
+        : root.page == FlyoutPage.shelf ? 320px
+        : root.page == FlyoutPage.folder ? 260px : 372px;
     out property <length> panel-height: root.page == FlyoutPage.system ? system.preferred-height
         : root.page == FlyoutPage.tray ? tray.preferred-height
-        : root.page == FlyoutPage.controls ? controls.preferred-height : notices.preferred-height;
+        : root.page == FlyoutPage.controls ? controls.preferred-height
+        : root.page == FlyoutPage.shelf ? shelf-page.preferred-height
+        : root.page == FlyoutPage.folder ? folder-page.preferred-height : notices.preferred-height;
 
     callback closed();
     callback system-chosen(SystemAction);
@@ -507,6 +730,12 @@ export component FlyoutWindow inherits Window {
     callback notification-opened(int);
     callback notification-dismissed(int);
     callback notifications-cleared();
+    callback shelf-opened(int);
+    callback shelf-removed(int);
+    callback shelf-dragged(int);
+    callback shelf-cleared();
+    callback folder-opened(int);
+    callback folder-removed(int);
 
     private property <bool> use-dark-theme: ThemeTokens.dark-mode;
     init => { root.sync-palette(); }
@@ -543,6 +772,8 @@ export component FlyoutWindow inherits Window {
         controls := ControlsPage {
             visible: root.page == FlyoutPage.controls;
             quick: root.quick;
+            system-load: root.system-load;
+            devices: root.devices;
             action(action) => { root.quick-chosen(action); }
             volume-changed(value) => { root.volume-changed(value); }
             brightness-changed(value) => { root.brightness-changed(value); }
@@ -556,10 +787,40 @@ export component FlyoutWindow inherits Window {
             current-day: root.current-day;
             items: root.notifications;
             readable: root.notifications-readable;
+            weather: root.weather;
+            weather-glyph: root.weather-glyph;
+            prayers: root.prayers;
+            prayer-title: root.prayer-title;
+            agenda: root.agenda;
+            has-agenda: root.has-agenda;
+            // Everything above the list at its largest: header, month, prayers, five events.
+            list-limit: clamp(root.available-height - 392px - (root.prayers.length > 0 ? 107px : 0px) - (root.has-agenda ? 60px + max(1, root.agenda.length) * 24px : 0px), 98px, 330px);
             month-moved(offset) => { root.month-moved(offset); }
             opened(index) => { root.notification-opened(index); }
             dismissed(index) => { root.notification-dismissed(index); }
             dismissed-all => { root.notifications-cleared(); }
+        }
+        shelf-page := PlacesPage {
+            visible: root.page == FlyoutPage.shelf;
+            title: "Rak file";
+            items: root.shelf;
+            empty-title: "Rak masih kosong";
+            empty-hint: "Seret file ke bar atas untuk menaruhnya di sini.";
+            remove-label: "Keluarkan";
+            can-clear: true;
+            can-drag: true;
+            opened(index) => { root.shelf-opened(index); }
+            removed(index) => { root.shelf-removed(index); }
+            dragged(index) => { root.shelf-dragged(index); }
+            cleared => { root.shelf-cleared(); }
+        }
+        folder-page := PlacesPage {
+            visible: root.page == FlyoutPage.folder;
+            title: root.folder-title;
+            items: root.folder;
+            remove-label: "Keluarkan dari folder";
+            opened(index) => { root.folder-opened(index); }
+            removed(index) => { root.folder-removed(index); }
         }
     }
 }

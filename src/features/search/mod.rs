@@ -2,7 +2,7 @@ use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 
 use crate::features::calculator::evaluate_expression;
-use crate::features::clipboard_history::{describe, preview_line, ClipboardHistory};
+use crate::features::clipboard_history::{preview_line, Clip, ClipboardHistory};
 use crate::features::config::schema::{QuicklinkConfig, SnippetConfig};
 use crate::features::files::{FileIndex, FileRef};
 use crate::features::system_commands::{
@@ -23,7 +23,7 @@ pub enum CandidateAction {
     LaunchApp(usize),
     OpenLink(String),
     OpenFile(String),
-    Paste(String),
+    Paste(Clip),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -247,13 +247,16 @@ impl SearchEngine {
         let needle = trimmed.to_lowercase();
         history
             .items()
-            .filter(|text| needle.is_empty() || text.to_lowercase().contains(&needle))
+            .filter(|clip| needle.is_empty() || clip.contains(&needle))
             .take(LIST_RESULTS)
-            .map(|text| MatchCandidate {
-                title: preview_line(text),
-                subtitle: describe(text),
-                icon_source: None,
-                action: CandidateAction::Paste(text.to_string()),
+            .map(|clip| MatchCandidate {
+                title: clip.title(),
+                subtitle: clip.description(),
+                icon_source: match clip {
+                    Clip::Files(paths) => paths.first().map(|path| type_source(path)),
+                    _ => None,
+                },
+                action: CandidateAction::Paste(clip.clone()),
             })
             .collect()
     }
@@ -314,20 +317,27 @@ fn snippet_row(snippet: &SnippetConfig) -> MatchCandidate {
         title: snippet.name.clone(),
         subtitle: preview_line(&snippet.text),
         icon_source: None,
-        action: CandidateAction::Paste(snippet.text.clone()),
+        action: CandidateAction::Paste(Clip::Text(snippet.text.clone())),
+    }
+}
+
+/// Icon by file type: reading each file's own icon is too slow while typing.
+fn type_source(name: &str) -> String {
+    let extension = name.rsplit_once('.').map(|(_, extension)| extension);
+    match extension.filter(|extension| !extension.contains(['\\', '/'])) {
+        Some(extension) => format!("type:.{extension}"),
+        None => "type:.".to_string(),
     }
 }
 
 fn file_row(file: &FileRef<'_>) -> MatchCandidate {
-    let extension = file.name.rsplit_once('.').map(|(_, extension)| extension);
     MatchCandidate {
         title: file.name.to_string(),
         subtitle: file.folder.to_string(),
-        // Icons by type: reading each file's own icon is too slow while typing.
-        icon_source: Some(match extension {
-            _ if file.is_folder => "type:folder".to_string(),
-            Some(extension) => format!("type:.{extension}"),
-            None => "type:.".to_string(),
+        icon_source: Some(if file.is_folder {
+            "type:folder".to_string()
+        } else {
+            type_source(file.name)
         }),
         action: CandidateAction::OpenFile(file.path()),
     }
@@ -436,15 +446,19 @@ mod tests {
         let rows = engine.query("alamat", 0);
         assert!(rows
             .iter()
-            .any(|row| row.action == CandidateAction::Paste("Jl. Contoh 1\nJakarta".into())));
+            .any(|row| row.action
+                == CandidateAction::Paste(Clip::Text("Jl. Contoh 1\nJakarta".into()))));
         assert_eq!(engine.snippets.len(), 1);
 
         let mut history = ClipboardHistory::default();
-        history.push("Invoice April".into(), 10);
-        history.push("nomor resi".into(), 10);
+        history.push(Clip::Text("Invoice April".into()), 10);
+        history.push(Clip::Text("nomor resi".into()), 10);
         assert_eq!(engine.query_clipboard(&history, "").len(), 2);
         let found = engine.query_clipboard(&history, "invoice");
-        assert_eq!(found[0].action, CandidateAction::Paste("Invoice April".into()));
+        assert_eq!(
+            found[0].action,
+            CandidateAction::Paste(Clip::Text("Invoice April".into()))
+        );
     }
 
     #[test]
@@ -464,6 +478,9 @@ mod tests {
         assert_eq!(mixed.iter().filter(is_file).count(), MIXED_FILE_RESULTS);
         assert!(engine.query("st", 0).iter().filter(is_file).count() == 0);
         assert_eq!(engine.query_files("studio", 0).len(), 5);
-        assert_eq!(engine.query_files("studio", 0)[0].icon_source.as_deref(), Some("type:.txt"));
+        assert_eq!(
+            engine.query_files("studio", 0)[0].icon_source.as_deref(),
+            Some("type:.txt")
+        );
     }
 }

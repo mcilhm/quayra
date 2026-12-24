@@ -1,11 +1,12 @@
 use std::rc::Rc;
 
 use slint::winit_030::WinitWindowAccessor;
-use slint::{ComponentHandle, ModelRc};
+use slint::{ComponentHandle, ModelRc, SharedString};
 
-use crate::features::config::schema::{AppConfig, TaskbarItem};
+use crate::features::config::schema::{AppConfig, CornerAction, LocationConfig, TaskbarItem};
 use crate::features::config::{load_or_init_config_at, save_config_at};
 use crate::features::launcher::LauncherEffect;
+use crate::features::location::CITIES;
 use crate::os::windows::autostart;
 use crate::os::windows::hwnd::extract_hwnd;
 use crate::os::windows::window_ops::{open_task_view, switch_language};
@@ -14,15 +15,18 @@ use crate::{SettingsItemData, SettingsToggle, SettingsToggleData, TaskbarItemKin
 
 use super::AppController;
 
-const ITEMS: [(TaskbarItem, &str); 11] = [
+const ITEMS: [(TaskbarItem, &str); 14] = [
     (TaskbarItem::System, "Menu sistem"),
     (TaskbarItem::Foreground, "Nama aplikasi aktif"),
+    (TaskbarItem::Activity, "Musik dan yang akan datang"),
     (TaskbarItem::Launcher, "Cari"),
     (TaskbarItem::TaskView, "Tampilan tugas"),
     (TaskbarItem::Tray, "Ikon tray"),
+    (TaskbarItem::Shelf, "Rak file"),
     (TaskbarItem::Sensors, "Mikrofon dan kamera dipakai"),
     (TaskbarItem::Language, "Bahasa keyboard"),
     (TaskbarItem::Status, "Jaringan, volume, baterai"),
+    (TaskbarItem::Weather, "Cuaca"),
     (TaskbarItem::Notifications, "Notifikasi"),
     (TaskbarItem::Settings, "Pengaturan Quayra"),
     (TaskbarItem::Clock, "Tanggal dan jam"),
@@ -32,6 +36,9 @@ fn item_kind(item: TaskbarItem) -> TaskbarItemKind {
     match item {
         TaskbarItem::System => TaskbarItemKind::System,
         TaskbarItem::Foreground => TaskbarItemKind::Foreground,
+        TaskbarItem::Activity => TaskbarItemKind::Activity,
+        TaskbarItem::Shelf => TaskbarItemKind::Shelf,
+        TaskbarItem::Weather => TaskbarItemKind::Weather,
         TaskbarItem::Launcher => TaskbarItemKind::Launcher,
         TaskbarItem::TaskView => TaskbarItemKind::TaskView,
         TaskbarItem::Tray => TaskbarItemKind::Tray,
@@ -44,8 +51,92 @@ fn item_kind(item: TaskbarItem) -> TaskbarItemKind {
     }
 }
 
+const CORNER_ACTIONS: [(CornerAction, &str); 8] = [
+    (CornerAction::None, "Tidak ada"),
+    (CornerAction::Launcher, "Buka launcher"),
+    (CornerAction::TaskView, "Tampilan tugas"),
+    (CornerAction::ShowDesktop, "Tampilkan desktop"),
+    (CornerAction::Notifications, "Notifikasi"),
+    (CornerAction::Controls, "Kontrol cepat"),
+    (CornerAction::Lock, "Kunci layar"),
+    (CornerAction::Screenshot, "Cuplikan layar"),
+];
+
+const USAGE_PAGE: i32 = 5;
+
 impl AppController {
+    fn wire_extra_settings(self: &Rc<Self>) {
+        let window = &self.settings_window;
+        let names = |names: &mut dyn Iterator<Item = &str>| -> ModelRc<SharedString> {
+            let names: Vec<SharedString> = names.map(SharedString::from).collect();
+            ModelRc::from(names.as_slice())
+        };
+        window.set_cities(names(&mut CITIES.iter().map(|(name, ..)| *name)));
+        window.set_corner_actions(names(&mut CORNER_ACTIONS.iter().map(|(_, name)| *name)));
+
+        let weak = Rc::downgrade(self);
+        window.on_city_chosen(move |index| {
+            if let (Some(ctrl), Some((city, ..))) = (weak.upgrade(), CITIES.get(index as usize)) {
+                ctrl.update_settings(|config| {
+                    config.location = LocationConfig {
+                        city: city.to_string(),
+                        latitude: None,
+                        longitude: None,
+                    };
+                });
+            }
+        });
+        let weak = Rc::downgrade(self);
+        window.on_corner_chosen(move |corner, action| {
+            let action = CORNER_ACTIONS.get(action as usize);
+            if let (Some(ctrl), Some((action, _))) = (weak.upgrade(), action) {
+                ctrl.update_settings(|config| {
+                    let corners = &mut config.corners;
+                    *match corner {
+                        0 => &mut corners.top_left,
+                        1 => &mut corners.top_right,
+                        2 => &mut corners.bottom_left,
+                        _ => &mut corners.bottom_right,
+                    } = *action;
+                });
+            }
+        });
+        let weak = Rc::downgrade(self);
+        window.on_feed_saved(move |url| {
+            if let Some(ctrl) = weak.upgrade() {
+                ctrl.settings_window.set_feed_busy(true);
+                ctrl.save_calendar_feed(url.to_string());
+            }
+        });
+        let weak = Rc::downgrade(self);
+        window.on_page_opened(move |page| {
+            if let Some(ctrl) = weak.upgrade().filter(|_| page == USAGE_PAGE) {
+                ctrl.show_screen_time();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        window.on_usage_cleared(move || {
+            if let Some(ctrl) = weak.upgrade() {
+                ctrl.clear_screen_time();
+            }
+        });
+    }
+
+    /// Turns the agenda on with the first address, since that is why it was entered.
+    pub(super) fn calendar_feed_saved(self: &Rc<Self>, result: Result<String, String>) {
+        self.settings_window.set_feed_busy(false);
+        let has_feed = self.has_calendar_feed();
+        let is_on = self.domain.borrow().config.calendar.agenda;
+        if result.is_ok() && has_feed != is_on {
+            self.update_settings(|config| config.calendar.agenda = has_feed);
+        }
+        self.sync_settings_view();
+        let message = result.unwrap_or_else(|error| error);
+        self.settings_window.set_feedback(message.into());
+    }
+
     pub(super) fn wire_settings_callbacks(self: &Rc<Self>) {
+        self.wire_extra_settings();
         let weak = Rc::downgrade(self);
         self.settings_window.on_size_edited(move |slider, size| {
             if let Some(ctrl) = weak.upgrade() {
@@ -172,10 +263,37 @@ impl AppController {
             SettingsToggle::Downloads,
             SettingsToggle::RecycleBin,
         ]));
-        self.settings_window.set_launcher_toggles(toggles(&[
-            SettingsToggle::Clipboard,
-            SettingsToggle::Files,
+        self.settings_window
+            .set_launcher_toggles(toggles(&[SettingsToggle::Clipboard, SettingsToggle::Files]));
+        self.settings_window.set_calendar_toggles(toggles(&[
+            SettingsToggle::PrayerTimes,
+            SettingsToggle::Weather,
+            SettingsToggle::Agenda,
         ]));
+        self.settings_window
+            .set_usage_toggles(toggles(&[SettingsToggle::ScreenTime]));
+        let city = &domain.config.location.city;
+        let city = CITIES
+            .iter()
+            .position(|(name, ..)| name.eq_ignore_ascii_case(city));
+        self.settings_window
+            .set_city(city.map_or(-1, |index| index as i32));
+        self.settings_window.set_has_feed(self.has_calendar_feed());
+        let corners = &domain.config.corners;
+        let corners = [
+            corners.top_left,
+            corners.top_right,
+            corners.bottom_left,
+            corners.bottom_right,
+        ]
+        .map(|action| {
+            let index = CORNER_ACTIONS
+                .iter()
+                .position(|(known, _)| *known == action);
+            index.unwrap_or(0) as i32
+        });
+        self.settings_window
+            .set_corners(ModelRc::from(corners.as_slice()));
         self.settings_window
             .set_launcher_hotkey(domain.config.general.hotkey.as_str().into());
         self.settings_window
@@ -258,12 +376,18 @@ impl AppController {
 
         match saved {
             Ok(()) => {
-                let (clipboard_changed, files_changed) = {
+                let (clipboard_changed, files_changed, day_changed) = {
                     let mut domain = self.domain.borrow_mut();
                     let changed = (
                         domain.config.clipboard != outcome.config.clipboard,
                         domain.config.files != outcome.config.files,
+                        domain.config.calendar != outcome.config.calendar
+                            || domain.config.location != outcome.config.location,
                     );
+                    domain.config.calendar = outcome.config.calendar;
+                    domain.config.location = outcome.config.location;
+                    domain.config.screen_time = outcome.config.screen_time;
+                    domain.config.corners = outcome.config.corners;
                     domain.config.taskbar = outcome.config.taskbar;
                     domain.config.dock = outcome.config.dock;
                     domain.config.clipboard = outcome.config.clipboard;
@@ -279,6 +403,11 @@ impl AppController {
                 if files_changed {
                     self.rescan_index();
                 }
+                if day_changed {
+                    self.restart_day_info();
+                }
+                self.sync_screen_time();
+                self.sync_corners();
                 self.sync_windows_key();
                 self.sync_settings_view();
                 self.sync_windows_taskbar();
@@ -324,6 +453,22 @@ fn toggle_text(toggle: SettingsToggle) -> (&'static str, &'static str) {
             "Simpan riwayat clipboard",
             "Hanya teks, terenkripsi di komputer ini. Teks rahasia dari password manager dilewati.",
         ),
+        SettingsToggle::PrayerTimes => (
+            "Jadwal sholat",
+            "Dihitung di komputer ini dengan metode Kemenag, tanpa internet.",
+        ),
+        SettingsToggle::Weather => (
+            "Cuaca",
+            "Memakai internet: meminta cuaca ke open-meteo.com dengan lokasi yang dibulatkan.",
+        ),
+        SettingsToggle::Agenda => (
+            "Agenda",
+            "Memakai internet: membaca kalender dari alamat di bawah.",
+        ),
+        SettingsToggle::ScreenTime => (
+            "Catat waktu layar",
+            "Hanya nama aplikasi dan lamanya, di komputer ini, selama 30 hari.",
+        ),
         SettingsToggle::Files => (
             "Cari file di folder pribadi",
             "Desktop, Documents, Downloads, Pictures, Music, dan Videos.",
@@ -345,6 +490,10 @@ fn config_toggle(config: &mut AppConfig, toggle: SettingsToggle) -> Option<&mut 
         SettingsToggle::Autostart | SettingsToggle::DarkMode => return None,
         SettingsToggle::Clipboard => &mut config.clipboard.enabled,
         SettingsToggle::Files => &mut config.files.enabled,
+        SettingsToggle::PrayerTimes => &mut config.calendar.prayer_times,
+        SettingsToggle::Weather => &mut config.calendar.weather,
+        SettingsToggle::Agenda => &mut config.calendar.agenda,
+        SettingsToggle::ScreenTime => &mut config.screen_time.enabled,
         SettingsToggle::ShowStart => &mut config.dock.show_start,
         SettingsToggle::WindowsKey => &mut config.launcher.windows_key,
         SettingsToggle::ReplaceTaskbar => &mut config.taskbar.hide_windows_taskbar,

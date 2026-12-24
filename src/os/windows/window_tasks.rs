@@ -11,10 +11,12 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
-use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount};
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
+use windows::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetForegroundWindow, GetShellWindow, GetWindow, GetWindowLongPtrW,
@@ -25,6 +27,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::monitor::PhysicalRect;
 use crate::features::calendar::Date;
+
+/// Result of `GetTimeZoneInformation` during daylight saving time.
+const TIME_ZONE_ID_DAYLIGHT: u32 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WindowTaskId {
@@ -234,6 +239,35 @@ pub fn today() -> Date {
         year: i32::from(now.wYear),
         month: u32::from(now.wMonth),
         day: u32::from(now.wDay),
+    }
+}
+
+pub fn minutes_since_midnight() -> i32 {
+    let now = unsafe { GetLocalTime() };
+    i32::from(now.wHour) * 60 + i32::from(now.wMinute)
+}
+
+pub fn utc_offset_minutes() -> i32 {
+    let mut zone = TIME_ZONE_INFORMATION::default();
+    let season = unsafe { GetTimeZoneInformation(&mut zone) };
+    let extra = if season == TIME_ZONE_ID_DAYLIGHT {
+        zone.DaylightBias
+    } else {
+        zone.StandardBias
+    };
+    -(zone.Bias + extra)
+}
+
+/// Time since the last key press or mouse movement.
+pub fn idle_time() -> Duration {
+    let mut last = LASTINPUTINFO {
+        cbSize: size_of::<LASTINPUTINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        let _ = GetLastInputInfo(&mut last);
+        // Both counters wrap around after 49 days, and so does their difference.
+        Duration::from_millis(u64::from(GetTickCount().wrapping_sub(last.dwTime)))
     }
 }
 

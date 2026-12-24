@@ -3,28 +3,32 @@ use std::mem::size_of;
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::DataExchange::{
     AddClipboardFormatListener, RemoveClipboardFormatListener,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::RemoteDesktop::{
+    WTSRegisterSessionNotification, WTSUnRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
+};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Shell::{
-    FOLDERID_RecycleBinFolder, SHCNRF_InterruptLevel, SHCNRF_ShellLevel,
-    SHChangeNotifyDeregister, SHChangeNotifyEntry, SHChangeNotifyRegister, SHGetKnownFolderIDList,
-    ABM_NEW, ABM_REMOVE, ABN_FULLSCREENAPP, ABN_POSCHANGED, ABN_STATECHANGE, APPBARDATA,
-    SHCNE_ALLEVENTS,
+    FOLDERID_RecycleBinFolder, SHCNRF_InterruptLevel, SHCNRF_ShellLevel, SHChangeNotifyDeregister,
+    SHChangeNotifyEntry, SHChangeNotifyRegister, SHGetKnownFolderIDList, ABM_NEW, ABM_REMOVE,
+    ABN_FULLSCREENAPP, ABN_POSCHANGED, ABN_STATECHANGE, APPBARDATA, SHCNE_ALLEVENTS,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DeregisterShellHookWindow, DestroyWindow, GetForegroundWindow,
     GetWindowThreadProcessId, RegisterClassExW, RegisterShellHookWindow, RegisterWindowMessageW,
     EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW, EVENT_SYSTEM_FOREGROUND, HSHELL_HIGHBIT,
-    HSHELL_LANGUAGE,    HSHELL_REDRAW, HSHELL_WINDOWACTIVATED, HSHELL_WINDOWCREATED, HSHELL_WINDOWDESTROYED,
-    HSHELL_WINDOWREPLACED, OBJID_WINDOW, PBT_APMPOWERSTATUSCHANGE, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLIPBOARDUPDATE, WM_DISPLAYCHANGE, WM_ENDSESSION, WM_POWERBROADCAST,
-    WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
+    HSHELL_LANGUAGE, HSHELL_REDRAW, HSHELL_WINDOWACTIVATED, HSHELL_WINDOWCREATED,
+    HSHELL_WINDOWDESTROYED, HSHELL_WINDOWREPLACED, OBJID_WINDOW, PBT_APMPOWERSTATUSCHANGE,
+    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLIPBOARDUPDATE, WM_DISPLAYCHANGE,
+    WM_ENDSESSION, WM_POWERBROADCAST, WM_WTSSESSION_CHANGE, WNDCLASSEXW, WS_EX_TOOLWINDOW,
+    WS_POPUP, WTS_CONSOLE_CONNECT, WTS_CONSOLE_DISCONNECT, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
 
+use super::hot_corners::Corner;
 use super::taskbar_host;
 
 pub const SHELL_RECEIVER_CLASS_NAME: &str = "QuayraShellEventReceiver";
@@ -50,6 +54,9 @@ pub enum ShellEvent {
     ClipboardChanged,
     TrayChanged,
     LanguageChanged,
+    /// The user locked or unlocked the computer, or switched to another account.
+    SessionActive(bool),
+    CornerReached(Corner),
 }
 
 type ShellCallbackSlot = Option<Box<dyn Fn(ShellEvent)>>;
@@ -87,6 +94,14 @@ unsafe extern "system" fn shell_receiver_wnd_proc(
     if msg == WM_QUAYRA_RECYCLE_BIN {
         emit(ShellEvent::RecycleBinChanged);
         return LRESULT(0);
+    }
+
+    if msg == WM_WTSSESSION_CHANGE {
+        match wparam.0 as u32 {
+            WTS_SESSION_LOCK | WTS_CONSOLE_DISCONNECT => emit(ShellEvent::SessionActive(false)),
+            WTS_SESSION_UNLOCK | WTS_CONSOLE_CONNECT => emit(ShellEvent::SessionActive(true)),
+            _ => {}
+        }
     }
 
     if msg == WM_CLIPBOARDUPDATE {
@@ -260,6 +275,9 @@ impl ShellEventReceiver {
             taskbar_hook: None,
         };
         receiver.register_appbar();
+        unsafe {
+            let _ = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
+        }
         Ok(receiver)
     }
 
@@ -338,6 +356,7 @@ impl Drop for ShellEventReceiver {
         }
         unsafe {
             let _ = SHChangeNotifyDeregister(self.recycle_bin_registration);
+            let _ = WTSUnRegisterSessionNotification(self.hwnd);
         }
         taskbar_host::appbar_message(ABM_REMOVE, &mut self.appbar_data());
         if !self.hwnd.is_invalid() {

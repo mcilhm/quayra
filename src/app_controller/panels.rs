@@ -3,11 +3,14 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use slint::winit_030::WinitWindowAccessor;
+use slint::winit_030::{winit, EventResult, WinitWindowAccessor};
 use slint::{ComponentHandle, Timer, TimerMode};
 
+use crate::features::config::schema::CornerAction;
 use crate::features::dock::DockModel;
+use crate::os::traits::{PlatformServices, PowerAction};
 use crate::os::windows::backdrop::Backdrop;
+use crate::os::windows::hot_corners::{Corner, CornerWatch};
 use crate::os::windows::hwnd::extract_hwnd;
 use crate::os::windows::monitor::{
     avoid_desktop_panels, compute_dock_bounds, primary_monitor_metrics, PhysicalRect,
@@ -16,6 +19,7 @@ use crate::os::windows::shell_events::{ShellEvent, ShellEventReceiver};
 use crate::os::windows::status::StatusMonitor;
 use crate::os::windows::taskbar_host::{self, EdgeReservation, ScreenEdge};
 use crate::os::windows::tray_host::TrayHost;
+use crate::os::windows::window_ops::{open_task_view, show_desktop, take_screenshot};
 use crate::os::windows::window_style::{
     apply_acrylic, apply_dock_window_style, apply_panel_window_style, attach_brand_window_icon,
     set_window_hit_region,
@@ -27,7 +31,7 @@ use crate::ui_bridge::dock_vm::{
 };
 use crate::ui_bridge::status_vm::{battery_label, status_icons};
 
-use crate::ThemeTokens;
+use crate::{TaskbarItemKind, ThemeTokens};
 
 use super::{on_ui_thread, position_passive_window, AppController};
 
@@ -164,15 +168,14 @@ impl AppController {
     /// Keeps the blurred plate exactly behind the glass strip.
     pub(super) fn place_dock_backdrop(&self) {
         let backdrop = self.dock_backdrop.borrow();
-        let (Some(plate), Some(dock)) = (
-            backdrop.as_ref(),
-            extract_hwnd(self.dock_window.window()),
-        ) else {
+        let (Some(plate), Some(dock)) =
+            (backdrop.as_ref(), extract_hwnd(self.dock_window.window()))
+        else {
             return;
         };
         let [x, y, width, height] = self.dock_strip.get();
-        let is_hidden = self.fullscreen_active.get()
-            && self.domain.borrow().config.dock.hide_on_fullscreen;
+        let is_hidden =
+            self.fullscreen_active.get() && self.domain.borrow().config.dock.hide_on_fullscreen;
         if is_hidden || width <= 0.0 {
             plate.hide();
             return;
@@ -252,7 +255,7 @@ impl AppController {
     }
 
     /// Where the glass strip sits on screen.
-    fn dock_strip_rect(&self) -> PhysicalRect {
+    pub(super) fn dock_strip_rect(&self) -> PhysicalRect {
         let bounds = self.dock_bounds.get();
         let strip = dock_strip_height(&self.domain.borrow().config.dock);
         let height = (f64::from(strip) * primary_monitor_metrics().scale_factor).round() as i32;
@@ -413,6 +416,7 @@ impl AppController {
                     if window.winit_window().await.is_ok() && ctrl.taskbar_visible.get() {
                         ctrl.style_panels();
                         ctrl.reposition_taskbar();
+                        ctrl.accept_files_on_bar();
                     }
                 }
             });
@@ -427,6 +431,7 @@ impl AppController {
             monitor.refresh_audio_device();
         }
         self.refresh_status();
+        self.refresh_day_info();
         let weak = Rc::downgrade(self);
         self.taskbar_clock
             .start(TimerMode::SingleShot, until_next_minute, move || {
@@ -447,6 +452,76 @@ impl AppController {
         self.show_quick_state();
     }
 
+    /// Files dropped anywhere on the bar go to the shelf.
+    fn accept_files_on_bar(&self) {
+        if self.bar_accepts_files.replace(true) {
+            return;
+        }
+        self.taskbar_window
+            .window()
+            .on_winit_window_event(|_, event| {
+                use winit::event::WindowEvent::{DroppedFile, HoveredFile, HoveredFileCancelled};
+                let dropped = match event {
+                    HoveredFile(_) => None,
+                    HoveredFileCancelled => Some(None),
+                    DroppedFile(path) => Some(Some(path.to_string_lossy().into_owned())),
+                    _ => return EventResult::Propagate,
+                };
+                on_ui_thread(move |ctrl| {
+                    ctrl.taskbar_window.set_drop_target(dropped.is_none());
+                    if let Some(path) = dropped.flatten() {
+                        ctrl.put_on_shelf(path);
+                    }
+                });
+                EventResult::Propagate
+            });
+    }
+
+    /// Watches the corners that have an action. They rest while an application fills the
+    /// screen, so games and films are not interrupted.
+    pub(super) fn sync_corners(&self) {
+        let screen = primary_monitor_metrics().monitor_rect;
+        let mut watches = self.corner_watches.borrow_mut();
+        watches.clear();
+        if self.fullscreen_active.get() {
+            return;
+        }
+        let wanted = Corner::ALL
+            .into_iter()
+            .filter(|corner| self.corner_action(*corner) != CornerAction::None);
+        watches.extend(wanted.filter_map(|corner| CornerWatch::start(corner, screen)));
+    }
+
+    fn corner_action(&self, corner: Corner) -> CornerAction {
+        let corners = &self.domain.borrow().config.corners;
+        match corner {
+            Corner::TopLeft => corners.top_left,
+            Corner::TopRight => corners.top_right,
+            Corner::BottomLeft => corners.bottom_left,
+            Corner::BottomRight => corners.bottom_right,
+        }
+    }
+
+    fn corner_reached(self: &Rc<Self>, corner: Corner) {
+        match self.corner_action(corner) {
+            CornerAction::None => {}
+            CornerAction::Launcher => self.toggle_launcher(),
+            CornerAction::TaskView => open_task_view(),
+            CornerAction::ShowDesktop => show_desktop(),
+            CornerAction::Notifications => self.open_page_of(TaskbarItemKind::Notifications),
+            CornerAction::Controls => self.open_page_of(TaskbarItemKind::Status),
+            CornerAction::Lock => {
+                let result = self
+                    .domain
+                    .borrow()
+                    .platform
+                    .execute_power(PowerAction::Lock);
+                self.report_launch(result);
+            }
+            CornerAction::Screenshot => take_screenshot(),
+        }
+    }
+
     pub(super) fn setup_shell_events(&self) {
         // Windows can deliver these in the middle of another call, so handle them afterwards.
         if let Ok(receiver) = ShellEventReceiver::start(|event| {
@@ -460,6 +535,7 @@ impl AppController {
         match event {
             ShellEvent::FullscreenChanged(is_full) => {
                 self.fullscreen_active.set(is_full);
+                self.sync_corners();
                 self.update_dock_visibility();
                 self.update_taskbar_visibility();
             }
@@ -480,6 +556,7 @@ impl AppController {
                 if self.taskbar_visible.get() {
                     self.reposition_taskbar();
                 }
+                self.sync_corners();
             }
             ShellEvent::WindowTasksChanged => self.queue_window_tasks_refresh(),
             ShellEvent::ForegroundChanged => {
@@ -517,6 +594,13 @@ impl AppController {
             ShellEvent::RecycleBinChanged => self.queue_recycle_bin_refresh(),
             ShellEvent::ClipboardChanged => self.clipboard_changed(),
             ShellEvent::TrayChanged => self.tray_changed(),
+            ShellEvent::SessionActive(false) => self.pause_screen_time(),
+            ShellEvent::SessionActive(true) => {
+                self.sync_screen_time();
+                self.queue_window_tasks_refresh();
+                self.refresh_dock_tasks();
+            }
+            ShellEvent::CornerReached(corner) => self.corner_reached(corner),
             ShellEvent::LanguageChanged => self.refresh_language(),
         }
     }
@@ -549,8 +633,10 @@ impl AppController {
     /// Deleting a folder sends many notifications; one icon update covers them all.
     fn queue_recycle_bin_refresh(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
-        self.recycle_bin_timer
-            .start(TimerMode::SingleShot, Duration::from_millis(400), move || {
+        self.recycle_bin_timer.start(
+            TimerMode::SingleShot,
+            Duration::from_millis(400),
+            move || {
                 if let Some(ctrl) = weak.upgrade() {
                     let mut dom = ctrl.domain.borrow_mut();
                     let dom = &mut *dom;
@@ -561,6 +647,7 @@ impl AppController {
                         &mut dom.platform,
                     );
                 }
-            });
+            },
+        );
     }
 }

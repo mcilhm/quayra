@@ -1,12 +1,18 @@
 pub mod autostart;
 pub mod backdrop;
+pub mod bluetooth;
 pub mod clipboard;
+pub mod drag_drop;
+pub mod hot_corners;
 pub mod hotkey;
 pub mod hwnd;
 pub mod icons;
+pub mod images;
 pub mod keyboard;
 pub mod monitor;
 pub mod notifications;
+pub mod online;
+pub mod pictures;
 pub mod power;
 pub mod privacy;
 pub mod process;
@@ -16,6 +22,7 @@ pub mod shell_events;
 pub mod shortcuts;
 pub mod single_instance;
 pub mod status;
+pub mod system_load;
 pub mod taskbar_host;
 pub mod thumbnail;
 pub mod tray_host;
@@ -24,22 +31,24 @@ pub mod window_style;
 pub mod window_tasks;
 pub mod windows_key;
 
-use crate::os::traits::{PlatformServices, PowerAction, RgbaIcon};
+use std::path::Path;
+
 use self::icons::{IconCache, LAUNCHER_ICON_CACHE_CAP};
+use self::pictures::PictureStore;
+use crate::features::clipboard_history::Clip;
+use crate::os::traits::{PlatformServices, PowerAction, RgbaIcon};
 
 pub struct WindowsPlatform {
     launcher_icon_cache: IconCache,
-}
-
-impl Default for WindowsPlatform {
-    fn default() -> Self {
-        Self::new()
-    }
+    /// Pictures from the clipboard history.
+    pub pictures: PictureStore,
 }
 
 impl WindowsPlatform {
-    pub fn new() -> Self {
+    /// `data_folder` is where Quayra keeps its own files.
+    pub fn new(data_folder: &Path) -> Self {
         Self {
+            pictures: PictureStore::new(data_folder.join("clips")),
             launcher_icon_cache: IconCache::new(LAUNCHER_ICON_CACHE_CAP),
         }
     }
@@ -67,7 +76,20 @@ impl PlatformServices for WindowsPlatform {
     }
 
     fn copy_clipboard_text(&self, text: &str) -> Result<(), String> {
-        clipboard::set_clipboard_unicode_text(text)
+        clipboard::set_text(text)
+    }
+
+    fn copy_clip(&self, clip: &Clip) -> Result<(), String> {
+        match clip {
+            Clip::Text(text) => clipboard::set_text(text),
+            Clip::Files(paths) => clipboard::set_files(paths),
+            Clip::Image(image) => clipboard::set_png(
+                &self
+                    .pictures
+                    .load(&image.id)
+                    .ok_or("Gambar ini sudah tidak tersimpan.")?,
+            ),
+        }
     }
 
     fn load_icon(&mut self, source_path: &str, sizes: &[u32]) -> Vec<RgbaIcon> {

@@ -1,41 +1,53 @@
 //! The panels that drop down from the top bar: system menu, tray, controls, notifications.
 
 use std::cell::{Cell, RefCell};
+use std::ffi::OsStr;
+use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use slint::winit_030::{winit, WinitWindowAccessor};
-use slint::{ComponentHandle, ModelRc, SharedString};
+use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode};
 
 use crate::features::calendar::{month_grid, month_label, shifted_month, WEEKDAYS};
+use crate::features::config::schema::TaskbarItem;
+use crate::features::dock::take_from_folder;
 use crate::features::launcher::LauncherEffect;
 use crate::os::traits::{PlatformServices, PowerAction};
+use crate::os::windows::bluetooth;
+use crate::os::windows::drag_drop::drag_file;
 use crate::os::windows::hwnd::extract_hwnd;
 use crate::os::windows::keyboard::active_language;
 use crate::os::windows::monitor::{primary_monitor_metrics, PhysicalRect};
 use crate::os::windows::notifications::{AppNotification, NotificationCenter};
 use crate::os::windows::privacy;
 use crate::os::windows::process::packaged_target;
-use crate::os::windows::quick_controls::{QuickControls, QuickRequest, QuickState};
+use crate::os::windows::quick_controls::{NowPlaying, QuickControls, QuickRequest, QuickState};
+use crate::os::windows::system_load::LoadMeter;
 use crate::os::windows::tray_host::{self, TrayClick};
 use crate::os::windows::window_ops::take_screenshot;
 use crate::os::windows::window_style::focus_launcher_window;
 use crate::os::windows::window_tasks::today;
-use crate::ui_bridge::flyout_vm::{notification_items, quick_data, sensor_icons, tray_items};
-use crate::{FlyoutPage, QuickAction, SystemAction, TaskbarItemKind};
+use crate::ui_bridge::flyout_vm::{
+    notification_items, quick_data, sensor_icons, speed_label, tray_items,
+};
+use crate::ui_bridge::{physical_size, rgba_icon_to_slint_image};
+use crate::{
+    DeviceData, FlyoutPage, LoadData, PlaceData, QuickAction, SystemAction, TaskbarItemKind,
+};
 
 use super::{on_ui_thread, AppController};
 
 const SCREEN_MARGIN: f64 = 8.0;
 const CLICK_TIME: Duration = Duration::from_millis(500);
+const LOAD_INTERVAL: Duration = Duration::from_millis(1_500);
 
 #[derive(Default)]
 pub(super) struct FlyoutState {
-    /// The bar item whose panel is open, and its center in logical pixels.
-    open: Cell<Option<(TaskbarItemKind, f32)>>,
+    open: Cell<Option<Open>>,
     /// Pressing the bar takes the focus from an open panel, which closes it before the click
     /// arrives. That click must not open it again.
-    lost_focus: Cell<Option<(TaskbarItemKind, Instant)>>,
+    lost_focus: Cell<Option<(Source, Instant)>>,
     listening: Cell<bool>,
     month_offset: Cell<i32>,
     notification_center: RefCell<Option<NotificationCenter>>,
@@ -45,6 +57,27 @@ pub(super) struct FlyoutState {
     seen_until: Cell<Option<i64>>,
     controls: RefCell<Option<QuickControls>>,
     quick: RefCell<QuickState>,
+    load_meter: RefCell<LoadMeter>,
+    load_timer: Timer,
+    /// Paths of the files on the shelf.
+    shelf: RefCell<Vec<String>>,
+    dragging: Cell<bool>,
+}
+
+/// What a panel was opened from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Source {
+    Bar(TaskbarItemKind),
+    /// Index of the pin.
+    DockFolder(usize),
+}
+
+#[derive(Clone, Copy)]
+struct Open {
+    source: Source,
+    page: FlyoutPage,
+    /// Center of the source in logical pixels of its window.
+    center: f32,
 }
 
 fn page_of(kind: TaskbarItemKind) -> FlyoutPage {
@@ -52,7 +85,10 @@ fn page_of(kind: TaskbarItemKind) -> FlyoutPage {
         TaskbarItemKind::System => FlyoutPage::System,
         TaskbarItemKind::Tray => FlyoutPage::Tray,
         TaskbarItemKind::Status => FlyoutPage::Controls,
-        TaskbarItemKind::Notifications | TaskbarItemKind::Clock => FlyoutPage::Notifications,
+        TaskbarItemKind::Notifications | TaskbarItemKind::Clock | TaskbarItemKind::Weather => {
+            FlyoutPage::Notifications
+        }
+        TaskbarItemKind::Shelf => FlyoutPage::Shelf,
         _ => FlyoutPage::None,
     }
 }
@@ -65,6 +101,7 @@ fn unix_now() -> i64 {
 
 impl AppController {
     pub(super) fn wire_flyout_callbacks(self: &Rc<Self>) {
+        self.wire_places();
         let window = &self.flyout_window;
         let weekdays: Vec<SharedString> = WEEKDAYS.iter().map(|name| (*name).into()).collect();
         window.set_weekdays(ModelRc::from(weekdays.as_slice()));
@@ -161,6 +198,10 @@ impl AppController {
         privacy::watch(|| on_ui_thread(|ctrl| ctrl.refresh_sensors()));
         self.refresh_sensors();
         self.refresh_language();
+        // Players report their songs from now on.
+        if self.bar_has(TaskbarItem::Activity) {
+            self.send_quick_request(QuickRequest::Refresh);
+        }
     }
 
     fn refresh_sensors(&self) {
@@ -174,50 +215,97 @@ impl AppController {
     }
 
     pub(super) fn toggle_flyout(self: &Rc<Self>, kind: TaskbarItemKind, center: f32) {
-        let open = self.flyouts.open.get().map(|(kind, _)| kind);
+        let page = match kind {
+            TaskbarItemKind::Activity if self.activity_is_media.get() => FlyoutPage::Controls,
+            TaskbarItemKind::Activity => FlyoutPage::Notifications,
+            _ => page_of(kind),
+        };
+        self.toggle_source(Open {
+            source: Source::Bar(kind),
+            page,
+            center,
+        });
+    }
+
+    pub(super) fn toggle_dock_folder(self: &Rc<Self>, index: usize, center: f32) {
+        self.close_previews();
+        self.toggle_source(Open {
+            source: Source::DockFolder(index),
+            page: FlyoutPage::Folder,
+            center,
+        });
+    }
+
+    fn toggle_source(self: &Rc<Self>, open: Open) {
+        let current = self.flyouts.open.get().map(|open| open.source);
         let just_closed = self
             .flyouts
             .lost_focus
             .take()
-            .is_some_and(|(closed, at)| closed == kind && at.elapsed() < CLICK_TIME);
-        if open == Some(kind) || just_closed {
+            .is_some_and(|(closed, at)| closed == open.source && at.elapsed() < CLICK_TIME);
+        if current == Some(open.source) || just_closed {
             self.close_flyout();
         } else {
-            self.open_flyout(kind, center);
+            self.open_flyout(open);
         }
+    }
+
+    /// Opens a panel without a click, from the corner of the screen it belongs to.
+    pub(super) fn open_page_of(self: &Rc<Self>, kind: TaskbarItemKind) {
+        let bar = self.taskbar_bounds.get();
+        self.open_flyout(Open {
+            source: Source::Bar(kind),
+            page: page_of(kind),
+            center: (f64::from(bar.width) / self.scale.get()) as f32,
+        });
     }
 
     pub(super) fn close_flyout(&self) {
+        // Closing the window in the middle of a drag would end the drag.
+        if self.flyouts.dragging.get() {
+            return;
+        }
         if self.flyouts.open.take().is_some() {
+            self.flyouts.load_timer.stop();
             self.taskbar_window.set_has_open_item(false);
             let _ = self.flyout_window.hide();
             self.flyout_window.set_page(FlyoutPage::None);
-            // Icon and notification images are only needed while they are on screen.
+            // Images are only needed while they are on screen.
             self.flyout_window.set_tray_items(ModelRc::default());
             self.flyout_window.set_notifications(ModelRc::default());
+            self.flyout_window.set_shelf(ModelRc::default());
+            self.flyout_window.set_folder(ModelRc::default());
         }
     }
 
-    fn open_flyout(self: &Rc<Self>, kind: TaskbarItemKind, center: f32) {
+    fn open_flyout(self: &Rc<Self>, open: Open) {
         self.hide_launcher();
-        self.flyouts.open.set(Some((kind, center)));
-        self.taskbar_window.set_open_item(kind);
-        self.taskbar_window.set_has_open_item(true);
+        self.flyouts.open.set(Some(open));
+        if let Source::Bar(kind) = open.source {
+            self.taskbar_window.set_open_item(kind);
+        }
+        self.taskbar_window
+            .set_has_open_item(matches!(open.source, Source::Bar(_)));
         self.flyout_window.set_pending_action(SystemAction::None);
-        match page_of(kind) {
+        match open.page {
             FlyoutPage::Tray => self.show_tray_icons(),
+            FlyoutPage::Shelf => self.show_shelf(),
+            FlyoutPage::Folder => self.show_folder(),
             FlyoutPage::Controls => {
                 self.send_quick_request(QuickRequest::Refresh);
                 self.show_quick_state();
+                self.start_load_meter();
+                self.read_device_batteries();
             }
             FlyoutPage::Notifications => {
                 self.flyouts.month_offset.set(0);
+                self.refresh_day_info();
                 self.show_calendar();
                 self.show_notifications();
             }
             _ => {}
         }
-        self.flyout_window.set_page(page_of(kind));
+        self.flyout_window.set_page(open.page);
         if self.flyout_window.show().is_err() {
             self.close_flyout();
             return;
@@ -246,8 +334,9 @@ impl AppController {
                             .with_winit_window(|window| window.has_focus())
                             .unwrap_or(false);
                         if !has_focus {
-                            if let Some((kind, _)) = ctrl.flyouts.open.get() {
-                                ctrl.flyouts.lost_focus.set(Some((kind, Instant::now())));
+                            if let Some(open) = ctrl.flyouts.open.get() {
+                                let closed = (open.source, Instant::now());
+                                ctrl.flyouts.lost_focus.set(Some(closed));
                             }
                             ctrl.close_flyout();
                         }
@@ -257,9 +346,10 @@ impl AppController {
             });
     }
 
-    /// Places the panel below its bar item. Runs again when the content changes its size.
+    /// Places the panel at its bar item or Dock folder. Runs again when the content changes
+    /// its size.
     fn layout_flyout(&self) {
-        let Some((_, center)) = self.flyouts.open.get() else {
+        let Some(open) = self.flyouts.open.get() else {
             return;
         };
         let Some(hwnd) = extract_hwnd(self.flyout_window.window()) else {
@@ -268,17 +358,28 @@ impl AppController {
         let metrics = primary_monitor_metrics();
         let screen = metrics.monitor_rect;
         let px = |logical: f64| (logical * metrics.scale_factor).round() as i32;
-        let width = px(f64::from(self.flyout_window.get_panel_width()));
-        let height = px(f64::from(self.flyout_window.get_panel_height()));
         let margin = px(SCREEN_MARGIN);
         let bar = self.taskbar_bounds.get();
+        let top = bar.y + bar.height + margin;
+        let available = screen.y + screen.height - margin - top;
+        self.flyout_window
+            .set_available_height((f64::from(available) / metrics.scale_factor) as f32);
+        let width = px(f64::from(self.flyout_window.get_panel_width()));
+        let height = px(f64::from(self.flyout_window.get_panel_height()));
         let left = screen.x + margin;
         let right = (screen.x + screen.width - margin - width).max(left);
+        let (window_left, y) = match open.source {
+            Source::Bar(_) => (bar.x, top),
+            Source::DockFolder(_) => (
+                self.dock_bounds.get().x,
+                self.dock_strip_rect().y - margin - height,
+            ),
+        };
         focus_launcher_window(
             hwnd,
             PhysicalRect {
-                x: (bar.x + px(f64::from(center)) - width / 2).clamp(left, right),
-                y: bar.y + bar.height + margin,
+                x: (window_left + px(f64::from(open.center)) - width / 2).clamp(left, right),
+                y,
                 width,
                 height,
             },
@@ -289,7 +390,169 @@ impl AppController {
         self.flyouts
             .open
             .get()
-            .is_some_and(|(kind, _)| page_of(kind) == page)
+            .is_some_and(|open| open.page == page)
+    }
+
+    // --- Shelf
+
+    pub(super) fn put_on_shelf(&self, path: String) {
+        {
+            let mut shelf = self.flyouts.shelf.borrow_mut();
+            if !shelf.contains(&path) {
+                shelf.push(path);
+            }
+        }
+        self.show_shelf();
+    }
+
+    fn show_shelf(&self) {
+        let shelf = self.flyouts.shelf.borrow();
+        self.taskbar_window.set_shelf_count(shelf.len() as i32);
+        if !self.is_page_open(FlyoutPage::Shelf) {
+            return;
+        }
+        let rows: Vec<PlaceData> = shelf
+            .iter()
+            .map(|path| {
+                let name = Path::new(path).file_name().unwrap_or(OsStr::new(path));
+                self.place(&name.to_string_lossy(), path, false)
+            })
+            .collect();
+        drop(shelf);
+        self.flyout_window.set_shelf(ModelRc::from(rows.as_slice()));
+        self.layout_flyout();
+    }
+
+    fn place(&self, name: &str, target: &str, running: bool) -> PlaceData {
+        let size = [physical_size(24.0, self.scale.get())];
+        let icon = self
+            .domain
+            .borrow_mut()
+            .platform
+            .load_icon(target, &size)
+            .pop();
+        PlaceData {
+            name: name.into(),
+            has_icon: icon.is_some(),
+            icon: icon
+                .as_ref()
+                .map(rgba_icon_to_slint_image)
+                .unwrap_or_default(),
+            running,
+        }
+    }
+
+    fn drag_from_shelf(self: &Rc<Self>, index: usize) {
+        let path = self.flyouts.shelf.borrow().get(index).cloned();
+        let window = self.flyout_window.window();
+        let (Some(path), Some(hwnd)) = (path, extract_hwnd(window)) else {
+            return;
+        };
+        // The drag has its own message loop, in which the pointer keeps moving.
+        if self.flyouts.dragging.replace(true) {
+            return;
+        }
+        let was_taken = drag_file(hwnd, &path);
+        self.flyouts.dragging.set(false);
+        if was_taken && !Path::new(&path).exists() {
+            self.flyouts.shelf.borrow_mut().retain(|kept| *kept != path);
+            self.show_shelf();
+        }
+        // Windows kept the release of the button to itself.
+        let position = slint::LogicalPosition::new(-1.0, -1.0);
+        window.dispatch_event(slint::platform::WindowEvent::PointerReleased {
+            position,
+            button: slint::platform::PointerEventButton::Left,
+        });
+        let has_focus = window
+            .with_winit_window(|window| window.has_focus())
+            .unwrap_or(false);
+        if !has_focus {
+            self.close_flyout();
+        }
+    }
+
+    // --- Dock folder
+
+    fn show_folder(&self) {
+        let Some(Source::DockFolder(index)) = self.flyouts.open.get().map(|open| open.source)
+        else {
+            return;
+        };
+        let folder = self.domain.borrow().dock_model.pins().get(index).cloned();
+        let Some(folder) = folder else { return };
+        let rows: Vec<PlaceData> = folder
+            .items
+            .iter()
+            .map(|pin| self.place(&pin.name, &pin.target, self.is_pin_running(pin)))
+            .collect();
+        self.flyout_window.set_folder_title(folder.name.into());
+        self.flyout_window
+            .set_folder(ModelRc::from(rows.as_slice()));
+    }
+
+    fn wire_places(self: &Rc<Self>) {
+        let window = &self.flyout_window;
+        let weak = Rc::downgrade(self);
+        window.on_shelf_opened(move |index| {
+            if let Some(ctrl) = weak.upgrade() {
+                let path = ctrl.flyouts.shelf.borrow().get(index as usize).cloned();
+                if let Some(path) = path {
+                    ctrl.open_from_flyout(&path, "");
+                }
+            }
+        });
+        let weak = Rc::downgrade(self);
+        window.on_shelf_removed(move |index| {
+            if let Some(ctrl) = weak.upgrade() {
+                if (index as usize) < ctrl.flyouts.shelf.borrow().len() {
+                    ctrl.flyouts.shelf.borrow_mut().remove(index as usize);
+                }
+                ctrl.show_shelf();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        window.on_shelf_dragged(move |index| {
+            // Starting the drag inside the callback would block Slint in the middle of it.
+            let weak = weak.clone();
+            Timer::single_shot(Duration::ZERO, move || {
+                if let Some(ctrl) = weak.upgrade() {
+                    ctrl.drag_from_shelf(index as usize);
+                }
+            });
+        });
+        let weak = Rc::downgrade(self);
+        window.on_shelf_cleared(move || {
+            if let Some(ctrl) = weak.upgrade() {
+                ctrl.flyouts.shelf.borrow_mut().clear();
+                ctrl.show_shelf();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        window.on_folder_opened(move |item| {
+            if let Some(ctrl) = weak.upgrade() {
+                if let Some(folder) = ctrl.open_folder_index() {
+                    ctrl.close_flyout();
+                    ctrl.activate_folder_item(folder, item as usize);
+                }
+            }
+        });
+        let weak = Rc::downgrade(self);
+        window.on_folder_removed(move |item| {
+            if let Some(ctrl) = weak.upgrade() {
+                if let Some(folder) = ctrl.open_folder_index() {
+                    ctrl.close_flyout();
+                    ctrl.edit_pins(|pins| take_from_folder(pins, folder, item as usize));
+                }
+            }
+        });
+    }
+
+    fn open_folder_index(&self) -> Option<usize> {
+        match self.flyouts.open.get()?.source {
+            Source::DockFolder(index) => Some(index),
+            Source::Bar(_) => None,
+        }
     }
 
     // --- Tray
@@ -303,11 +566,8 @@ impl AppController {
 
     fn show_tray_icons(&self) {
         let dark = self.domain.borrow().config.general.theme.is_dark();
-        self.flyout_window.set_tray_items(tray_items(
-            &tray_host::icons(),
-            dark,
-            self.scale.get(),
-        ));
+        self.flyout_window
+            .set_tray_items(tray_items(&tray_host::icons(), dark, self.scale.get()));
     }
 
     // --- Controls
@@ -321,6 +581,7 @@ impl AppController {
                     on_ui_thread(|ctrl| {
                         *ctrl.flyouts.quick.borrow_mut() = state;
                         ctrl.show_quick_state();
+                        ctrl.refresh_activity();
                         if ctrl.is_page_open(FlyoutPage::Controls) {
                             ctrl.layout_flyout();
                         }
@@ -328,6 +589,53 @@ impl AppController {
                 })
             })
             .send(request);
+    }
+
+    pub(super) fn now_playing(&self) -> Option<NowPlaying> {
+        let media = self.flyouts.quick.borrow().media.clone();
+        media.filter(|media| media.playing)
+    }
+
+    /// Reads the load every second and a half for as long as the panel is open.
+    fn start_load_meter(self: &Rc<Self>) {
+        *self.flyouts.load_meter.borrow_mut() = LoadMeter::default();
+        self.show_system_load();
+        let weak = Rc::downgrade(self);
+        self.flyouts
+            .load_timer
+            .start(TimerMode::Repeated, LOAD_INTERVAL, move || {
+                if let Some(ctrl) = weak.upgrade() {
+                    ctrl.show_system_load();
+                }
+            });
+    }
+
+    fn show_system_load(&self) {
+        let load = self.flyouts.load_meter.borrow_mut().read();
+        self.flyout_window.set_system_load(LoadData {
+            cpu: load.cpu as i32,
+            memory: load.memory as i32,
+            received: speed_label(load.received).into(),
+            sent: speed_label(load.sent).into(),
+        });
+    }
+
+    fn read_device_batteries(&self) {
+        std::thread::spawn(|| {
+            let list = bluetooth::batteries();
+            on_ui_thread(move |ctrl| {
+                let rows: Vec<DeviceData> = list
+                    .iter()
+                    .map(|device| DeviceData {
+                        name: device.name.as_str().into(),
+                        battery: format!("{}%", device.percent).into(),
+                    })
+                    .collect();
+                ctrl.flyout_window
+                    .set_devices(ModelRc::from(rows.as_slice()));
+                ctrl.layout_flyout();
+            });
+        });
     }
 
     pub(super) fn show_quick_state(&self) {
@@ -364,8 +672,12 @@ impl AppController {
             QuickAction::Next => self.send_quick_request(QuickRequest::Next),
             QuickAction::Settings => self.open_from_flyout("ms-settings:", ""),
             QuickAction::Power => {
-                let center = self.flyouts.open.get().map_or(0.0, |(_, center)| center);
-                self.open_flyout(TaskbarItemKind::System, center);
+                self.flyouts.load_timer.stop();
+                self.open_flyout(Open {
+                    source: Source::Bar(TaskbarItemKind::System),
+                    page: FlyoutPage::System,
+                    center: self.flyouts.open.get().map_or(0.0, |open| open.center),
+                });
             }
         }
     }
@@ -462,7 +774,8 @@ impl AppController {
         let scale = primary_monitor_metrics().scale_factor;
         {
             let list = self.flyouts.notifications.borrow();
-            self.flyout_window.set_notifications_readable(list.is_some());
+            self.flyout_window
+                .set_notifications_readable(list.is_some());
             self.flyout_window.set_notifications(notification_items(
                 list.as_deref().unwrap_or_default(),
                 unix_now(),

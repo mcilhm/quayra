@@ -1,8 +1,11 @@
 use slint::{Image, ModelRc, SharedString, VecModel};
 
+use crate::features::clipboard_history::Clip;
 use crate::features::launcher::{LauncherMode, LauncherRow, LauncherState, RowCategory};
 use crate::features::system_commands::SystemCommandId;
 use crate::os::traits::{PlatformServices, WindowPlacement};
+use crate::os::windows::images::preview;
+use crate::os::windows::pictures::PictureStore;
 use crate::ui_bridge::{physical_size, rgba_icon_to_slint_image};
 use crate::{KeyHint, LauncherRowData, LauncherWindow};
 
@@ -19,6 +22,7 @@ fn category_label(category: RowCategory) -> &'static str {
         RowCategory::File => "File",
         RowCategory::Link => "Web",
         RowCategory::Text => "Teks",
+        RowCategory::Image => "Gambar",
     }
 }
 
@@ -50,6 +54,7 @@ fn glyph(row: &LauncherRow) -> &'static str {
             RowCategory::Link => "\u{e774}",
             RowCategory::Text => "\u{e8e4}",
             RowCategory::File => "\u{e8a5}",
+            RowCategory::Image => "\u{e8b9}",
             RowCategory::System | RowCategory::App => "\u{ecaa}",
         },
     }
@@ -112,15 +117,15 @@ pub fn sync_launcher_mode(launcher_win: &LauncherWindow, state: &LauncherState) 
         LauncherMode::Clipboard => (
             "Riwayat clipboard",
             "\u{e77f}",
-            "Cari teks yang pernah disalin",
+            "Cari teks, gambar, atau file yang pernah disalin",
             hints(&[
                 ("Tempel", "Enter"),
                 ("Salin", "Ctrl Enter"),
                 ("Hapus", "Ctrl Del"),
                 ("Kembali", "Esc"),
             ]),
-            "Tidak ada teks",
-            "Teks yang Anda salin akan muncul di sini",
+            "Belum ada isi",
+            "Yang Anda salin akan muncul di sini",
         ),
         LauncherMode::Files => (
             "Cari file",
@@ -147,4 +152,50 @@ pub fn sync_launcher_mode(launcher_win: &LauncherWindow, state: &LauncherState) 
     launcher_win.set_empty_hint(empty_hint.into());
     launcher_win.set_selected_index(state.selected_index() as i32);
     launcher_win.set_banner_text(SharedString::from(state.banner().unwrap_or("")));
+}
+
+/// Matches the detail view in `launcher_window.slint`.
+const DETAIL_SIZE: (f64, f64) = (358.0, 350.0);
+const DETAIL_CHARACTERS: usize = 3_000;
+
+/// Shows the selected entry of the clipboard history in full.
+pub fn sync_clip_detail(
+    launcher_win: &LauncherWindow,
+    clip: Option<&Clip>,
+    scale: f64,
+    pictures: &PictureStore,
+) {
+    launcher_win.set_has_detail(clip.is_some());
+    let mut picture = Image::default();
+    let text = match clip {
+        Some(Clip::Text(text)) => text.chars().take(DETAIL_CHARACTERS).collect(),
+        Some(Clip::Files(paths)) => paths.join("\n"),
+        Some(Clip::Image(image)) => {
+            let shown = pictures.load(&image.id).and_then(|png| {
+                preview(
+                    &png,
+                    physical_size(DETAIL_SIZE.0, scale),
+                    physical_size(DETAIL_SIZE.1, scale),
+                )
+            });
+            match shown {
+                Some(shown) => {
+                    picture = rgba_icon_to_slint_image(&shown);
+                    String::new()
+                }
+                None => "Gambar ini sudah tidak tersimpan.".to_string(),
+            }
+        }
+        None => String::new(),
+    };
+    launcher_win.set_detail_text(text.into());
+    launcher_win.set_detail_image(picture);
+    launcher_win.set_detail_info(
+        clip.map(|clip| match clip {
+            Clip::Image(_) => clip.title(),
+            _ => clip.description(),
+        })
+        .unwrap_or_default()
+        .into(),
+    );
 }

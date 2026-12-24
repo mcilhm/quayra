@@ -19,7 +19,9 @@ fn readable_on(mut icon: RgbaIcon, dark: bool) -> RgbaIcon {
     let average = visible().map(|px| usize::from(px[1])).sum::<usize>() / count;
     if is_gray && (if dark { average < 70 } else { average > 185 }) {
         for px in icon.data.chunks_exact_mut(4) {
-            px[..3].iter_mut().for_each(|channel| *channel = 255 - *channel);
+            px[..3]
+                .iter_mut()
+                .for_each(|channel| *channel = 255 - *channel);
         }
     }
     icon
@@ -77,31 +79,62 @@ pub fn quick_data(state: &QuickState, status: Option<&SystemStatus>) -> QuickDat
         has_brightness: state.brightness.is_some(),
         brightness: state.brightness.map_or(0, i32::from),
         has_media: media.is_some(),
-        media_title: media.map(|media| media.title.as_str()).unwrap_or_default().into(),
-        media_artist: media.map(|media| media.artist.as_str()).unwrap_or_default().into(),
+        media_title: media
+            .map(|media| media.title.as_str())
+            .unwrap_or_default()
+            .into(),
+        media_artist: media
+            .map(|media| media.artist.as_str())
+            .unwrap_or_default()
+            .into(),
         media_playing: media.is_some_and(|media| media.playing),
         has_battery: battery.is_some(),
         battery: battery
             .map(|battery| {
-                let state = if battery.charging { ", mengisi daya" } else { "" };
+                let state = if battery.charging {
+                    ", mengisi daya"
+                } else {
+                    ""
+                };
                 format!("{}%{state}", battery.percent)
             })
             .unwrap_or_default()
             .into(),
-        battery_glyph: battery.map(battery_icon).map(String::from).unwrap_or_default().into(),
+        battery_glyph: battery
+            .map(battery_icon)
+            .map(String::from)
+            .unwrap_or_default()
+            .into(),
+    }
+}
+
+pub fn speed_label(bytes_per_second: u64) -> String {
+    match bytes_per_second {
+        0..=999_999 => format!("{} KB/s", bytes_per_second / 1_000),
+        _ => format!("{:.1} MB/s", bytes_per_second as f64 / 1_000_000.0),
     }
 }
 
 pub fn sensor_icons(sensors: SensorUse) -> String {
-    [(sensors.microphone, '\u{e720}'), (sensors.camera, '\u{e722}')]
-        .into_iter()
-        .filter_map(|(used, glyph)| used.then_some(glyph))
-        .collect()
+    [
+        (sensors.microphone, '\u{e720}'),
+        (sensors.camera, '\u{e722}'),
+    ]
+    .into_iter()
+    .filter_map(|(used, glyph)| used.then_some(glyph))
+    .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn speeds_switch_units_where_the_number_gets_long() {
+        assert_eq!(speed_label(999), "0 KB/s");
+        assert_eq!(speed_label(250_000), "250 KB/s");
+        assert_eq!(speed_label(12_340_000), "12.3 MB/s");
+    }
 
     #[test]
     fn only_colorless_icons_that_would_vanish_are_inverted() {

@@ -32,6 +32,11 @@ export component LauncherWindow inherits Window {
     in property <[KeyHint]> hints;
     in property <string> empty-title;
     in property <string> empty-hint;
+    // Shows the selected entry of the clipboard history in full.
+    in property <bool> has-detail;
+    in property <string> detail-text;
+    in property <image> detail-image;
+    in property <string> detail-info;
 
     callback query-edited(string);
     callback move-up();
@@ -100,7 +105,42 @@ export component LauncherWindow inherits Window {
                     Label { text: root.empty-hint; font-size: 12px; color: ThemeTokens.text-secondary; horizontal-alignment: center; }
                 }
 
+                if root.has-detail : Rectangle {
+                    x: 310px;
+                    width: parent.width - 310px;
+                    Rectangle { x: 0px; width: 1px; background: ThemeTokens.border; }
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 12px;
+                        Rectangle {
+                            vertical-stretch: 1;
+                            clip: true;
+                            if root.detail-text != "" : Text {
+                                x: 0px;
+                                y: 0px;
+                                width: parent.width;
+                                height: parent.height;
+                                text: root.detail-text;
+                                font-family: ThemeTokens.text-font;
+                                font-size: 13px;
+                                color: ThemeTokens.text-primary;
+                                wrap: word-wrap;
+                                overflow: elide;
+                            }
+                            if root.detail-text == "" : Image {
+                                width: min(parent.width, self.source.width * 1phx);
+                                height: min(parent.height, self.source.height * 1phx);
+                                source: root.detail-image;
+                                image-fit: contain;
+                            }
+                        }
+                        Label { text: root.detail-info; font-size: 12px; color: ThemeTokens.text-secondary; }
+                    }
+                }
+
                 list := Flickable {
+                    x: 0px;
+                    width: root.has-detail ? 310px : parent.width;
                     visible: root.rows.length > 0;
                     mouse-drag-pan-enabled: false;
                     content-height: root.rows.length * 50px + 14px;
@@ -113,7 +153,7 @@ export component LauncherWindow inherits Window {
                         for row[idx] in root.rows : ResultItem {
                             title: row.title;
                             subtitle: row.subtitle;
-                            category: row.category;
+                            category: root.has-detail ? "" : row.category;
                             glyph: row.glyph;
                             icon: row.icon;
                             has-icon: row.has-icon;

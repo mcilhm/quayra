@@ -7,6 +7,8 @@ pub struct ResolvedPin {
     pub target: String,
     pub args: String,
     pub working_dir: String,
+    /// Applications in this folder; empty for an application.
+    pub items: Vec<ResolvedPin>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -14,46 +16,33 @@ pub struct DockModel {
     pins: Vec<ResolvedPin>,
 }
 
+fn resolve(pins: &[PinConfig], platform: &dyn PlatformServices) -> Vec<ResolvedPin> {
+    pins.iter()
+        .map(|pin| {
+            let expand = |text: &str| platform.expand_env(text.trim());
+            let primary = expand(&pin.target);
+            let fallback = pin
+                .fallback_target
+                .as_deref()
+                .filter(|_| !platform.executable_exists(&primary))
+                .map(expand)
+                .filter(|fallback| platform.executable_exists(fallback));
+            ResolvedPin {
+                name: pin.name.clone(),
+                target: fallback.unwrap_or(primary),
+                args: expand(&pin.args),
+                working_dir: expand(&pin.working_dir),
+                items: resolve(&pin.items, platform),
+            }
+        })
+        .collect()
+}
+
 impl DockModel {
     pub fn from_config(pins: &[PinConfig], platform: &dyn PlatformServices) -> Self {
-        let resolved = pins
-            .iter()
-            .map(|pin| {
-                let primary = platform.expand_env(pin.target.trim());
-                let target = if platform.executable_exists(&primary) {
-                    primary
-                } else if let Some(fallback) = &pin.fallback_target {
-                    let expanded_fb = platform.expand_env(fallback.trim());
-                    if platform.executable_exists(&expanded_fb) {
-                        expanded_fb
-                    } else {
-                        primary
-                    }
-                } else {
-                    primary
-                };
-
-                let args = if pin.args.is_empty() {
-                    String::new()
-                } else {
-                    platform.expand_env(&pin.args)
-                };
-                let working_dir = if pin.working_dir.trim().is_empty() {
-                    String::new()
-                } else {
-                    platform.expand_env(pin.working_dir.trim())
-                };
-
-                ResolvedPin {
-                    name: pin.name.clone(),
-                    target,
-                    args,
-                    working_dir,
-                }
-            })
-            .collect();
-
-        Self { pins: resolved }
+        Self {
+            pins: resolve(pins, platform),
+        }
     }
 
     pub fn pins(&self) -> &[ResolvedPin] {
@@ -69,9 +58,53 @@ impl DockModel {
     }
 }
 
+/// Puts the pin at `from` into the one at `onto`, which becomes a folder if it is not one yet.
+pub fn merge_pins(pins: &mut Vec<PinConfig>, from: usize, onto: usize) {
+    let valid = from < pins.len() && onto < pins.len() && from != onto;
+    // Folders do not nest.
+    if !valid || !pins[from].items.is_empty() {
+        return;
+    }
+    let moved = pins[from].clone();
+    if pins[onto].items.is_empty() {
+        let first = pins[onto].clone();
+        pins[onto] = PinConfig {
+            items: vec![first],
+            ..PinConfig::new("Folder", "")
+        };
+    }
+    pins[onto].items.push(moved);
+    pins.remove(from);
+}
+
+/// Takes one application out of the folder at `folder` and places it behind the folder. A
+/// folder with a single application left turns back into that application.
+pub fn take_from_folder(pins: &mut Vec<PinConfig>, folder: usize, item: usize) {
+    let Some(items) = pins.get_mut(folder).map(|pin| &mut pin.items) else {
+        return;
+    };
+    if item >= items.len() {
+        return;
+    }
+    let taken = items.remove(item);
+    if items.len() == 1 {
+        pins[folder] = pins[folder].items.remove(0);
+    }
+    pins.insert(folder + 1, taken);
+}
+
+/// Replaces the folder at `folder` with its applications.
+pub fn ungroup(pins: &mut Vec<PinConfig>, folder: usize) {
+    if pins.get(folder).is_some_and(|pin| !pin.items.is_empty()) {
+        let items = pins.remove(folder).items;
+        pins.splice(folder..folder, items);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::features::clipboard_history::Clip;
     use crate::os::traits::{PowerAction, RgbaIcon};
     use std::cell::RefCell;
 
@@ -119,6 +152,10 @@ mod tests {
             Ok(())
         }
 
+        fn copy_clip(&self, _clip: &Clip) -> Result<(), String> {
+            Ok(())
+        }
+
         fn copy_clipboard_text(&self, _text: &str) -> Result<(), String> {
             Ok(())
         }
@@ -131,13 +168,7 @@ mod tests {
     #[test]
     fn dock_resolves_env_vars_and_falls_back_when_primary_target_missing() {
         let pins = vec![
-            PinConfig {
-                name: "Explorer".to_string(),
-                target: "%WINDIR%\\explorer.exe".to_string(),
-                fallback_target: None,
-                args: String::new(),
-                working_dir: String::new(),
-            },
+            PinConfig::new("Explorer", "%WINDIR%\\explorer.exe"),
             PinConfig {
                 name: "Terminal".to_string(),
                 target: "wt.exe".to_string(),
@@ -146,6 +177,7 @@ mod tests {
                 ),
                 args: "-NoLogo".to_string(),
                 working_dir: "%WINDIR%".to_string(),
+                items: Vec::new(),
             },
         ];
 
@@ -164,13 +196,7 @@ mod tests {
 
     #[test]
     fn launch_pin_dispatches_to_platform_and_rejects_out_of_bounds() {
-        let pins = vec![PinConfig {
-            name: "Explorer".to_string(),
-            target: "%WINDIR%\\explorer.exe".to_string(),
-            fallback_target: None,
-            args: String::new(),
-            working_dir: String::new(),
-        }];
+        let pins = vec![PinConfig::new("Explorer", "%WINDIR%\\explorer.exe")];
         let platform = FakePlatform::new();
         let dock = DockModel::from_config(&pins, &platform);
 
@@ -179,5 +205,41 @@ mod tests {
         assert_eq!(platform.launched.borrow()[0].0, "C:\\Windows\\explorer.exe");
 
         assert!(dock.launch_pin(99, &platform).is_err());
+    }
+    #[test]
+    fn folders_form_grow_shrink_and_dissolve_without_losing_a_pin() {
+        let mut pins: Vec<PinConfig> = ["a", "b", "c", "d"]
+            .iter()
+            .map(|name| PinConfig::new(name, name))
+            .collect();
+        let shape = |pins: &[PinConfig]| -> String {
+            let names = |pins: &[PinConfig]| {
+                let names: Vec<_> = pins.iter().map(|pin| pin.name.as_str()).collect();
+                names.join("")
+            };
+            pins.iter()
+                .map(|pin| match pin.items.as_slice() {
+                    [] => pin.name.clone(),
+                    items => format!("({})", names(items)),
+                })
+                .collect()
+        };
+        merge_pins(&mut pins, 0, 2);
+        assert_eq!(shape(&pins), "b(ca)d");
+        merge_pins(&mut pins, 2, 1);
+        assert_eq!(shape(&pins), "b(cad)");
+        merge_pins(&mut pins, 1, 0);
+        assert_eq!(shape(&pins), "b(cad)");
+        take_from_folder(&mut pins, 1, 1);
+        assert_eq!(shape(&pins), "b(cd)a");
+        take_from_folder(&mut pins, 1, 0);
+        assert_eq!(shape(&pins), "bdca");
+        merge_pins(&mut pins, 0, 1);
+        ungroup(&mut pins, 0);
+        ungroup(&mut pins, 0);
+        assert_eq!(shape(&pins), "dbca");
+        merge_pins(&mut pins, 9, 0);
+        take_from_folder(&mut pins, 0, 0);
+        assert_eq!(shape(&pins), "dbca");
     }
 }

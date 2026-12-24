@@ -2,7 +2,7 @@ import { ThemeTokens } from "../theme/tokens.slint";
 import { Glyph, Label } from "../components/controls.slint";
 
 export enum TaskbarItemKind {
-    system, foreground, launcher, task-view, tray, sensors, language, status, notifications, settings, clock,
+    system, foreground, activity, launcher, task-view, tray, shelf, sensors, language, status, weather, notifications, settings, clock,
 }
 
 component BarItem inherits Rectangle {
@@ -14,6 +14,11 @@ component BarItem inherits Rectangle {
     in property <string> battery;
     in property <string> language;
     in property <string> sensors;
+    in property <string> activity;
+    in property <string> activity-glyph;
+    in property <int> shelf-count;
+    in property <string> weather;
+    in property <string> weather-glyph;
     in property <bool> has-news;
     in property <TaskbarItemKind> open-item;
     in property <bool> has-open-item;
@@ -23,7 +28,10 @@ component BarItem inherits Rectangle {
     private property <bool> interactive: root.kind != TaskbarItemKind.foreground && root.kind != TaskbarItemKind.sensors;
     // Items without anything to say take no space.
     private property <bool> empty: (root.kind == TaskbarItemKind.language && root.language == "")
-        || (root.kind == TaskbarItemKind.sensors && root.sensors == "");
+        || (root.kind == TaskbarItemKind.sensors && root.sensors == "")
+        || (root.kind == TaskbarItemKind.activity && root.activity == "")
+        || (root.kind == TaskbarItemKind.shelf && root.shelf-count == 0)
+        || (root.kind == TaskbarItemKind.weather && root.weather == "");
     private property <bool> open: root.has-open-item && root.open-item == root.kind;
     private property <string> glyph: root.kind == TaskbarItemKind.launcher ? "\u{e721}"
         : root.kind == TaskbarItemKind.task-view ? "\u{e7c4}"
@@ -31,10 +39,16 @@ component BarItem inherits Rectangle {
         : root.kind == TaskbarItemKind.notifications ? "\u{ea8f}"
         : root.kind == TaskbarItemKind.settings ? "\u{e713}"
         : root.kind == TaskbarItemKind.sensors ? root.sensors
+        : root.kind == TaskbarItemKind.activity ? root.activity-glyph
+        : root.kind == TaskbarItemKind.shelf ? "\u{e8b7}"
+        : root.kind == TaskbarItemKind.weather ? root.weather-glyph
         : root.kind == TaskbarItemKind.status ? root.status-icons : "";
     private property <string> text: root.kind == TaskbarItemKind.foreground ? root.foreground-app
         : root.kind == TaskbarItemKind.clock ? root.clock
         : root.kind == TaskbarItemKind.language ? root.language
+        : root.kind == TaskbarItemKind.activity ? root.activity
+        : root.kind == TaskbarItemKind.shelf ? root.shelf-count
+        : root.kind == TaskbarItemKind.weather ? root.weather
         : root.kind == TaskbarItemKind.status ? root.battery : "";
 
     visible: !root.empty;
@@ -42,7 +56,8 @@ component BarItem inherits Rectangle {
     border-radius: ThemeTokens.radius-control;
     background: area.pressed ? ThemeTokens.pressed
         : root.open ? ThemeTokens.selected
-        : root.interactive && area.has-hover ? ThemeTokens.hover : transparent;
+        : root.interactive && area.has-hover ? ThemeTokens.hover
+        : root.kind == TaskbarItemKind.activity ? ThemeTokens.card : transparent;
 
     content := HorizontalLayout {
         padding-left: 8px;
@@ -64,7 +79,7 @@ component BarItem inherits Rectangle {
             text: root.text;
             font-size: 12.5px;
             font-weight: root.kind == TaskbarItemKind.foreground ? 600 : 400;
-            max-width: 240px;
+            max-width: root.kind == TaskbarItemKind.activity ? 320px : 240px;
         }
     }
 
@@ -87,6 +102,9 @@ component BarItem inherits Rectangle {
             : root.kind == TaskbarItemKind.launcher ? "Cari"
             : root.kind == TaskbarItemKind.task-view ? "Tampilan tugas"
             : root.kind == TaskbarItemKind.tray ? "Ikon tray"
+            : root.kind == TaskbarItemKind.activity ? root.activity
+            : root.kind == TaskbarItemKind.shelf ? "Rak file, " + root.shelf-count + " item"
+            : root.kind == TaskbarItemKind.weather ? "Cuaca " + root.weather
             : root.kind == TaskbarItemKind.language ? "Ganti bahasa keyboard"
             : root.kind == TaskbarItemKind.status ? "Kontrol cepat"
             : root.kind == TaskbarItemKind.notifications ? "Notifikasi"
@@ -112,6 +130,13 @@ export component TaskbarWindow inherits Window {
     in property <string> battery;
     in property <string> language;
     in property <string> sensors;
+    in property <string> activity;
+    in property <string> activity-glyph;
+    in property <int> shelf-count;
+    in property <string> weather;
+    in property <string> weather-glyph;
+    // Files are being dragged over the bar.
+    in property <bool> drop-target;
     in property <bool> has-news;
     in property <TaskbarItemKind> open-item;
     in property <bool> has-open-item;
@@ -146,10 +171,25 @@ export component TaskbarWindow inherits Window {
                 battery: root.battery;
                 language: root.language;
                 sensors: root.sensors;
+                activity: root.activity;
+                activity-glyph: root.activity-glyph;
+                shelf-count: root.shelf-count;
+                weather: root.weather;
+                weather-glyph: root.weather-glyph;
                 has-news: root.has-news;
                 open-item: root.open-item;
                 has-open-item: root.has-open-item;
                 action(kind, center) => { root.action(kind, center); }
+            }
+        }
+
+        if root.drop-target : Rectangle {
+            background: ThemeTokens.accent;
+            Label {
+                text: "Lepas untuk menaruh di rak";
+                color: ThemeTokens.on-accent;
+                font-weight: 600;
+                horizontal-alignment: center;
             }
         }
     }

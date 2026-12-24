@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::features::location::coordinates;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeMode {
@@ -40,6 +42,8 @@ impl Default for GeneralConfig {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PinConfig {
     pub name: String,
+    /// Empty for a folder.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub target: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallback_target: Option<String>,
@@ -47,6 +51,22 @@ pub struct PinConfig {
     pub args: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub working_dir: String,
+    /// Applications in this folder.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<PinConfig>,
+}
+
+impl PinConfig {
+    pub fn new(name: &str, target: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            target: target.to_string(),
+            fallback_target: None,
+            args: String::new(),
+            working_dir: String::new(),
+            items: Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,6 +99,10 @@ pub struct TaskbarConfig {
     pub left: Vec<TaskbarItem>,
     pub center: Vec<TaskbarItem>,
     pub right: Vec<TaskbarItem>,
+    /// Items this file has been offered. New ones get their usual place once, so hidden
+    /// items stay hidden after an update.
+    #[serde(default)]
+    pub known: Vec<TaskbarItem>,
 }
 
 impl Default for TaskbarConfig {
@@ -88,17 +112,20 @@ impl Default for TaskbarConfig {
             hide_windows_taskbar: true,
             margin_top_px: 0,
             left: vec![TaskbarItem::System, TaskbarItem::Foreground],
-            center: Vec::new(),
+            center: vec![TaskbarItem::Activity],
             right: vec![
                 TaskbarItem::Sensors,
+                TaskbarItem::Shelf,
                 TaskbarItem::Launcher,
                 TaskbarItem::TaskView,
                 TaskbarItem::Tray,
                 TaskbarItem::Language,
                 TaskbarItem::Status,
+                TaskbarItem::Weather,
                 TaskbarItem::Notifications,
                 TaskbarItem::Clock,
             ],
+            known: TaskbarItem::ALL.to_vec(),
         }
     }
 }
@@ -109,18 +136,74 @@ pub enum TaskbarItem {
     /// Menu with settings and power options.
     System,
     Foreground,
+    /// What plays or comes up next.
+    Activity,
     Launcher,
     TaskView,
     Tray,
+    /// Shown while files are on the shelf.
+    Shelf,
     /// Shown while an application uses the microphone or camera.
     Sensors,
     /// Shown with more than one keyboard layout.
     Language,
     /// Network, volume, and battery.
     Status,
+    /// Shown while the weather is turned on.
+    Weather,
     Notifications,
     Settings,
     Clock,
+}
+
+impl TaskbarItem {
+    pub const ALL: [Self; 14] = [
+        Self::System,
+        Self::Foreground,
+        Self::Activity,
+        Self::Launcher,
+        Self::TaskView,
+        Self::Tray,
+        Self::Shelf,
+        Self::Sensors,
+        Self::Language,
+        Self::Status,
+        Self::Weather,
+        Self::Notifications,
+        Self::Settings,
+        Self::Clock,
+    ];
+    /// Files without a `known` list were written before these existed.
+    const ADDED_LATER: [Self; 3] = [Self::Activity, Self::Shelf, Self::Weather];
+}
+
+impl TaskbarConfig {
+    /// Places items that appeared in an update.
+    pub fn add_new_items(&mut self) {
+        let known: Vec<TaskbarItem> = if self.known.is_empty() {
+            let old = TaskbarItem::ALL.into_iter();
+            old.filter(|item| !TaskbarItem::ADDED_LATER.contains(item))
+                .collect()
+        } else {
+            self.known.clone()
+        };
+        let usual = Self::default();
+        for item in TaskbarItem::ALL {
+            let placed = [&self.left, &self.center, &self.right]
+                .iter()
+                .any(|group| group.contains(&item));
+            if placed || known.contains(&item) {
+                continue;
+            }
+            if usual.center.contains(&item) {
+                self.center.push(item);
+            } else if usual.right.contains(&item) {
+                // The clock keeps the corner.
+                self.right.insert(self.right.len().saturating_sub(1), item);
+            }
+        }
+        self.known = TaskbarItem::ALL.to_vec();
+    }
 }
 
 impl DockConfig {
@@ -162,37 +245,16 @@ impl Default for DockConfig {
             show_downloads: true,
             show_recycle_bin: true,
             pins: vec![
+                PinConfig::new("File Explorer", "%WINDIR%\\explorer.exe"),
                 PinConfig {
-                    name: "File Explorer".to_string(),
-                    target: "%WINDIR%\\explorer.exe".to_string(),
-                    fallback_target: None,
-                    args: String::new(),
-                    working_dir: String::new(),
-                },
-                PinConfig {
-                    name: "Windows Terminal".to_string(),
-                    target: "wt.exe".to_string(),
                     fallback_target: Some(
                         "%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
                             .to_string(),
                     ),
-                    args: String::new(),
-                    working_dir: String::new(),
+                    ..PinConfig::new("Windows Terminal", "wt.exe")
                 },
-                PinConfig {
-                    name: "Notepad".to_string(),
-                    target: "%WINDIR%\\notepad.exe".to_string(),
-                    fallback_target: None,
-                    args: String::new(),
-                    working_dir: String::new(),
-                },
-                PinConfig {
-                    name: "Calculator".to_string(),
-                    target: "calc.exe".to_string(),
-                    fallback_target: None,
-                    args: String::new(),
-                    working_dir: String::new(),
-                },
+                PinConfig::new("Notepad", "%WINDIR%\\notepad.exe"),
+                PinConfig::new("Calculator", "calc.exe"),
             ],
         }
     }
@@ -285,7 +347,87 @@ fn default_quicklinks() -> Vec<QuicklinkConfig> {
     .into()
 }
 
+/// Used for prayer times and the weather. Coordinates win over the city.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LocationConfig {
+    pub city: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latitude: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub longitude: Option<f64>,
+}
+
+impl Default for LocationConfig {
+    fn default() -> Self {
+        Self {
+            city: "Jakarta".to_string(),
+            latitude: None,
+            longitude: None,
+        }
+    }
+}
+
+impl LocationConfig {
+    pub fn coordinates(&self) -> Option<(f64, f64)> {
+        match (self.latitude, self.longitude) {
+            (Some(latitude), Some(longitude))
+                if latitude.abs() <= 90.0 && longitude.abs() <= 180.0 =>
+            {
+                Some((latitude, longitude))
+            }
+            _ => coordinates(&self.city),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CalendarConfig {
+    pub prayer_times: bool,
+    /// Asks open-meteo.com about once every half hour.
+    pub weather: bool,
+    /// Reads the calendar address saved in Settings about once every quarter of an hour.
+    pub agenda: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScreenTimeConfig {
+    pub enabled: bool,
+}
+
+impl Default for ScreenTimeConfig {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CornerAction {
+    #[default]
+    None,
+    Launcher,
+    TaskView,
+    ShowDesktop,
+    Notifications,
+    Controls,
+    Lock,
+    Screenshot,
+}
+
+/// What happens when the pointer rests in a corner of the screen.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CornersConfig {
+    pub top_left: CornerAction,
+    pub top_right: CornerAction,
+    pub bottom_left: CornerAction,
+    pub bottom_right: CornerAction,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
     pub general: GeneralConfig,
@@ -294,6 +436,10 @@ pub struct AppConfig {
     pub launcher: LauncherConfig,
     pub clipboard: ClipboardConfig,
     pub files: FilesConfig,
+    pub location: LocationConfig,
+    pub calendar: CalendarConfig,
+    pub screen_time: ScreenTimeConfig,
+    pub corners: CornersConfig,
     pub quicklinks: Vec<QuicklinkConfig>,
     pub snippets: Vec<SnippetConfig>,
 }
@@ -307,8 +453,59 @@ impl Default for AppConfig {
             launcher: LauncherConfig::default(),
             clipboard: ClipboardConfig::default(),
             files: FilesConfig::default(),
+            location: LocationConfig::default(),
+            calendar: CalendarConfig::default(),
+            screen_time: ScreenTimeConfig::default(),
+            corners: CornersConfig::default(),
             quicklinks: default_quicklinks(),
             snippets: Vec::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_bar_items_appear_once_and_hidden_ones_stay_hidden() {
+        let old =
+            "[taskbar]\nleft = [\"foreground\"]\ncenter = []\nright = [\"launcher\", \"clock\"]";
+        let mut config: AppConfig = toml::from_str(old).unwrap();
+        assert!(config.taskbar.known.is_empty());
+        config.taskbar.add_new_items();
+        assert_eq!(config.taskbar.left, [TaskbarItem::Foreground]);
+        assert_eq!(config.taskbar.center, [TaskbarItem::Activity]);
+        assert_eq!(
+            config.taskbar.right,
+            [
+                TaskbarItem::Launcher,
+                TaskbarItem::Shelf,
+                TaskbarItem::Weather,
+                TaskbarItem::Clock
+            ]
+        );
+        config.taskbar.center.clear();
+        config.taskbar.add_new_items();
+        assert!(config.taskbar.center.is_empty());
+    }
+
+    #[test]
+    fn folders_and_places_survive_a_roundtrip() {
+        let mut config = AppConfig::default();
+        config.dock.pins.push(PinConfig {
+            items: vec![PinConfig::new("A", "a.exe"), PinConfig::new("B", "b.exe")],
+            ..PinConfig::new("Kerja", "")
+        });
+        config.corners.top_left = CornerAction::TaskView;
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert_eq!(toml::from_str::<AppConfig>(&text).unwrap(), config);
+
+        assert!(config.location.coordinates().is_some());
+        config.location.city = "Tidak ada".into();
+        assert_eq!(config.location.coordinates(), None);
+        config.location.latitude = Some(-6.9);
+        config.location.longitude = Some(107.6);
+        assert_eq!(config.location.coordinates(), Some((-6.9, 107.6)));
     }
 }

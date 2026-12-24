@@ -4,6 +4,7 @@ use std::rc::Rc;
 use slint::{Model, ModelRc, SharedString};
 
 use crate::features::config::schema::PinConfig;
+use crate::features::dock::{ungroup, ResolvedPin};
 use crate::os::traits::PlatformServices;
 use crate::os::windows::process::{aliased_app_id, packaged_app_id};
 use crate::os::windows::window_ops::empty_recycle_bin;
@@ -45,7 +46,7 @@ impl AppController {
             .take(pins.len())
             .collect();
         let mut groups = vec![Vec::new(); rows.len()];
-        let pin_keys: Vec<_> = pins.iter().map(|pin| target_keys(&pin.target)).collect();
+        let pin_keys: Vec<_> = pins.iter().map(pin_keys).collect();
         let mut running_keys = Vec::new();
         let mut foreground = String::from("Desktop");
 
@@ -122,10 +123,17 @@ impl AppController {
             .iter()
             .map(|group| group.iter().map(|task| task.id).collect())
             .collect::<Vec<Vec<WindowTaskId>>>();
-        self.taskbar_window.set_foreground_app(foreground.into());
+        self.taskbar_window
+            .set_foreground_app(foreground.as_str().into());
         let count_changed = rows.len() != domain.dock_item_count;
         domain.dock_item_count = rows.len();
         drop(domain);
+        let app = if foreground == "Desktop" {
+            ""
+        } else {
+            &foreground
+        };
+        self.count_screen_time(Some(app));
         sync_dock_items(&self.dock_window, rows);
         if count_changed {
             self.reposition_dock();
@@ -155,6 +163,7 @@ impl AppController {
         match action {
             DockAction::OpenNew => self.launch_dock_item(index as usize),
             DockAction::TogglePin => self.toggle_pin(index as usize),
+            DockAction::Ungroup => self.edit_pins(|pins| ungroup(pins, index as usize)),
             DockAction::CloseWindows => {
                 let group = self.dock_task_groups.borrow().get(index as usize).cloned();
                 for task in group.into_iter().flatten() {
@@ -233,28 +242,74 @@ impl AppController {
                 .map(str::to_string);
             self.update_settings(|config| {
                 config.dock.pins.push(PinConfig {
-                    name,
-                    target,
                     fallback_target,
-                    args: String::new(),
-                    working_dir: String::new(),
+                    ..PinConfig::new(&name, &target)
                 })
             });
         }
     }
 
-    pub(super) fn move_pin(self: &Rc<Self>, from: usize, to: usize) {
-        let Some(pin) = self.domain.borrow().config.dock.pins.get(from).cloned() else {
-            return;
-        };
+    /// Applies `edit` to the pins, unless the file changed since they were loaded and the
+    /// positions may mean something else by now.
+    pub(super) fn edit_pins(self: &Rc<Self>, edit: impl FnOnce(&mut Vec<PinConfig>)) {
+        let shown = self.domain.borrow().config.dock.pins.clone();
         self.update_settings(|config| {
-            let pins = &mut config.dock.pins;
-            // Locate by value: the file may have been edited since it was loaded.
-            if let Some(from) = pins.iter().position(|other| *other == pin) {
+            if config.dock.pins == shown {
+                edit(&mut config.dock.pins);
+            }
+        });
+    }
+
+    fn windows_of(&self, pin: &ResolvedPin) -> Vec<WindowTaskId> {
+        let keys = pin_keys(pin);
+        let tasks = self.window_tasks.borrow();
+        let mut windows: Vec<_> = tasks
+            .iter()
+            .filter(|task| task_keys(task).iter().any(|key| keys.contains(key)))
+            .collect();
+        windows.sort_by_key(|task| !task.active);
+        windows.iter().map(|task| task.id).collect()
+    }
+
+    pub(super) fn is_pin_running(&self, pin: &ResolvedPin) -> bool {
+        !self.windows_of(pin).is_empty()
+    }
+
+    pub(super) fn activate_folder_item(self: &Rc<Self>, folder: usize, item: usize) {
+        let pin = {
+            let domain = self.domain.borrow();
+            let folder = domain.dock_model.pins().get(folder);
+            folder.and_then(|folder| folder.items.get(item)).cloned()
+        };
+        let Some(pin) = pin else { return };
+        if let Some(window) = self.windows_of(&pin).first() {
+            window.activate();
+            return;
+        }
+        let result =
+            self.domain
+                .borrow()
+                .platform
+                .launch_target(&pin.target, &pin.args, &pin.working_dir);
+        self.report_launch(result);
+    }
+
+    pub(super) fn move_pin(self: &Rc<Self>, from: usize, to: usize) {
+        self.edit_pins(|pins| {
+            if from < pins.len() {
                 let pin = pins.remove(from);
                 pins.insert(to.min(pins.len()), pin);
             }
         });
+    }
+}
+
+/// A folder answers to all of its applications.
+fn pin_keys(pin: &ResolvedPin) -> Vec<String> {
+    if pin.items.is_empty() {
+        target_keys(&pin.target)
+    } else {
+        pin.items.iter().flat_map(pin_keys).collect()
     }
 }
 

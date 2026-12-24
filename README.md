@@ -1,7 +1,8 @@
 # Quayra
 
 Dock, bar atas, dan launcher untuk Windows 10/11 dalam satu aplikasi. Quayra menggantikan
-taskbar Windows, ditulis dengan Rust dan Slint, dan tidak pernah membuka koneksi jaringan.
+taskbar Windows dan ditulis dengan Rust dan Slint. Quayra bekerja tanpa internet, kecuali Anda
+menyalakan cuaca atau agenda.
 
 ## Memasang
 
@@ -23,13 +24,18 @@ menyala** di Pengaturan.
 | Item | Klik untuk |
 | --- | --- |
 | Logo Quayra | Pengaturan, Task Manager, kunci, tidur, mulai ulang, matikan |
+| Tengah bar | Lagu yang diputar, atau sholat dan acara dalam 20 menit ke depan |
 | Cari, Tampilan tugas | Membuka launcher atau semua jendela |
+| Rak | File yang dititipkan; geser file ke bar untuk menaruh, geser keluar untuk mengambil |
 | Panah | Ikon tray semua aplikasi, dengan klik kiri, klik ganda, dan klik kanan |
-| Jaringan, volume, baterai | Wi-Fi, Bluetooth, volume, kecerahan, media, mode gelap |
-| Lonceng atau jam | Kalender dan notifikasi |
+| Jaringan, volume, baterai | Wi-Fi, Bluetooth, volume, kecerahan, media, mode gelap, beban CPU dan memori, baterai perangkat Bluetooth |
+| Lonceng, cuaca, atau jam | Kalender, jadwal sholat, agenda, dan notifikasi |
 
 Ikon mikrofon atau kamera muncul selama ada aplikasi yang memakainya. Bahasa keyboard muncul
 jika ada lebih dari satu. Posisi tiap item diatur di Pengaturan, halaman Bar atas.
+
+Rak hanya mengingat letak file, tidak menyalin atau memindahkannya, dan kosong lagi saat Quayra
+ditutup.
 
 Aplikasi yang sudah berjalan diminta mengirim ulang ikon tray-nya saat Quayra dibuka. Beberapa
 aplikasi mengabaikan permintaan itu, dan baru muncul setelah dibuka ulang atau jika Quayra
@@ -48,6 +54,12 @@ keyboard bisa membuka Quayra sebagai gantinya. Kombinasi seperti Win+E tetap ber
 | Arahkan kursor | Pratinjau jendela; klik untuk pindah, × untuk menutup |
 | Klik kanan | Pilih jendela, buka jendela baru, pin atau lepas pin, tutup |
 | Geser pin | Mengubah urutan |
+| Geser pin ke atas pin lain | Menggabungkan keduanya menjadi folder |
+
+## Sudut layar
+
+Setiap sudut layar bisa diberi aksi di Pengaturan, halaman Umum, misalnya menampilkan desktop
+atau mengunci layar. Sudut tidak bekerja selama ada aplikasi layar penuh.
 
 ## Launcher
 
@@ -57,7 +69,7 @@ keyboard bisa membuka Quayra sebagai gantinya. Kombinasi seperti Win+E tetap ber
 | `Ctrl+Alt+V` | Riwayat clipboard |
 | `Enter` | Jalankan, buka, atau tempel |
 | `Ctrl+Enter` | Salin tanpa menempel, atau tampilkan file di foldernya |
-| `Ctrl+Delete` | Hapus teks dari riwayat |
+| `Ctrl+Delete` | Hapus dari riwayat |
 | `Esc` | Kembali atau tutup |
 
 Ketik nama aplikasi atau file, hitungan seperti `125 * 48`, atau perintah seperti `kunci`,
@@ -87,13 +99,29 @@ Jl. Contoh No. 1
 Jakarta"""
 ```
 
+Untuk jadwal sholat dan cuaca di kota yang tidak ada di daftar, tulis koordinatnya:
+
+```toml
+[location]
+city = "Lembang"
+latitude = -6.81
+longitude = 107.62
+```
+
 Komentar di `config.toml` hilang saat pengaturan disimpan dari jendela Pengaturan.
 
 ## Privasi
 
-Riwayat clipboard hanya berisi teks, disimpan di komputer ini, dan dienkripsi untuk akun
-Windows Anda. Teks yang ditandai rahasia oleh password manager tidak disimpan. Matikan di
-Pengaturan, atau hapus lewat perintah **Hapus riwayat clipboard**.
+- **Riwayat clipboard** berisi teks, gambar, dan letak file. Semuanya disimpan di komputer ini dan
+  dienkripsi untuk akun Windows Anda. Isi yang ditandai rahasia oleh password manager tidak
+  disimpan. Matikan di Pengaturan, atau hapus lewat perintah **Hapus riwayat clipboard**.
+- **Waktu layar** hanya mencatat nama aplikasi dan lamanya, selama 30 hari. Judul jendela tidak
+  dicatat. Matikan atau hapus di Pengaturan, halaman Waktu layar.
+- **Jadwal sholat** dihitung di komputer ini.
+- **Cuaca** (bawaannya mati) menghubungi `api.open-meteo.com` dengan koordinat yang dibulatkan ke
+  sekitar 11 km.
+- **Agenda** (bawaannya mati) hanya menghubungi alamat iCal yang Anda isi. Alamat itu disimpan
+  terenkripsi, di luar `config.toml`.
 
 ## Jika taskbar Windows tidak kembali
 

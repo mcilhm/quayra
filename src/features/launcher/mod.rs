@@ -1,6 +1,6 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::features::clipboard_history::ClipboardHistory;
+use crate::features::clipboard_history::{Clip, ClipboardHistory};
 use crate::features::config::schema::{QuicklinkConfig, SnippetConfig};
 use crate::features::files::FileIndex;
 use crate::features::search::{CandidateAction, MatchCandidate, SearchEngine};
@@ -18,6 +18,7 @@ pub enum RowCategory {
     File,
     Link,
     Text,
+    Image,
 }
 
 /// What the list searches.
@@ -105,7 +106,11 @@ impl LauncherState {
         self.search();
     }
 
-    pub fn set_shortcuts(&mut self, quicklinks: Vec<QuicklinkConfig>, snippets: Vec<SnippetConfig>) {
+    pub fn set_shortcuts(
+        &mut self,
+        quicklinks: Vec<QuicklinkConfig>,
+        snippets: Vec<SnippetConfig>,
+    ) {
         self.engine.quicklinks = quicklinks;
         self.engine.snippets = snippets;
         self.search();
@@ -131,8 +136,8 @@ impl LauncherState {
     }
 
     /// Returns whether the history changed.
-    pub fn remember_copied_text(&mut self, text: String, max_items: usize) -> bool {
-        let changed = self.history.push(text, max_items);
+    pub fn remember_copy(&mut self, clip: Clip, max_items: usize) -> bool {
+        let changed = self.history.push(clip, max_items);
         if changed && self.mode == LauncherMode::Clipboard {
             self.search();
         }
@@ -260,19 +265,24 @@ impl LauncherState {
         self.enter_mode(LauncherMode::Everything, false);
     }
 
-    /// Removes the selected text from the clipboard history.
+    /// The selected entry of the clipboard history, for the detail view.
+    pub fn selected_clip(&self) -> Option<&Clip> {
+        let candidate = self.candidates.get(self.selected_index)?;
+        match &candidate.action {
+            CandidateAction::Paste(clip) if self.mode == LauncherMode::Clipboard => Some(clip),
+            _ => None,
+        }
+    }
+
+    /// Removes the selected entry from the clipboard history.
     pub fn delete_selected(&mut self) -> LauncherEffect {
         if self.mode != LauncherMode::Clipboard {
             return LauncherEffect::None;
         }
-        let Some(CandidateAction::Paste(text)) = self
-            .candidates
-            .get(self.selected_index)
-            .map(|candidate| &candidate.action)
-        else {
+        let Some(clip) = self.selected_clip().cloned() else {
             return LauncherEffect::None;
         };
-        self.history.remove(text);
+        self.history.remove(&clip);
         self.search();
         LauncherEffect::SaveClipboardHistory
     }
@@ -287,10 +297,9 @@ impl LauncherState {
             .get(self.selected_index)
             .map(|candidate| candidate.action.clone());
         match action {
-            Some(CandidateAction::Paste(text)) => self.finish(
-                platform.copy_clipboard_text(&text),
-                LauncherEffect::HideWindow,
-            ),
+            Some(CandidateAction::Paste(clip)) => {
+                self.finish(platform.copy_clip(&clip), LauncherEffect::HideWindow)
+            }
             Some(CandidateAction::OpenFile(path)) => {
                 self.finish(platform.reveal_file(&path), LauncherEffect::HideWindow)
             }
@@ -321,8 +330,8 @@ impl LauncherState {
                 platform.copy_clipboard_text(value),
                 LauncherEffect::HideWindow,
             ),
-            CandidateAction::Paste(text) => {
-                self.finish(platform.copy_clipboard_text(text), LauncherEffect::Paste)
+            CandidateAction::Paste(clip) => {
+                self.finish(platform.copy_clip(clip), LauncherEffect::Paste)
             }
             CandidateAction::OpenLink(target) | CandidateAction::OpenFile(target) => self.finish(
                 platform.launch_target(target, "", ""),
@@ -411,7 +420,9 @@ impl LauncherState {
                 CandidateAction::LaunchApp(_) => RowCategory::App,
                 CandidateAction::OpenFile(_) => RowCategory::File,
                 CandidateAction::OpenLink(_) => RowCategory::Link,
-                CandidateAction::Paste(_) => RowCategory::Text,
+                CandidateAction::Paste(Clip::Text(_)) => RowCategory::Text,
+                CandidateAction::Paste(Clip::Image(_)) => RowCategory::Image,
+                CandidateAction::Paste(Clip::Files(_)) => RowCategory::File,
             };
             let pending_confirm = self.pending_confirm_index == Some(idx);
             let subtitle = if pending_confirm {
@@ -467,7 +478,12 @@ mod tests {
             true
         }
 
-        fn launch_target(&self, target: &str, _args: &str, _working_dir: &str) -> Result<(), String> {
+        fn launch_target(
+            &self,
+            target: &str,
+            _args: &str,
+            _working_dir: &str,
+        ) -> Result<(), String> {
             if self.fail_launch {
                 Err("Gagal meluncurkan target uji".to_string())
             } else {
@@ -483,6 +499,13 @@ mod tests {
         fn execute_power(&self, action: PowerAction) -> Result<(), String> {
             self.power_calls.borrow_mut().push(action);
             Ok(())
+        }
+
+        fn copy_clip(&self, clip: &Clip) -> Result<(), String> {
+            match clip {
+                Clip::Text(text) => self.copy_clipboard_text(text),
+                _ => Ok(()),
+            }
         }
 
         fn copy_clipboard_text(&self, text: &str) -> Result<(), String> {
@@ -565,7 +588,10 @@ mod tests {
         // Now test full 2-step Enter confirmation on Restart Windows
         state.on_query_changed("Mulai ulang Windows");
         assert_eq!(state.activate_selected(&platform), LauncherEffect::None);
-        assert_eq!(state.activate_selected(&platform), LauncherEffect::HideWindow);
+        assert_eq!(
+            state.activate_selected(&platform),
+            LauncherEffect::HideWindow
+        );
         assert_eq!(
             *platform.power_calls.borrow(),
             vec![PowerAction::Lock, PowerAction::Restart]
@@ -604,11 +630,14 @@ mod tests {
     fn clipboard_mode_pastes_copies_deletes_and_returns_with_escape() {
         let platform = MockPlatform::new();
         let mut state = LauncherState::new(test_apps(), 8);
-        state.remember_copied_text("pertama".into(), 10);
-        state.remember_copied_text("kedua".into(), 10);
+        state.remember_copy(Clip::Text("pertama".into()), 10);
+        state.remember_copy(Clip::Text("kedua".into()), 10);
 
         state.on_query_changed("Riwayat clipboard");
-        assert_eq!(state.activate_selected(&platform), LauncherEffect::ClearQuery);
+        assert_eq!(
+            state.activate_selected(&platform),
+            LauncherEffect::ClearQuery
+        );
         assert_eq!(state.mode(), LauncherMode::Clipboard);
         assert_eq!(state.rows()[0].title, "kedua");
 
@@ -622,7 +651,10 @@ mod tests {
         );
         assert_eq!(platform.clipboard.borrow().as_deref(), Some("kedua"));
 
-        assert_eq!(state.delete_selected(), LauncherEffect::SaveClipboardHistory);
+        assert_eq!(
+            state.delete_selected(),
+            LauncherEffect::SaveClipboardHistory
+        );
         assert_eq!(state.rows().len(), 1);
         assert_eq!(state.on_escape(), LauncherEffect::ClearQuery);
         assert_eq!(state.mode(), LauncherMode::Everything);
@@ -637,13 +669,16 @@ mod tests {
         let platform = MockPlatform::new();
         let mut state = LauncherState::new(test_apps(), 8);
         state.on_query_changed("Notepad");
-        assert_eq!(state.activate_selected(&platform), LauncherEffect::HideWindow);
+        assert_eq!(
+            state.activate_selected(&platform),
+            LauncherEffect::HideWindow
+        );
         assert!(state.take_changed_usage().is_some());
         assert!(state.take_changed_usage().is_none());
         state.on_query_changed("");
         assert_eq!(state.rows()[0].title, "Notepad");
 
-        state.remember_copied_text("rahasia".into(), 10);
+        state.remember_copy(Clip::Text("rahasia".into()), 10);
         state.open_mode(LauncherMode::Clipboard);
         assert_eq!(state.activate_selected(&platform), LauncherEffect::Paste);
         assert!(state.take_changed_usage().is_none());

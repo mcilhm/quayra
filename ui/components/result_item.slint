@@ -51,7 +51,7 @@ export component ResultItem inherits Rectangle {
             }
         }
 
-        Label {
+        if root.category != "" : Label {
             text: root.category;
             font-size: 12px;
             color: ThemeTokens.text-secondary;

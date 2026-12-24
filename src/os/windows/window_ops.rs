@@ -5,7 +5,7 @@ use std::mem::size_of;
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP,
-    VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_S, VK_SHIFT, VK_SPACE, VK_TAB, VK_V,
+    VIRTUAL_KEY, VK_CONTROL, VK_D, VK_LWIN, VK_S, VK_SHIFT, VK_SPACE, VK_TAB, VK_V,
 };
 use windows::Win32::UI::Shell::SHEmptyRecycleBinW;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -72,12 +72,12 @@ impl ActiveWindow {
                 .to_string()
         };
         match placement {
-            WindowPlacement::Maximize => {
-                unsafe { ShowWindowAsync(self.0, SW_MAXIMIZE) }.ok().map_err(failed)
-            }
-            WindowPlacement::Restore => {
-                unsafe { ShowWindowAsync(self.0, SW_RESTORE) }.ok().map_err(failed)
-            }
+            WindowPlacement::Maximize => unsafe { ShowWindowAsync(self.0, SW_MAXIMIZE) }
+                .ok()
+                .map_err(failed),
+            WindowPlacement::Restore => unsafe { ShowWindowAsync(self.0, SW_RESTORE) }
+                .ok()
+                .map_err(failed),
             _ => {
                 if unsafe { IsZoomed(self.0) }.as_bool() || unsafe { IsIconic(self.0) }.as_bool() {
                     unsafe {
@@ -158,6 +158,10 @@ pub fn open_task_view() {
     press_keys(&[VK_LWIN, VK_TAB]);
 }
 
+pub fn show_desktop() {
+    press_keys(&[VK_LWIN, VK_D]);
+}
+
 pub fn switch_language() {
     press_keys(&[VK_LWIN, VK_SPACE]);
 }
@@ -173,8 +177,18 @@ mod tests {
 
     #[test]
     fn halves_cover_the_work_area_without_gap_and_center_keeps_the_size() {
-        let area = PhysicalRect { x: 100, y: 40, width: 1921, height: 1001 };
-        let current = PhysicalRect { x: 0, y: 0, width: 800, height: 5000 };
+        let area = PhysicalRect {
+            x: 100,
+            y: 40,
+            width: 1921,
+            height: 1001,
+        };
+        let current = PhysicalRect {
+            x: 0,
+            y: 0,
+            width: 800,
+            height: 5000,
+        };
         let left = placed(WindowPlacement::LeftHalf, area, current);
         let right = placed(WindowPlacement::RightHalf, area, current);
         assert_eq!(left.x + left.width, right.x);

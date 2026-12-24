@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use self::schema::AppConfig;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ConfigLoadOutcome {
     pub config: AppConfig,
     pub path: PathBuf,
@@ -36,8 +36,11 @@ pub fn load_or_init_config_at(path: &Path) -> ConfigLoadOutcome {
 
     match std::fs::read_to_string(path) {
         Ok(raw) => match toml::from_str::<AppConfig>(&raw) {
-            Ok(config) => ConfigLoadOutcome {
-                config,
+            Ok(mut config) => ConfigLoadOutcome {
+                config: {
+                    config.taskbar.add_new_items();
+                    config
+                },
                 path: path.to_path_buf(),
                 warning: None,
             },
@@ -143,7 +146,10 @@ mod tests {
         fs::write(&cfg_path, broken_content).unwrap();
 
         let outcome = load_or_init_config_at(&cfg_path);
-        assert!(outcome.warning.is_some(), "expected warning for invalid TOML");
+        assert!(
+            outcome.warning.is_some(),
+            "expected warning for invalid TOML"
+        );
         assert_eq!(outcome.config, AppConfig::default());
         assert_eq!(
             fs::read_to_string(&cfg_path).unwrap(),

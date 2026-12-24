@@ -27,6 +27,9 @@ impl Prayer {
     }
 }
 
+/// Minutes after local midnight, in the order of the day.
+pub type PrayerTimes = [(Prayer, i32); 6];
+
 /// Declination in radians and the equation of time in hours.
 fn sun(days_since_2000: f64) -> (f64, f64) {
     let anomaly = (357.529 + 0.985_600_28 * days_since_2000).to_radians();
@@ -42,14 +45,13 @@ fn sun(days_since_2000: f64) -> (f64, f64) {
     ((tilt.sin() * longitude.sin()).asin(), equation)
 }
 
-/// Minutes after local midnight, in the order of the day. `None` near the poles, where the
-/// sun does not reach the needed angles.
+/// `None` near the poles, where the sun does not reach the needed angles.
 pub fn prayer_times(
     date: Date,
     latitude: f64,
     longitude: f64,
     utc_offset_minutes: i32,
-) -> Option<[(Prayer, i32); 6]> {
+) -> Option<PrayerTimes> {
     // 2000-01-01 is day 10957 since 1970; the formulas count from its noon.
     let day = (date.day_number() - 10_957) as f64 - 0.5 - longitude / 360.0;
     let latitude = latitude.to_radians();
@@ -63,7 +65,11 @@ pub fn prayer_times(
             / (declination.cos() * latitude.cos());
         let hours = (cosine.abs() <= 1.0).then(|| cosine.acos().to_degrees() / 15.0)?;
         let noon = 12.0 - equation;
-        let hour = if after_noon { noon + hours } else { noon - hours };
+        let hour = if after_noon {
+            noon + hours
+        } else {
+            noon - hours
+        };
         Some(hour * 60.0 + shift)
     };
     let noon = (12.0 - sun(day + 0.5).1) * 60.0 + shift;
@@ -87,11 +93,7 @@ pub fn prayer_times(
 
 /// The next prayer after `now` (minutes after midnight) and how many minutes are left.
 /// Sunrise only marks the end of Fajr, so it is never next.
-pub fn next_prayer(
-    today: &[(Prayer, i32); 6],
-    tomorrow: &[(Prayer, i32); 6],
-    now: i32,
-) -> (Prayer, i32) {
+pub fn next_prayer(today: &PrayerTimes, tomorrow: &PrayerTimes, now: i32) -> (Prayer, i32) {
     today
         .iter()
         .filter(|(prayer, _)| *prayer != Prayer::Sunrise)
@@ -112,12 +114,60 @@ mod tests {
 
     /// Published by Kemenag for 20 March, 21 June, and 24 December 2026.
     const OFFICIAL: [(&str, i32, [&str; 3]); 6] = [
-        ("Jakarta", 7, ["04:42 05:54 12:04 15:13 18:07 19:15", "04:40 05:58 11:58 15:19 17:51 19:05", "04:15 05:34 11:56 15:22 18:10 19:25"]),
-        ("Banda Aceh", 7, ["05:29 06:40 12:50 15:59 18:53 20:01", "05:04 06:24 12:44 16:10 18:57 20:13", "05:23 06:41 12:42 16:03 18:35 19:50"]),
-        ("Makassar", 8, ["04:52 06:03 12:13 15:21 18:16 19:25", "04:48 06:06 12:08 15:29 18:02 19:16", "04:26 05:46 12:05 15:31 18:18 19:33"]),
-        ("Jayapura", 9, ["04:27 05:38 11:48 14:52 17:51 18:59", "04:18 05:36 11:42 15:06 17:41 18:56", "04:06 05:25 11:40 15:06 17:48 19:03"]),
-        ("Surabaya", 7, ["04:18 05:30 11:40 14:51 17:43 18:52", "04:19 05:37 11:34 14:54 17:25 18:39", "03:49 05:09 11:32 14:58 17:48 19:04"]),
-        ("Denpasar", 8, ["05:08 06:20 12:30 15:43 18:33 19:42", "05:11 06:29 12:24 15:43 18:13 19:27", "04:36 05:56 12:22 15:48 18:41 19:57"]),
+        (
+            "Jakarta",
+            7,
+            [
+                "04:42 05:54 12:04 15:13 18:07 19:15",
+                "04:40 05:58 11:58 15:19 17:51 19:05",
+                "04:15 05:34 11:56 15:22 18:10 19:25",
+            ],
+        ),
+        (
+            "Banda Aceh",
+            7,
+            [
+                "05:29 06:40 12:50 15:59 18:53 20:01",
+                "05:04 06:24 12:44 16:10 18:57 20:13",
+                "05:23 06:41 12:42 16:03 18:35 19:50",
+            ],
+        ),
+        (
+            "Makassar",
+            8,
+            [
+                "04:52 06:03 12:13 15:21 18:16 19:25",
+                "04:48 06:06 12:08 15:29 18:02 19:16",
+                "04:26 05:46 12:05 15:31 18:18 19:33",
+            ],
+        ),
+        (
+            "Jayapura",
+            9,
+            [
+                "04:27 05:38 11:48 14:52 17:51 18:59",
+                "04:18 05:36 11:42 15:06 17:41 18:56",
+                "04:06 05:25 11:40 15:06 17:48 19:03",
+            ],
+        ),
+        (
+            "Surabaya",
+            7,
+            [
+                "04:18 05:30 11:40 14:51 17:43 18:52",
+                "04:19 05:37 11:34 14:54 17:25 18:39",
+                "03:49 05:09 11:32 14:58 17:48 19:04",
+            ],
+        ),
+        (
+            "Denpasar",
+            8,
+            [
+                "05:08 06:20 12:30 15:43 18:33 19:42",
+                "05:11 06:29 12:24 15:43 18:13 19:27",
+                "04:36 05:56 12:22 15:48 18:41 19:57",
+            ],
+        ),
     ];
 
     #[test]
@@ -137,7 +187,10 @@ mod tests {
                     let expected: i32 =
                         hour.parse::<i32>().unwrap() * 60 + minute.parse::<i32>().unwrap();
                     let difference = (minutes - expected).abs();
-                    assert!(difference <= 1, "{city} {month}/{day} {prayer:?}: {difference}");
+                    assert!(
+                        difference <= 1,
+                        "{city} {month}/{day} {prayer:?}: {difference}"
+                    );
                     exact += i32::from(difference == 0);
                 }
             }

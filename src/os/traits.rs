@@ -1,3 +1,5 @@
+use crate::features::clipboard_history::Clip;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RgbaIcon {
     pub width: u32,
@@ -71,6 +73,7 @@ pub trait PlatformServices {
     fn reveal_file(&self, path: &str) -> Result<(), String>;
     fn execute_power(&self, action: PowerAction) -> Result<(), String>;
     fn copy_clipboard_text(&self, text: &str) -> Result<(), String>;
+    fn copy_clip(&self, clip: &Clip) -> Result<(), String>;
     /// The icon once per requested pixel size, or nothing if it has none.
     fn load_icon(&mut self, source_path: &str, sizes: &[u32]) -> Vec<RgbaIcon>;
 }

@@ -1,7 +1,7 @@
 import { ThemeTokens } from "../theme/tokens.slint";
 
-export enum DockAction { open-new, toggle-pin, close-windows, empty-trash, open-settings, hide-start, quit }
-export enum DockItemKind { app, start, folder, trash, launcher }
+export enum DockAction { open-new, toggle-pin, ungroup, close-windows, empty-trash, open-settings, hide-start, quit }
+export enum DockItemKind { app, group, start, folder, trash, launcher }
 
 export component DockIcon inherits Rectangle {
     in property <string> label;
@@ -27,6 +27,8 @@ export component DockIcon inherits Rectangle {
     in property <float> zoom;
     // Horizontal displacement while pins are being reordered.
     in property <length> shift;
+    // Another icon is held over this one and would form a folder with it.
+    in property <bool> merge-target;
 
     callback activated();
     callback window-activated(int);
@@ -84,7 +86,7 @@ export component DockIcon inherits Rectangle {
         width: root.size;
         height: root.size;
         border-radius: ThemeTokens.radius-card;
-        background: ta.pressed ? ThemeTokens.pressed : transparent;
+        background: root.merge-target ? ThemeTokens.accent : ta.pressed ? ThemeTokens.pressed : transparent;
         opacity: root.dragging ? 0.8 : 1;
 
         if root.icons.length > 0 : Image {
@@ -178,6 +180,14 @@ export component DockIcon inherits Rectangle {
             if root.kind == DockItemKind.app : MenuItem {
                 title: root.windows.length > 0 ? "Buka jendela baru" : "Buka";
                 activated => { root.action(DockAction.open-new); }
+            }
+            if root.kind == DockItemKind.group : MenuItem {
+                title: "Buka folder";
+                activated => { root.activated(); }
+            }
+            if root.kind == DockItemKind.group : MenuItem {
+                title: "Bongkar folder";
+                activated => { root.action(DockAction.ungroup); }
             }
             if root.kind == DockItemKind.app : MenuItem {
                 title: root.pinned ? "Lepas pin dari Dock" : "Pin ke Dock";

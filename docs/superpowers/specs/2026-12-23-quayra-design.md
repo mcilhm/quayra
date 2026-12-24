@@ -24,13 +24,13 @@ Pengguna desktop Windows yang menginginkan **Floating Dock** minimalis (ala Muel
 2. **Floating Dock:** Mengambang di bagian bawah monitor utama, transparan bergaya glassmorphism, tanpa border/titlebar OS, tidak muncul di Taskbar Windows maupun switcher `Alt + Tab`, memiliki animasi hover halus + label tooltip, tidak mencuri fokus dari aplikasi aktif saat diklik, dan meluncurkan aplikasi yang di-pin di `config.toml`.
 3. **Command Launcher (`Alt + Space`):** Muncul instan di tengah atas layar dengan fokus keyboard langsung terkunci pada kolom pencarian. Mendukung navigasi penuh via keyboard (`Up`, `Down`, `Enter`, `Esc`), pencarian fuzzy aplikasi terinstal dari Start Menu Windows (`.lnk`), kalkulator ekspresi matematika instan (tekan `Enter` untuk salin hasil ke Clipboard), dan perintah sistem Windows (`Lock`, `Sleep`, `Restart`, serta utilitas internal `Reload Config` dan `Quit Quayra`).
 4. **Hemat RAM & 0% Idle CPU:** Menggunakan arsitektur murni *event-driven* berbasis Win32 message loop (`WM_HOTKEY` dan `WindowEvent::Focused(false)`), ekstraksi ikon terukur dengan bounded LRU cache, serta reuse buffer pencarian.
-5. **100% Offline & Konfigurasi Lokal:** Seluruh konfigurasi disimpan dalam berkas `config.toml` lokal tanpa koneksi jaringan, analitik, atau dependensi WebView/Chromium.
+5. **Offline secara Bawaan & Konfigurasi Lokal** (diubah di bagian 8.13): Seluruh konfigurasi disimpan dalam berkas `config.toml` lokal tanpa koneksi jaringan, analitik, atau dependensi WebView/Chromium.
 6. **Arsitektur Modular Ketat:** Pemisahan satu arah antara **Komponen UI (`ui/` & `src/ui_bridge/`)**, **Fitur/Domain (`src/features/`)**, dan **Layer OS (`src/os/`)**.
 
 ### Non-Goals (Di Luar Cakupan v1)
 - Sistem plugin/ekstensi pihak ketiga atau runtime scripting (Lua/JS/WASM).
 - Pengindeksan seluruh berkas hard-disk (seperti pembacaan tabel NTFS MFT ala Everything); pencarian difokuskan pada aplikasi terinstal (`.lnk`), aplikasi pin, kalkulator, dan perintah sistem.
-- Pencarian web, cuaca, AI chat, atau fitur apa pun yang membutuhkan soket jaringan.
+- Pencarian web, AI chat, atau layanan daring lain. Pengecualiannya cuaca dan agenda, lihat bagian 8.13.
 - Editor visual untuk semua opsi `config.toml`. Pengaturan Quayra menyediakan pengaturan bar atas dan indikator Dock. Perintah `Reload Quayra Config` memuat pengaturan lain dari berkas lokal.
 - Multi-dock serentak di banyak monitor sekaligus (v1 menargetkan monitor utama dengan dukungan DPI scaling penuh).
 
@@ -339,7 +339,7 @@ Backend Direct3D membuat perangkat GPU dan mengompilasi shader untuk setiap jend
 - Aplikasi Store dibaca dari `shell:AppsFolder` dan dicocokkan lewat AppUserModelID.
 
 ### 8.4 Launcher
-- **Riwayat clipboard:** teks saja, maksimal 200 entri dan 2 MB, dienkripsi dengan DPAPI di `clipboard.bin`. Format `ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory = 0`, dan `Clipboard Viewer Ignore` dihormati.
+- **Riwayat clipboard:** teks, gambar, dan letak file (lihat 8.11), maksimal 200 entri dan 2 MB teks, dienkripsi dengan DPAPI di `clipboard.bin`. Format `ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory = 0`, dan `Clipboard Viewer Ignore` dihormati.
 - **Pencarian file:** hanya nama, dari folder pribadi pengguna dan `files.folders`, maksimal 100.000 entri di memori. Pengindeksan seluruh disk tetap di luar cakupan.
 - **Quicklinks:** membuka URL di browser. Quayra sendiri tetap tidak membuka koneksi jaringan.
 - **Urutan hasil** memakai hitungan pemakaian lokal di `usage.toml`. Teks yang diketik atau disalin tidak pernah dicatat di sana.
@@ -366,3 +366,24 @@ Renderer CPU meregangkan gambar dengan kasar. Karena itu ikon diambil dari dafta
 
 ### 8.10 Tombol Windows
 Jika dinyalakan, hook keyboard di thread sendiri mengenali ketukan tombol Windows saja. Tombol hanya dibandingkan, tidak pernah dicatat. Bawaannya mati.
+
+### 8.11 Clipboard gambar dan file
+Gambar diubah menjadi PNG di thread latar, lalu disimpan terenkripsi satu berkas per gambar di `clips/`, paling banyak 30. Berkas yang tidak lagi dirujuk riwayat dihapus saat riwayat disimpan. Untuk file, hanya letaknya yang disimpan.
+
+### 8.12 Panel kalender dan aktivitas
+- Jadwal sholat dihitung dari posisi matahari dengan sudut dan pembulatan Kemenag. Test membandingkannya dengan jadwal resmi enam kota pada tiga tanggal, dengan selisih paling banyak satu menit.
+- Bagian tengah bar menampilkan satu hal saja: lagu yang diputar, atau sholat dan acara dalam 20 menit ke depan. Jika tidak ada, bagian itu kosong.
+
+### 8.13 Koneksi jaringan
+- Hanya cuaca dan agenda yang memakai internet. Keduanya mati sampai pengguna menyalakannya, dan hanya `os/windows/online.rs` yang boleh membuka koneksi.
+- Koneksi memakai WinHTTP dan hanya `https`. `Windows.Web.Http` tidak dipakai karena menolak koneksi ke Open-Meteo yang diterima WinHTTP dan curl.
+- Alamat iCal berlaku seperti kata sandi. Karena itu disimpan dengan DPAPI di `calendar.bin` dan tidak pernah muncul di pesan galat.
+
+### 8.14 Waktu layar dan pemantau
+- Waktu dihitung saat jendela aktif berganti dan sekali per menit, berhenti saat layar terkunci atau tidak ada masukan selama lima menit.
+- Beban CPU, memori, dan jaringan dibaca tiap 1,5 detik, hanya selama panel kontrol terbuka.
+
+### 8.15 Rak, folder, dan sudut layar
+- Rak menyimpan letak file di memori saja. Mengeluarkan file memakai `DoDragDrop` milik Windows, sehingga aplikasi tujuan yang menentukan salin atau pindah.
+- Folder Dock adalah pin dengan `items`. Folder yang tersisa satu isi kembali menjadi pin biasa.
+- Setiap sudut dengan aksi memakai jendela kecil tak terlihat yang menunggu kursor, tanpa polling dan tanpa hook.

@@ -43,6 +43,10 @@ export component DockWindow inherits Window {
     callback item-hovered(int, bool, length);
     callback extra-activated(int);
     callback pin-moved(int, int);
+    // The first pin was dropped onto the second.
+    callback pins-merged(int, int);
+    // A folder was clicked; passes its center in window coordinates.
+    callback folder-opened(int, length);
     callback toggle-launcher();
     callback hover-changed(bool);
     // The glass strip moved: x, y, width, height in window coordinates.
@@ -62,7 +66,11 @@ export component DockWindow inherits Window {
 
     private property <int> drag-from: -1;
     private property <length> drag-offset: strip.mouse-x - root.rest-left - root.rest-center(root.drag-from);
-    private property <int> drag-to: clamp(round(root.drag-from + root.drag-offset / root.pitch), 0, root.pin-count - 1);
+    private property <float> drag-place: root.drag-from + root.drag-offset / root.pitch;
+    private property <int> drag-to: clamp(round(root.drag-place), 0, root.pin-count - 1);
+    // Close to the middle of another icon means "into it", near its edge means "next to it".
+    private property <bool> merging: root.drag-from >= 0 && root.drag-to != root.drag-from
+        && abs(root.drag-place - root.drag-to) < 0.22 && root.items[root.drag-from].kind == DockItemKind.app;
 
     // Center of an app icon at rest; places after the apps count on from there.
     pure function rest-center(index: int) -> length {
@@ -74,6 +82,7 @@ export component DockWindow inherits Window {
     pure function drag-shift(index: int) -> length {
         if root.drag-from < 0 { return 0px; }
         if index == root.drag-from { return root.drag-offset; }
+        if root.merging { return 0px; }
         if index > root.drag-from && index <= root.drag-to { return -root.pitch; }
         if index < root.drag-from && index >= root.drag-to { return root.pitch; }
         return 0px;
@@ -143,6 +152,8 @@ export component DockWindow inherits Window {
                     label: item.name;
                     initial: item.initial;
                     icons: item.icons;
+                    kind: item.kind;
+                    merge-target: root.merging && idx == root.drag-to;
                     starts-group: item.starts-group;
                     pinned: item.pinned;
                     running: item.running;
@@ -156,13 +167,18 @@ export component DockWindow inherits Window {
                     rest-center: root.rest-center(idx);
                     zoom: root.zoom;
                     shift: root.drag-shift(idx);
-                    activated => { root.pin-activated(idx); }
+                    activated => {
+                        if item.kind == DockItemKind.group { root.folder-opened(idx, self.absolute-position.x + self.width / 2); }
+                        else { root.pin-activated(idx); }
+                    }
                     window-activated(window-index) => { root.window-activated(idx, window-index); }
                     action(action) => { root.item-action(idx, action); }
                     hovered(inside, center) => { root.item-hovered(idx, inside, center); }
                     drag-moved => { root.drag-from = idx; }
                     drag-ended(accepted) => {
-                        if accepted && root.drag-to != root.drag-from {
+                        if accepted && root.merging {
+                            root.pins-merged(root.drag-from, root.drag-to);
+                        } else if accepted && root.drag-to != root.drag-from {
                             root.pin-moved(root.drag-from, root.drag-to);
                         }
                         root.drag-from = -1;

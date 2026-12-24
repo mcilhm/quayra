@@ -8,12 +8,13 @@ use std::time::{Duration, Instant};
 
 use slint::{Timer, TimerMode};
 
-use crate::features::clipboard_history::ClipboardHistory;
+use crate::features::clipboard_history::{Clip, ClipboardHistory, ImageClip};
 use crate::features::config::replace_file;
 use crate::features::files::FileIndex;
 use crate::features::launcher::LauncherMode;
 use crate::os::traits::{IndexedApp, WindowPlacement};
-use crate::os::windows::clipboard::read_shareable_text;
+use crate::os::windows::clipboard::{read_shareable, Copied};
+use crate::os::windows::images::{encode_png, png_size};
 use crate::os::windows::process::{expand_windows_env, personal_folders};
 use crate::os::windows::protect::{protect, unprotect};
 use crate::os::windows::shortcuts::scan_default_start_menus;
@@ -27,7 +28,7 @@ const HISTORY_SAVE_DELAY: Duration = Duration::from_secs(2);
 const PASTE_DELAY: Duration = Duration::from_millis(90);
 
 impl AppController {
-    fn data_file(&self, name: &str) -> PathBuf {
+    pub(super) fn data_file(&self, name: &str) -> PathBuf {
         self.domain.borrow().config_path.with_file_name(name)
     }
 
@@ -73,13 +74,38 @@ impl AppController {
     }
 
     pub(super) fn clipboard_changed(self: &Rc<Self>) {
-        let Some(text) = read_shareable_text() else {
-            return;
+        let png = match read_shareable() {
+            None => return,
+            Some(Copied::Clip(clip)) => {
+                self.remember_copy(clip);
+                return;
+            }
+            Some(picture) => picture,
         };
+        // Encoding a screenshot takes long enough to notice.
+        let pictures = self.domain.borrow().platform.pictures.clone();
+        std::thread::spawn(move || {
+            let png = match png {
+                Copied::Png(png) => Some(png),
+                Copied::Bitmap(bitmap) => encode_png(bitmap.0).map(|(png, ..)| png),
+                Copied::Clip(_) => None,
+            };
+            let clip = png.and_then(|png| {
+                let (width, height) = png_size(&png)?;
+                let id = pictures.save(&png)?;
+                Some(Clip::Image(ImageClip { id, width, height }))
+            });
+            if let Some(clip) = clip {
+                on_ui_thread(|ctrl| ctrl.remember_copy(clip));
+            }
+        });
+    }
+
+    fn remember_copy(self: &Rc<Self>, clip: Clip) {
         let changed = {
             let mut dom = self.domain.borrow_mut();
             let max_items = dom.config.clipboard.max_items;
-            dom.launcher_state.remember_copied_text(text, max_items)
+            dom.launcher_state.remember_copy(clip, max_items)
         };
         if changed {
             self.refresh_launcher_view();
@@ -101,16 +127,23 @@ impl AppController {
             .map_err(|e| e.to_string())
             .and_then(|text| protect(text.as_bytes()))
             .and_then(|data| replace_file(&path, &data));
-        if let Err(error) = result {
-            self.domain
-                .borrow_mut()
+        let mut dom = self.domain.borrow_mut();
+        match result {
+            Ok(()) => {
+                let history = dom.launcher_state.history();
+                dom.platform
+                    .pictures
+                    .remove_unused(|id| history.has_image(id));
+            }
+            Err(error) => dom
                 .launcher_state
-                .set_banner(Some(format!("Riwayat clipboard tidak tersimpan: {error}")));
+                .set_banner(Some(format!("Riwayat clipboard tidak tersimpan: {error}"))),
         }
     }
 
     pub(super) fn flush_launcher_data(&self) {
         self.save_usage_if_changed();
+        self.pause_screen_time();
         if self.history_timer.running() {
             self.save_clipboard_history();
         }
