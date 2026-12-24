@@ -36,6 +36,9 @@ large apps and run the script again.
 A microphone or camera icon appears while an app uses one. The keyboard language appears if you
 have more than one. Choose the place of each item in Quayra settings, on the Top bar page.
 
+To give windows the whole height of the screen, turn on **Hide the top bar when a window covers
+it** on the same page. The bar comes back when the pointer rests at the top edge.
+
 The shelf remembers where files are. It does not copy or move them, and it is empty again after
 you quit Quayra.
 

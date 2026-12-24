@@ -21,7 +21,7 @@ use crate::os::windows::taskbar_host::{self, EdgeReservation, ScreenEdge};
 use crate::os::windows::tray_host::TrayHost;
 use crate::os::windows::window_ops::{open_task_view, show_desktop, take_screenshot};
 use crate::os::windows::window_style::{
-    apply_acrylic, apply_dock_window_style, apply_panel_window_style, attach_brand_window_icon,
+    apply_dock_window_style, apply_panel_window_style, attach_brand_window_icon,
     set_window_hit_region,
 };
 use crate::os::windows::window_tasks::{clock_until_next_minute, foreground_covers};
@@ -36,9 +36,12 @@ use crate::{BarItemKind, ThemeTokens};
 use super::{on_ui_thread, position_passive_window, AppController};
 
 const TOP_BAR_HEIGHT: u32 = 32;
-/// Long enough for the slide and shrink animations in `dock_window.slint`.
-const DOCK_ANIMATION: Duration = Duration::from_millis(170);
-const DOCK_LEAVE_DELAY: Duration = Duration::from_millis(450);
+/// Long enough for the animations in `dock_window.slint` and `top_bar_window.slint`.
+const SLIDE_ANIMATION: Duration = Duration::from_millis(170);
+/// How long the Dock and the top bar stay after the pointer has left.
+const LEAVE_DELAY: Duration = Duration::from_millis(450);
+/// Browser tabs and window buttons are at the top edge too, so passing it is not enough.
+const TOP_EDGE_REST: Duration = Duration::from_millis(150);
 /// Bars change places with the Windows taskbar while they reserve their screen space, and
 /// icons that arrive meanwhile are lost.
 const TRAY_REQUEST_DELAY: Duration = Duration::from_millis(1_500);
@@ -132,10 +135,19 @@ impl AppController {
         let dark = self.domain.borrow().config.general.theme.is_dark();
         if let Some(hwnd) = extract_hwnd(self.top_bar_window.window()) {
             apply_dock_window_style(hwnd);
-            self.top_bar_window
-                .global::<ThemeTokens>()
-                .set_acrylic(apply_acrylic(hwnd, dark));
         }
+        let mut backdrop = self.top_bar_backdrop.borrow_mut();
+        match backdrop.as_ref() {
+            Some(plate) => {
+                plate.set_dark(dark);
+            }
+            None => *backdrop = Backdrop::new(dark, false),
+        }
+        self.top_bar_window
+            .global::<ThemeTokens>()
+            .set_acrylic(backdrop.is_some());
+        drop(backdrop);
+        self.place_top_bar_backdrop();
         if let Some(hwnd) = extract_hwnd(self.flyout_window.window()) {
             self.flyout_window
                 .global::<ThemeTokens>()
@@ -156,7 +168,7 @@ impl AppController {
             Some(plate) => {
                 plate.set_dark(dark);
             }
-            None => *backdrop = Backdrop::new(dark),
+            None => *backdrop = Backdrop::new(dark, true),
         }
         self.dock_window
             .global::<ThemeTokens>()
@@ -298,7 +310,7 @@ impl AppController {
 
     fn update_dock_hit_region_after_animation(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
-        Timer::single_shot(DOCK_ANIMATION, move || {
+        Timer::single_shot(SLIDE_ANIMATION, move || {
             if let Some(ctrl) = weak.upgrade() {
                 ctrl.update_dock_hit_region();
             }
@@ -313,7 +325,7 @@ impl AppController {
         } else {
             self.update_dock_hit_region_after_animation();
             let weak = Rc::downgrade(self);
-            Timer::single_shot(DOCK_LEAVE_DELAY, move || {
+            Timer::single_shot(LEAVE_DELAY, move || {
                 if let Some(ctrl) = weak.upgrade() {
                     ctrl.update_dock_tuck();
                 }
@@ -345,29 +357,114 @@ impl AppController {
 
     /// Starts or stops following the active window, after `auto_hide` or the window changed.
     pub(super) fn watch_foreground(self: &Rc<Self>) {
-        let auto_hide = self.domain.borrow().config.dock.auto_hide;
+        let auto_hide = {
+            let config = &self.domain.borrow().config;
+            config.dock.auto_hide || config.top_bar.auto_hide
+        };
         if let Some(receiver) = self.shell_receiver.borrow_mut().as_mut() {
             receiver.watch_foreground_moves(auto_hide);
         }
         self.update_dock_tuck();
+        self.update_top_bar_tuck();
+    }
+
+    pub(super) fn top_bar_hover_changed(self: &Rc<Self>, hovered: bool) {
+        self.top_bar_hovered.set(hovered);
+        let weak = Rc::downgrade(self);
+        let delay = if hovered { TOP_EDGE_REST } else { LEAVE_DELAY };
+        Timer::single_shot(delay, move || {
+            if let Some(ctrl) = weak.upgrade() {
+                ctrl.update_top_bar_tuck();
+            }
+        });
+    }
+
+    /// Slides the top bar out while the active window covers it, if auto-hide is on. An open
+    /// panel and a dragged file keep it in place.
+    pub(super) fn update_top_bar_tuck(self: &Rc<Self>) {
+        let auto_hide = self.domain.borrow().config.top_bar.auto_hide;
+        if auto_hide {
+            if let Some(covered) = foreground_covers(self.top_bar_bounds.get()) {
+                self.top_bar_covered.set(covered);
+            }
+        }
+        let tucked = auto_hide
+            && self.top_bar_covered.get()
+            && !self.top_bar_hovered.get()
+            && !self.is_bar_panel_open()
+            && !self.top_bar_window.get_drop_target();
+        if self.top_bar_tucked.replace(tucked) == tucked {
+            return;
+        }
+        self.top_bar_window.set_tucked(tucked);
+        if tucked {
+            let weak = Rc::downgrade(self);
+            Timer::single_shot(SLIDE_ANIMATION, move || {
+                if let Some(ctrl) = weak.upgrade() {
+                    ctrl.update_top_bar_hit_region();
+                }
+            });
+        } else {
+            self.update_top_bar_hit_region();
+        }
+    }
+
+    /// A hidden bar only listens on the first pixels of the screen.
+    fn update_top_bar_hit_region(&self) {
+        let Some(hwnd) = extract_hwnd(self.top_bar_window.window()) else {
+            return;
+        };
+        let region = self.top_bar_tucked.get().then(|| PhysicalRect {
+            x: 0,
+            y: 0,
+            width: self.top_bar_bounds.get().width,
+            height: 2,
+        });
+        set_window_hit_region(hwnd, region);
+    }
+
+    /// Keeps the blurred plate behind the part of the bar that is on screen.
+    pub(super) fn place_top_bar_backdrop(&self) {
+        let backdrop = self.top_bar_backdrop.borrow();
+        let (Some(plate), Some(bar)) = (
+            backdrop.as_ref(),
+            extract_hwnd(self.top_bar_window.window()),
+        ) else {
+            return;
+        };
+        let bounds = self.top_bar_bounds.get();
+        let slide = f64::from(self.top_bar_slide.get()) * self.scale.get();
+        let height = bounds.height - slide.round() as i32;
+        if height > 0 && self.top_bar_visible.get() {
+            plate.place(bar, PhysicalRect { height, ..bounds });
+        } else {
+            plate.hide();
+        }
     }
 
     fn reposition_top_bar(&self) {
-        let margin = self.domain.borrow().config.top_bar.margin_top_px;
+        let (auto_hide, margin) = {
+            let bar = &self.domain.borrow().config.top_bar;
+            (bar.auto_hide, bar.margin_top_px)
+        };
+        let margin = if auto_hide { 0 } else { margin };
         let metrics = primary_monitor_metrics();
         let scale = metrics.scale_factor;
         let px = |logical: u32| (f64::from(logical) * scale).round() as i32;
         let thickness = px(margin + TOP_BAR_HEIGHT);
         let strip = match extract_hwnd(self.top_bar_window.window()) {
-            Some(hwnd) => self
+            Some(hwnd) if !auto_hide => self
                 .top_bar_reservation
                 .borrow_mut()
                 .get_or_insert_with(|| EdgeReservation::new(hwnd, ScreenEdge::Top))
                 .reserve(metrics.monitor_rect, thickness),
-            None => PhysicalRect {
-                height: thickness,
-                ..metrics.monitor_rect
-            },
+            _ => {
+                *self.top_bar_reservation.borrow_mut() = None;
+                PhysicalRect {
+                    height: thickness,
+                    ..metrics.monitor_rect
+                }
+            }
         };
         self.top_bar_window
             .set_panel_width((f64::from(strip.width) / scale) as f32);
@@ -378,6 +475,8 @@ impl AppController {
         };
         self.top_bar_bounds.set(bounds);
         position_passive_window(self.top_bar_window.window(), bounds);
+        self.update_top_bar_hit_region();
+        self.place_top_bar_backdrop();
         if let Some(host) = self.tray_host.borrow().as_ref() {
             host.place(bounds);
         }
@@ -399,6 +498,7 @@ impl AppController {
                 self.top_bar_clock.stop();
                 *self.status_monitor.borrow_mut() = None;
                 let _ = self.top_bar_window.hide();
+                self.place_top_bar_backdrop();
             }
             return;
         }
@@ -474,6 +574,7 @@ impl AppController {
                     if let Some(path) = dropped.flatten() {
                         ctrl.put_on_shelf(path);
                     }
+                    ctrl.update_top_bar_tuck();
                 });
                 EventResult::Propagate
             });
@@ -573,7 +674,10 @@ impl AppController {
                 self.refresh_language();
                 self.watch_foreground();
             }
-            ShellEvent::ForegroundMoved => self.update_dock_tuck(),
+            ShellEvent::ForegroundMoved => {
+                self.update_dock_tuck();
+                self.update_top_bar_tuck();
+            }
             ShellEvent::TaskbarShown => {
                 if self.replaces_taskbar() && !self.taskbar_peeking.get() {
                     self.sync_windows_taskbar();

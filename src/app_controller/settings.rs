@@ -259,7 +259,10 @@ impl AppController {
             window.get_start_toggles(),
             &[SettingsToggle::ShowStart, SettingsToggle::WindowsKey],
         ));
-        window.set_bar_toggles(toggles(window.get_bar_toggles(), &[SettingsToggle::TopBar]));
+        window.set_bar_toggles(toggles(
+            window.get_bar_toggles(),
+            &[SettingsToggle::TopBar, SettingsToggle::TopBarAutoHide],
+        ));
         window.set_dock_toggles(toggles(
             window.get_dock_toggles(),
             &[
@@ -460,6 +463,10 @@ fn toggle_text(toggle: SettingsToggle) -> (&'static str, &'static str) {
             "Replaces the Start menu. Shortcuts such as Win+E still work.",
         ),
         SettingsToggle::TopBar => ("Show the top bar", ""),
+        SettingsToggle::TopBarAutoHide => (
+            "Hide the top bar when a window covers it",
+            "Move the pointer to the top edge to bring it back.",
+        ),
         SettingsToggle::AutoHide => (
             "Hide the Dock when a window covers it",
             "Move the pointer to the bottom edge to bring it back.",
@@ -518,6 +525,7 @@ fn config_toggle(config: &mut AppConfig, toggle: SettingsToggle) -> Option<&mut 
         SettingsToggle::WindowsKey => &mut config.launcher.windows_key,
         SettingsToggle::ReplaceTaskbar => &mut config.top_bar.hide_windows_taskbar,
         SettingsToggle::TopBar => &mut config.top_bar.enabled,
+        SettingsToggle::TopBarAutoHide => &mut config.top_bar.auto_hide,
         SettingsToggle::AutoHide => &mut config.dock.auto_hide,
         SettingsToggle::Magnification => &mut config.dock.magnification,
         SettingsToggle::Previews => &mut config.dock.window_previews,

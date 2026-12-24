@@ -257,6 +257,11 @@ impl AppController {
         });
     }
 
+    pub(super) fn is_bar_panel_open(&self) -> bool {
+        let open = self.flyouts.open.get();
+        open.is_some_and(|open| matches!(open.source, Source::Bar(_)))
+    }
+
     pub(super) fn close_flyout(&self) {
         // Closing the window in the middle of a drag would end the drag.
         if self.flyouts.dragging.get() {
@@ -272,6 +277,8 @@ impl AppController {
             self.flyout_window.set_notifications(ModelRc::default());
             self.flyout_window.set_shelf(ModelRc::default());
             self.flyout_window.set_folder(ModelRc::default());
+            // Once the window behind the panel is active again.
+            on_ui_thread(|ctrl| ctrl.update_top_bar_tuck());
         }
     }
 
@@ -313,6 +320,7 @@ impl AppController {
             .window()
             .with_winit_window(|window| window.focus_window());
         self.flyout_window.invoke_take_focus();
+        self.update_top_bar_tuck();
     }
 
     fn style_flyout(self: &Rc<Self>) {

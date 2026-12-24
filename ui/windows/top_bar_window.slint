@@ -141,55 +141,71 @@ export component TopBarWindow inherits Window {
     in property <BarItemKind> open-item;
     in property <bool> has-open-item;
     in property <length> panel-width: 760px;
+    // Slid out at the top; only the edge of the screen still takes the pointer.
+    in property <bool> tucked;
     callback action(BarItemKind, length);
+    callback hover-changed(bool);
+    // How far the bar has slid out, for the blurred plate behind it.
+    callback slide-changed(length);
+
+    private property <length> slide: root.tucked ? root.height : 0px;
+    animate slide { duration: 160ms; easing: ease-in-out; }
+    changed slide => { root.slide-changed(root.slide); }
 
     width: root.panel-width;
     height: 32px;
 
-    Rectangle {
-        background: ThemeTokens.panel;
-        Rectangle { y: parent.height - 1px; height: 1px; background: ThemeTokens.border; }
+    // Around everything, so that it also notices the pointer above an item.
+    TouchArea {
+        changed has-hover => { root.hover-changed(self.has-hover); }
 
-        for group in [
-            { items: root.left-items, alignment: 0 },
-            { items: root.center-items, alignment: 1 },
-            { items: root.right-items, alignment: 2 },
-        ] : HorizontalLayout {
-            x: group.alignment * parent.width / 3 + (group.alignment == 0 ? 6px : 0px);
-            y: 3px;
-            width: parent.width / 3 - (group.alignment == 1 ? 0px : 6px);
-            height: parent.height - 6px;
-            spacing: 2px;
-            alignment: group.alignment == 0 ? LayoutAlignment.start : group.alignment == 1 ? LayoutAlignment.center : LayoutAlignment.end;
+        Rectangle {
+            y: -root.slide;
+            height: root.height;
+            background: ThemeTokens.panel;
+            Rectangle { y: parent.height - 1px; height: 1px; background: ThemeTokens.border; }
 
-            for item-kind in group.items : BarItem {
-                kind: item-kind;
-                brand-icon: root.brand-icon;
-                foreground-app: root.foreground-app;
-                clock: root.clock;
-                status-icons: root.status-icons;
-                battery: root.battery;
-                language: root.language;
-                sensors: root.sensors;
-                activity: root.activity;
-                activity-glyph: root.activity-glyph;
-                shelf-count: root.shelf-count;
-                weather: root.weather;
-                weather-glyph: root.weather-glyph;
-                has-news: root.has-news;
-                open-item: root.open-item;
-                has-open-item: root.has-open-item;
-                action(kind, center) => { root.action(kind, center); }
+            for group in [
+                { items: root.left-items, alignment: 0 },
+                { items: root.center-items, alignment: 1 },
+                { items: root.right-items, alignment: 2 },
+            ] : HorizontalLayout {
+                x: group.alignment * parent.width / 3 + (group.alignment == 0 ? 6px : 0px);
+                y: 3px;
+                width: parent.width / 3 - (group.alignment == 1 ? 0px : 6px);
+                height: parent.height - 6px;
+                spacing: 2px;
+                alignment: group.alignment == 0 ? LayoutAlignment.start : group.alignment == 1 ? LayoutAlignment.center : LayoutAlignment.end;
+
+                for item-kind in group.items : BarItem {
+                    kind: item-kind;
+                    brand-icon: root.brand-icon;
+                    foreground-app: root.foreground-app;
+                    clock: root.clock;
+                    status-icons: root.status-icons;
+                    battery: root.battery;
+                    language: root.language;
+                    sensors: root.sensors;
+                    activity: root.activity;
+                    activity-glyph: root.activity-glyph;
+                    shelf-count: root.shelf-count;
+                    weather: root.weather;
+                    weather-glyph: root.weather-glyph;
+                    has-news: root.has-news;
+                    open-item: root.open-item;
+                    has-open-item: root.has-open-item;
+                    action(kind, center) => { root.action(kind, center); }
+                }
             }
-        }
 
-        if root.drop-target : Rectangle {
-            background: ThemeTokens.accent;
-            Label {
-                text: "Drop to put on the shelf";
-                color: ThemeTokens.on-accent;
-                font-weight: 600;
-                horizontal-alignment: center;
+            if root.drop-target : Rectangle {
+                background: ThemeTokens.accent;
+                Label {
+                    text: "Drop to put on the shelf";
+                    color: ThemeTokens.on-accent;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                }
             }
         }
     }

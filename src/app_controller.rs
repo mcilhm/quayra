@@ -82,6 +82,12 @@ pub struct AppController {
     top_bar_reservation: RefCell<Option<EdgeReservation>>,
     taskbar_peeking: Cell<bool>,
     top_bar_bounds: Cell<PhysicalRect>,
+    top_bar_hovered: Cell<bool>,
+    top_bar_covered: Cell<bool>,
+    top_bar_tucked: Cell<bool>,
+    /// How far the bar has slid out, in logical pixels.
+    top_bar_slide: Cell<f32>,
+    top_bar_backdrop: RefCell<Option<Backdrop>>,
     /// Tells a restart of Explorer from messages Quayra sends itself.
     explorer_taskbar: Cell<Option<HWND>>,
     tray_host: RefCell<Option<TrayHost>>,
@@ -187,6 +193,11 @@ impl AppController {
             top_bar_reservation: RefCell::default(),
             taskbar_peeking: Cell::new(false),
             top_bar_bounds: Cell::default(),
+            top_bar_hovered: Cell::new(false),
+            top_bar_covered: Cell::new(false),
+            top_bar_tucked: Cell::new(false),
+            top_bar_slide: Cell::new(0.0),
+            top_bar_backdrop: RefCell::default(),
             explorer_taskbar: Cell::new(taskbar_host::main_taskbar()),
             tray_host: RefCell::default(),
             windows_key: RefCell::default(),
@@ -342,6 +353,20 @@ impl AppController {
                     ctrl.place_dock_backdrop();
                 }
             });
+
+        let weak = Rc::downgrade(self);
+        self.top_bar_window.on_hover_changed(move |hovered| {
+            if let Some(ctrl) = weak.upgrade() {
+                ctrl.top_bar_hover_changed(hovered);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.top_bar_window.on_slide_changed(move |slide| {
+            if let Some(ctrl) = weak.upgrade() {
+                ctrl.top_bar_slide.set(slide);
+                ctrl.place_top_bar_backdrop();
+            }
+        });
 
         let weak = Rc::downgrade(self);
         self.dock_window.on_extra_activated(move |index| {

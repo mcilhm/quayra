@@ -20,7 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::brand_icon::brand_icon;
 use crate::os::windows::monitor::PhysicalRect;
 
-fn set_corners(hwnd: HWND, pref: DWM_WINDOW_CORNER_PREFERENCE) {
+pub(super) fn set_corners(hwnd: HWND, pref: DWM_WINDOW_CORNER_PREFERENCE) {
     unsafe {
         let _ = DwmSetWindowAttribute(
             hwnd,

@@ -95,6 +95,9 @@ pub struct TopBarConfig {
     pub enabled: bool,
     /// Hide the Windows taskbar while Quayra runs.
     pub hide_windows_taskbar: bool,
+    /// Slide away while the active window covers the bar. The bar then reserves no space.
+    pub auto_hide: bool,
+    /// Not used with `auto_hide`, which needs the edge of the screen.
     pub margin_top_px: u32,
     pub left: Vec<BarItem>,
     pub center: Vec<BarItem>,
@@ -110,6 +113,7 @@ impl Default for TopBarConfig {
         Self {
             enabled: true,
             hide_windows_taskbar: true,
+            auto_hide: false,
             margin_top_px: 0,
             left: vec![BarItem::System, BarItem::Foreground],
             center: vec![BarItem::Activity],

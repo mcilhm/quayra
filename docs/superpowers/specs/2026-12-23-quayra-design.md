@@ -100,6 +100,9 @@ magnification.
 - The top bar and the Dock reserve screen space with `ABM_SETPOS`. If the Windows taskbar stays
   visible, the Dock reserves nothing and keeps clear of it.
 - Panels step aside while an app fills the screen.
+- With `top_bar.auto_hide`, the bar reserves no space and slides out while the active window covers
+  it. Its window stays in place and takes the pointer only on the first two pixels. The pointer has to
+  rest there for 150 ms, because browser tabs and window buttons are at the same edge.
 
 ### Tray
 
