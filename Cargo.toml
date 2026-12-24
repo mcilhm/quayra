@@ -86,6 +86,10 @@ codegen-units = 1
 strip = true
 panic = "abort"
 
+# The generated interface code is too large to compile in one piece on a busy PC.
+[profile.release.package.quayra]
+codegen-units = 8
+
 # The CPU renderer is the hot path of every animation; the rest stays optimized for size.
 [profile.release.package.i-slint-renderer-software]
 opt-level = 3
