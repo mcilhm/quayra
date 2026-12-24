@@ -91,7 +91,9 @@ magnification.
 ## 6. Replacing the taskbar
 
 - `top_bar.hide_windows_taskbar` is on by default. Before Quayra touches the taskbar, it writes the
-  original auto-hide setting to `%LOCALAPPDATA%\Quayra\taskbar-state`.
+  original auto-hide setting to `%LOCALAPPDATA%\Quayra\taskbar-state`. If the user or another program changes that setting later,
+  Quayra records the new value and turns auto-hide on again. Otherwise the hidden taskbar would take
+  its space back.
 - Release builds use `panic = "abort"`, and a process can be ended at any time. A second process,
   `quayra --watch <pid>`, waits for the first one to end and brings the taskbar back.
   `quayra --restore` does the same by hand.

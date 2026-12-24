@@ -543,6 +543,11 @@ impl AppController {
             }
             ShellEvent::ActivateLauncherIpc => self.show_launcher(),
             ShellEvent::WorkAreaChanged => {
+                // Without auto-hide, the hidden taskbar takes its space back. Windows reports that
+                // only as a change of the work area.
+                if self.replaces_taskbar() && !self.taskbar_peeking.get() {
+                    let _ = taskbar_host::hide();
+                }
                 for reservation in [&self.dock_reservation, &self.top_bar_reservation] {
                     if let Some(reservation) = reservation.borrow().as_ref() {
                         reservation.refresh();

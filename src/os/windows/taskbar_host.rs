@@ -94,11 +94,14 @@ fn state_file() -> Option<PathBuf> {
 /// Safe to call repeatedly; Explorer may show the taskbar again on its own.
 pub fn hide() -> Result<(), String> {
     let file = state_file().ok_or("LOCALAPPDATA is not set.")?;
-    if !file.exists() {
+    let state = auto_hide_state();
+    // Quayra turns auto-hide on. If it is off again, the user or another program changed it, and
+    // that is what has to come back later.
+    if !file.exists() || state & ABS_AUTOHIDE == 0 {
         let saved = file
             .parent()
             .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| fs::write(&file, auto_hide_state().to_string()));
+            .and_then(|()| fs::write(&file, state.to_string()));
         // Without a record there is no way back after a crash, so leave the taskbar alone.
         saved.map_err(|e| {
             format!("The Windows taskbar stays visible because its state could not be saved: {e}")
