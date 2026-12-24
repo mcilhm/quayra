@@ -1,3 +1,4 @@
+pub mod agenda;
 pub mod calculator;
 pub mod calendar;
 pub mod clipboard_history;
@@ -5,7 +6,11 @@ pub mod config;
 pub mod dock;
 pub mod files;
 pub mod launcher;
+pub mod location;
+pub mod prayer;
 pub mod quicklinks;
+pub mod screen_time;
 pub mod search;
 pub mod system_commands;
 pub mod usage;
+pub mod weather;

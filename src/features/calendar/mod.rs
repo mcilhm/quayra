@@ -19,7 +19,7 @@ pub struct Date {
 
 impl Date {
     /// Days since 1970-01-01 in the Gregorian calendar.
-    fn day_number(self) -> i64 {
+    pub fn day_number(self) -> i64 {
         // Counting years from March puts the leap day at the end.
         let year = i64::from(self.year) - i64::from(self.month <= 2);
         let era = year.div_euclid(400);
@@ -28,6 +28,33 @@ impl Date {
         let day_of_year = (153 * month + 2) / 5 + i64::from(self.day) - 1;
         let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
         era * 146_097 + day_of_era - 719_468
+    }
+
+    pub fn from_day_number(day: i64) -> Self {
+        let shifted = day + 719_468;
+        let era = shifted.div_euclid(146_097);
+        let day_of_era = shifted.rem_euclid(146_097);
+        let year_of_era =
+            (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+        let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+        let month = (5 * day_of_year + 2) / 153;
+        let month_of_year = (month + 2) % 12 + 1;
+        Self {
+            year: (era * 400 + year_of_era + i64::from(month_of_year <= 2)) as i32,
+            month: month_of_year as u32,
+            day: (day_of_year - (153 * month + 2) / 5 + 1) as u32,
+        }
+    }
+
+    pub fn days_in_month(self) -> i64 {
+        let (year, month) = shifted_month(self, 1);
+        let first = Self { day: 1, ..self };
+        let next = Self {
+            year,
+            month,
+            day: 1,
+        };
+        next.day_number() - first.day_number()
     }
 
     /// 0 is Monday.
@@ -62,13 +89,7 @@ pub fn month_grid(year: i32, month: u32) -> Vec<u32> {
         month,
         day: 1,
     };
-    let (next_year, next_month) = shifted_month(first, 1);
-    let next = Date {
-        year: next_year,
-        month: next_month,
-        day: 1,
-    };
-    let days = (next.day_number() - first.day_number()) as u32;
+    let days = first.days_in_month() as u32;
     let mut cells = vec![0; first.weekday()];
     cells.extend(1..=days);
     cells.resize(cells.len().next_multiple_of(7), 0);
@@ -96,6 +117,11 @@ mod tests {
         assert_eq!(date(1970, 1, 1).day_number(), 0);
         assert_eq!(date(2026, 12, 24).long_label(), "Kamis, 24 Desember");
         assert_eq!(date(2024, 2, 29).weekday(), 3);
+
+        for day in [-800_000, -1, 0, 59, 11_016, 20_811] {
+            assert_eq!(Date::from_day_number(day).day_number(), day);
+        }
+        assert_eq!(Date::from_day_number(11_016), date(2000, 2, 29));
 
         let december = month_grid(2026, 12);
         assert_eq!(december[..3], [0, 1, 2]);
