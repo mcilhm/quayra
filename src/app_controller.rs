@@ -33,7 +33,7 @@ use crate::os::windows::window_tasks::{WindowTask, WindowTaskId};
 use crate::os::windows::windows_key::WindowsKeyHook;
 use crate::os::windows::WindowsPlatform;
 use crate::ui_bridge::brand_image;
-use crate::ui_bridge::dock_vm::apply_dock_view_state;
+use crate::ui_bridge::dock_vm::{apply_dock_view_state, sync_brand_icons};
 use crate::ui_bridge::launcher_vm::{
     sync_clip_detail, sync_launcher_mode, sync_launcher_rows, LAUNCHER_LOGICAL_HEIGHT,
     LAUNCHER_LOGICAL_WIDTH,
@@ -619,7 +619,12 @@ impl AppController {
                 };
                 self.apply_theme(is_dark);
                 self.show_brand_images();
-                self.rebuild_dock();
+                sync_brand_icons(
+                    &self.dock_window,
+                    &self.domain.borrow().config.dock,
+                    is_dark,
+                    self.scale.get(),
+                );
                 self.refresh_launcher_view();
             }
             LauncherEffect::ClearQuery => {

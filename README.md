@@ -75,7 +75,7 @@ them on the General page. Hot corners pause while an app fills the screen.
 
 Everything in the panels and in Quayra settings also works with the keyboard: `Tab` moves, `Enter` or
 `Space` presses, the arrow keys change sliders and choices, and `Esc` closes a panel. Open the panels
-with the commands `quick controls`, `calendar`, `tray icons`, `shelf`, and `system menu`.
+with the commands `quick controls`, `notifications`, `tray icons`, `shelf`, and `system menu`.
 
 Type the name of an app or file, a calculation such as `125 * 48`, or a command such as `lock`,
 `left half`, or `clipboard history`. Apps you use often move up.

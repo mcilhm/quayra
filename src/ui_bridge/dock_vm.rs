@@ -139,15 +139,21 @@ pub fn apply_dock_view_state(
     platform: &mut dyn PlatformServices,
 ) {
     let sizes = dock_icon_sizes(dock, scale);
-    let brand: Vec<_> = sizes.iter().map(|size| brand_icon(dark, *size)).collect();
     dock_win.set_icon_box_size(dock.icon_size() as f32);
     dock_win.set_magnified_size(dock.magnified_size() as f32);
     dock_win.set_pin_count(dock_model.pins().len() as i32);
     dock_win.set_show_start(dock.show_start);
-    dock_win.set_brand_icons(icon_model(&brand));
+    sync_brand_icons(dock_win, dock, dark, scale);
     sync_dock_items(dock_win, build_dock_items(dock_model, &sizes, platform));
     dock_win.set_show_tooltips_for_open_apps(!dock.window_previews);
     sync_dock_extras(dock_win, dock, scale, platform);
+}
+
+/// The only icon in the Dock that follows the theme.
+pub fn sync_brand_icons(dock_win: &DockWindow, dock: &DockConfig, dark: bool, scale: f64) {
+    let sizes = dock_icon_sizes(dock, scale);
+    let brand: Vec<_> = sizes.iter().map(|size| brand_icon(dark, *size)).collect();
+    dock_win.set_brand_icons(icon_model(&brand));
 }
 
 /// Also refreshes the Recycle Bin icon, which shows whether it is empty.

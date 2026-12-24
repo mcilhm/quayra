@@ -391,11 +391,12 @@ impl AppController {
 
         match saved {
             Ok(()) => {
-                let (clipboard_changed, files_changed, day_changed) = {
+                let (clipboard_changed, files_changed, dock_changed, day_changed) = {
                     let mut domain = self.domain.borrow_mut();
                     let changed = (
                         domain.config.clipboard != outcome.config.clipboard,
                         domain.config.files != outcome.config.files,
+                        domain.config.dock != outcome.config.dock,
                         domain.config.calendar != outcome.config.calendar
                             || domain.config.location != outcome.config.location,
                     );
@@ -427,7 +428,12 @@ impl AppController {
                 self.sync_settings_view();
                 self.sync_windows_taskbar();
                 self.update_top_bar_visibility();
-                self.rebuild_dock();
+                // Loading every icon again takes long enough to notice.
+                if dock_changed {
+                    self.rebuild_dock();
+                } else {
+                    self.reposition_dock();
+                }
                 self.watch_foreground();
                 self.settings_window.set_feedback("Changes saved".into());
             }
