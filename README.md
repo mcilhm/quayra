@@ -54,7 +54,7 @@ keyboard bisa membuka Quayra sebagai gantinya. Kombinasi seperti Win+E tetap ber
 | Arahkan kursor | Pratinjau jendela; klik untuk pindah, × untuk menutup |
 | Klik kanan | Pilih jendela, buka jendela baru, pin atau lepas pin, tutup |
 | Geser pin | Mengubah urutan |
-| Geser pin ke atas pin lain | Menggabungkan keduanya menjadi folder |
+| Geser pin ke atas pin lain | Menggabungkan keduanya menjadi folder; namanya bisa diganti di `config.toml` |
 
 ## Sudut layar
 

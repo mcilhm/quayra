@@ -595,6 +595,12 @@ impl AppController {
             ShellEvent::ClipboardChanged => self.clipboard_changed(),
             ShellEvent::TrayChanged => self.tray_changed(),
             ShellEvent::SessionActive(false) => self.pause_screen_time(),
+            // Another program can still cancel the shutdown, so counting goes on.
+            ShellEvent::SessionEnding => {
+                self.flush_launcher_data();
+                self.sync_screen_time();
+                self.refresh_dock_tasks();
+            }
             ShellEvent::SessionActive(true) => {
                 self.sync_screen_time();
                 self.queue_window_tasks_refresh();

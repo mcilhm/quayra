@@ -9,7 +9,7 @@ use slint::{ModelRc, Timer, TimerMode};
 
 use crate::features::calendar::{Date, WEEKDAYS};
 use crate::features::config::replace_file;
-use crate::features::screen_time::{duration_label, ScreenTime};
+use crate::features::screen_time::{duration_label, Counter, ScreenTime};
 use crate::os::windows::window_tasks::{idle_time, today};
 use crate::{UsageAppData, UsageDayData};
 
@@ -24,8 +24,7 @@ const SHOWN_APPS: usize = 8;
 #[derive(Default)]
 pub(super) struct ScreenTimeState {
     time: RefCell<ScreenTime>,
-    /// The application in front and since when it has been counted.
-    current: RefCell<Option<(String, Instant)>>,
+    counter: RefCell<Counter>,
     saved_at: Cell<Option<Instant>>,
     timer: Timer,
 }
@@ -68,22 +67,16 @@ impl AppController {
     /// with `next` or, without one, with the same application.
     pub(super) fn count_screen_time(&self, next: Option<&str>) {
         let now = Instant::now();
-        let mut current = self.screen_time.current.borrow_mut();
-        if let Some((app, since)) = current.as_mut() {
-            if idle_time() < AWAY_AFTER {
-                let seconds = now.duration_since(*since).min(TICK * 2).as_secs() as u32;
-                self.screen_time
-                    .time
-                    .borrow_mut()
-                    .add(today(), app, seconds);
-            }
-            *since = now;
+        let mut counter = self.screen_time.counter.borrow_mut();
+        if let Some((app, seconds)) = counter.advance(now, idle_time() < AWAY_AFTER) {
+            let mut time = self.screen_time.time.borrow_mut();
+            time.add(today(), app, seconds);
         }
         if let Some(next) = next {
-            *current = (!next.is_empty() && self.screen_time.timer.running())
-                .then(|| (next.to_string(), now));
+            let is_counted = !next.is_empty() && self.screen_time.timer.running();
+            counter.switch_to(is_counted.then_some(next), now);
         }
-        drop(current);
+        drop(counter);
         let saved = self.screen_time.saved_at.get();
         if saved.is_none_or(|at| at.elapsed() > SAVE_EVERY) {
             self.save_screen_time();

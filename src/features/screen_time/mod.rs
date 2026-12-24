@@ -1,6 +1,7 @@
 //! How long each application was in front, per day. Only names and seconds are kept.
 
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -57,9 +58,60 @@ pub fn duration_label(seconds: u32) -> String {
     }
 }
 
+/// A longer gap between two calls means the computer was asleep.
+const LONGEST_GAP: Duration = Duration::from_secs(120);
+
+/// The application in front and since when it has been counted.
+#[derive(Default)]
+pub struct Counter(Option<(String, Instant)>);
+
+impl Counter {
+    /// The application in front and the whole seconds since the last call. The rest is kept
+    /// for the next one, since changing titles can cause many calls a second.
+    pub fn advance(&mut self, now: Instant, is_present: bool) -> Option<(&str, u32)> {
+        let (app, since) = self.0.as_mut()?;
+        let elapsed = now.duration_since(*since);
+        if !is_present || elapsed > LONGEST_GAP {
+            *since = now;
+            return None;
+        }
+        let seconds = elapsed.as_secs();
+        *since += Duration::from_secs(seconds);
+        Some((app, seconds as u32))
+    }
+
+    /// `None` when no application is in front.
+    pub fn switch_to(&mut self, app: Option<&str>, now: Instant) {
+        if self.0.as_ref().map(|(app, _)| app.as_str()) != app {
+            self.0 = app.map(|app| (app.to_string(), now));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frequent_calls_do_not_lose_time_and_sleep_is_not_counted() {
+        let start = Instant::now();
+        let at = |milliseconds| start + Duration::from_millis(milliseconds);
+        let mut counter = Counter::default();
+        assert_eq!(counter.advance(at(0), true), None);
+        counter.switch_to(Some("Editor"), at(0));
+        let mut total = 0;
+        for call in 1..=100 {
+            total += counter.advance(at(call * 100), true).unwrap().1;
+            counter.switch_to(Some("Editor"), at(call * 100));
+        }
+        assert_eq!(total, 10);
+
+        assert_eq!(counter.advance(at(20_000), false), None);
+        assert_eq!(counter.advance(at(25_000), true), Some(("Editor", 5)));
+        assert_eq!(counter.advance(at(3_600_000), true), None);
+        counter.switch_to(None, at(3_600_000));
+        assert_eq!(counter.advance(at(3_601_000), true), None);
+    }
 
     #[test]
     fn time_adds_up_per_day_and_old_days_are_dropped() {

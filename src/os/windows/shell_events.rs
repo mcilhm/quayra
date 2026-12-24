@@ -24,8 +24,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     HSHELL_LANGUAGE, HSHELL_REDRAW, HSHELL_WINDOWACTIVATED, HSHELL_WINDOWCREATED,
     HSHELL_WINDOWDESTROYED, HSHELL_WINDOWREPLACED, OBJID_WINDOW, PBT_APMPOWERSTATUSCHANGE,
     WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLIPBOARDUPDATE, WM_DISPLAYCHANGE,
-    WM_ENDSESSION, WM_POWERBROADCAST, WM_WTSSESSION_CHANGE, WNDCLASSEXW, WS_EX_TOOLWINDOW,
-    WS_POPUP, WTS_CONSOLE_CONNECT, WTS_CONSOLE_DISCONNECT, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+    WM_ENDSESSION, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_WTSSESSION_CHANGE, WNDCLASSEXW,
+    WS_EX_TOOLWINDOW, WS_POPUP, WTS_CONSOLE_CONNECT, WTS_CONSOLE_DISCONNECT, WTS_SESSION_LOCK,
+    WTS_SESSION_UNLOCK,
 };
 
 use super::hot_corners::Corner;
@@ -56,6 +57,8 @@ pub enum ShellEvent {
     LanguageChanged,
     /// The user locked or unlocked the computer, or switched to another account.
     SessionActive(bool),
+    /// Windows asks whether it may shut down or sign out.
+    SessionEnding,
     CornerReached(Corner),
 }
 
@@ -114,6 +117,9 @@ unsafe extern "system" fn shell_receiver_wnd_proc(
     }
 
     // Signing out ends the process without returning from the event loop.
+    if msg == WM_QUERYENDSESSION {
+        emit(ShellEvent::SessionEnding);
+    }
     if msg == WM_ENDSESSION && wparam.0 != 0 {
         taskbar_host::restore();
     }
