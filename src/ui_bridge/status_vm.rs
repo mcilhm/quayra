@@ -68,6 +68,12 @@ mod tests {
         };
         assert_eq!(status_icons(&desktop), "\u{e839}");
         assert_eq!(battery_label(&desktop), "");
-        assert_eq!(volume_icon(Volume { level: 0.9, muted: true }), '\u{e74f}');
+        assert_eq!(
+            volume_icon(Volume {
+                level: 0.9,
+                muted: true
+            }),
+            '\u{e74f}'
+        );
     }
 }

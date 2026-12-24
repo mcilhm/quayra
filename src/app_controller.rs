@@ -40,7 +40,7 @@ use crate::ui_bridge::launcher_vm::{
 };
 use crate::{
     DockWindow, FlyoutWindow, LauncherRowData, LauncherWindow, PreviewWindow, SettingsWindow,
-    TopBarWindow, ThemeTokens,
+    ThemeTokens, TopBarWindow,
 };
 
 mod day_info;

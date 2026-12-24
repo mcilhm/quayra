@@ -152,7 +152,10 @@ impl AppController {
                 .map(|id| {
                     let task = open.iter().find(|task| task.id == *id);
                     PreviewItemData {
-                        title: task.map(|task| task.title.as_str()).unwrap_or_default().into(),
+                        title: task
+                            .map(|task| task.title.as_str())
+                            .unwrap_or_default()
+                            .into(),
                         active: task.is_some_and(|task| task.active),
                     }
                 })

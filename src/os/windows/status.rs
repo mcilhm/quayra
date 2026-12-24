@@ -169,10 +169,8 @@ fn connected_adapter() -> Network {
         return Network::Wired;
     }
     let is_up = |kind: u32| unsafe {
-        let rows = std::slice::from_raw_parts(
-            (*table).Table.as_ptr(),
-            (*table).NumEntries as usize,
-        );
+        let rows =
+            std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize);
         rows.iter().any(|row| {
             let is_hardware = row.InterfaceAndOperStatusFlags._bitfield & 1 != 0;
             row.Type == kind && is_hardware && row.OperStatus == IfOperStatusUp

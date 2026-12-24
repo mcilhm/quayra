@@ -224,11 +224,7 @@ mod tests {
         );
         assert_eq!(
             titles(&history),
-            [
-                "Image 640 × 480",
-                "Report.pdf and 1 more",
-                "line \"one\""
-            ]
+            ["Image 640 × 480", "Report.pdf and 1 more", "line \"one\""]
         );
         let files = &history.items[1];
         assert!(files.contains("report") && !files.contains("image"));

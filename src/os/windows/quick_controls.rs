@@ -14,8 +14,7 @@ use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as PlaybackStatus,
 };
 use windows::Win32::Devices::Display::{
-    DISPLAY_BRIGHTNESS, IOCTL_VIDEO_QUERY_DISPLAY_BRIGHTNESS,
-    IOCTL_VIDEO_SET_DISPLAY_BRIGHTNESS,
+    DISPLAY_BRIGHTNESS, IOCTL_VIDEO_QUERY_DISPLAY_BRIGHTNESS, IOCTL_VIDEO_SET_DISPLAY_BRIGHTNESS,
 };
 use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE};
 use windows::Win32::Storage::FileSystem::{
@@ -249,11 +248,10 @@ impl MediaWatch {
         }
         let Some(session) = session else { return };
         let (first, second) = (self.events.clone(), self.events.clone());
-        let properties =
-            session.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| {
-                let _ = first.send(QuickRequest::Refresh);
-                Ok(())
-            }));
+        let properties = session.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| {
+            let _ = first.send(QuickRequest::Refresh);
+            Ok(())
+        }));
         let playback = session.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| {
             let _ = second.send(QuickRequest::Refresh);
             Ok(())

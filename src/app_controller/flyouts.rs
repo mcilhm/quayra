@@ -33,7 +33,7 @@ use crate::ui_bridge::flyout_vm::{
 };
 use crate::ui_bridge::{physical_size, rgba_icon_to_slint_image};
 use crate::{
-    DeviceData, FlyoutPage, LoadData, ShortcutData, QuickAction, SystemAction, BarItemKind,
+    BarItemKind, DeviceData, FlyoutPage, LoadData, QuickAction, ShortcutData, SystemAction,
 };
 
 use super::{on_ui_thread, AppController};

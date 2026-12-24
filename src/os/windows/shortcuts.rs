@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
-    COINIT_APARTMENTTHREADED, STGM_READ,
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistFile,
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, STGM_READ,
 };
 use windows::Win32::UI::Shell::{
     BHID_EnumItems, IEnumShellItems, IShellItem, IShellLinkW, SHCreateItemFromParsingName,
@@ -281,9 +281,12 @@ mod tests {
             !apps.is_empty(),
             "Windows Start Menu scan should find installed shortcuts"
         );
-        assert!(apps.iter().all(|a| !a.name.is_empty() && !a.launch_path.is_empty()));
+        assert!(apps
+            .iter()
+            .all(|a| !a.name.is_empty() && !a.launch_path.is_empty()));
         assert!(
-            apps.iter().any(|a| a.launch_path.starts_with("shell:AppsFolder")),
+            apps.iter()
+                .any(|a| a.launch_path.starts_with("shell:AppsFolder")),
             "Store apps should be listed next to .lnk shortcuts"
         );
     }

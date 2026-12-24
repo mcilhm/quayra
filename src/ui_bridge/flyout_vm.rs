@@ -91,11 +91,7 @@ pub fn quick_data(state: &QuickState, status: Option<&SystemStatus>) -> QuickDat
         has_battery: battery.is_some(),
         battery: battery
             .map(|battery| {
-                let state = if battery.charging {
-                    ", charging"
-                } else {
-                    ""
-                };
+                let state = if battery.charging { ", charging" } else { "" };
                 format!("{}%{state}", battery.percent)
             })
             .unwrap_or_default()

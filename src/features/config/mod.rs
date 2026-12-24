@@ -64,8 +64,8 @@ pub fn load_or_init_config_at(path: &Path) -> ConfigLoadOutcome {
 }
 
 pub fn save_config_at(path: &Path, config: &AppConfig) -> Result<(), String> {
-    let serialized =
-        toml::to_string_pretty(config).map_err(|e| format!("Could not write the settings as TOML: {e}"))?;
+    let serialized = toml::to_string_pretty(config)
+        .map_err(|e| format!("Could not write the settings as TOML: {e}"))?;
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)

@@ -98,10 +98,7 @@ impl SearchEngine {
         if let Some(calc) = evaluate_expression(trimmed) {
             results.push(MatchCandidate {
                 title: format!("= {}", calc.formatted_result),
-                subtitle: format!(
-                    "{} (press Enter to copy)",
-                    calc.normalized_expr
-                ),
+                subtitle: format!("{} (press Enter to copy)", calc.normalized_expr),
                 icon_source: None,
                 action: CandidateAction::CopyCalculation(calc.formatted_result),
             });
@@ -444,10 +441,8 @@ mod tests {
             text: "1 Example Street\nJakarta".into(),
         }];
         let rows = engine.query("alamat", 0);
-        assert!(rows
-            .iter()
-            .any(|row| row.action
-                == CandidateAction::Paste(Clip::Text("1 Example Street\nJakarta".into()))));
+        assert!(rows.iter().any(|row| row.action
+            == CandidateAction::Paste(Clip::Text("1 Example Street\nJakarta".into()))));
         assert_eq!(engine.snippets.len(), 1);
 
         let mut history = ClipboardHistory::default();

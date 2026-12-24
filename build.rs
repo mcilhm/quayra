@@ -4,8 +4,7 @@ use std::path::{Path, PathBuf};
 
 fn decode_png_to_raw(png_path: &str, out_file_name: &str, out_dir: &Path) {
     println!("cargo:rerun-if-changed={png_path}");
-    let img = image::open(png_path)
-        .unwrap_or_else(|e| panic!("Failed to open {png_path}: {e}"));
+    let img = image::open(png_path).unwrap_or_else(|e| panic!("Failed to open {png_path}: {e}"));
     assert_eq!((img.width(), img.height()), (256, 256), "{png_path}");
     let rgba = img.to_rgba8();
     let dest = out_dir.join(out_file_name);

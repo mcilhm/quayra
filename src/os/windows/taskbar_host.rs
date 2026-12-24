@@ -12,13 +12,13 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_B, VK_LWIN};
 use windows::Win32::UI::Shell::{
-    SHAppBarMessage, ABE_BOTTOM, ABE_TOP, ABM_GETSTATE, ABM_GETTASKBARPOS, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE,
-    ABM_SETPOS, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA,
+    SHAppBarMessage, ABE_BOTTOM, ABE_TOP, ABM_GETSTATE, ABM_GETTASKBARPOS, ABM_NEW, ABM_QUERYPOS,
+    ABM_REMOVE, ABM_SETPOS, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId,
-    IsWindowVisible, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE,
+    FindWindowExW, GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId, IsWindowVisible,
+    SetForegroundWindow, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE,
 };
 
 use super::monitor::PhysicalRect;
@@ -100,10 +100,13 @@ pub fn hide() -> Result<(), String> {
             .map_or(Ok(()), fs::create_dir_all)
             .and_then(|()| fs::write(&file, auto_hide_state().to_string()));
         // Without a record there is no way back after a crash, so leave the taskbar alone.
-        saved.map_err(|e| format!("The Windows taskbar stays visible because its state could not be saved: {e}"))?;
+        saved.map_err(|e| {
+            format!("The Windows taskbar stays visible because its state could not be saved: {e}")
+        })?;
     }
-    start_watchdog()
-        .map_err(|e| format!("The Windows taskbar stays visible because the watchdog could not start: {e}"))?;
+    start_watchdog().map_err(|e| {
+        format!("The Windows taskbar stays visible because the watchdog could not start: {e}")
+    })?;
     // Auto-hide releases the space the taskbar reserves; hiding the window alone does not.
     set_auto_hide_state(ABS_AUTOHIDE);
     for bar in all_taskbars() {
@@ -249,11 +252,21 @@ impl EdgeReservation {
         (data.uEdge, data.rc) = match self.edge {
             ScreenEdge::Top => (
                 ABE_TOP,
-                RECT { left, right, top, bottom: top + thickness },
+                RECT {
+                    left,
+                    right,
+                    top,
+                    bottom: top + thickness,
+                },
             ),
             ScreenEdge::Bottom => (
                 ABE_BOTTOM,
-                RECT { left, right, top: bottom - thickness, bottom },
+                RECT {
+                    left,
+                    right,
+                    top: bottom - thickness,
+                    bottom,
+                },
             ),
         };
         appbar_message(ABM_QUERYPOS, &mut data);

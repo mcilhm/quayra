@@ -81,7 +81,11 @@ impl FileIndex {
                 continue;
             }
             let is_folder = metadata.is_dir();
-            if is_folder && SKIPPED_FOLDERS.iter().any(|skip| name.eq_ignore_ascii_case(skip)) {
+            if is_folder
+                && SKIPPED_FOLDERS
+                    .iter()
+                    .any(|skip| name.eq_ignore_ascii_case(skip))
+            {
                 continue;
             }
             // `metadata` does not follow links, so junctions cannot create cycles.

@@ -60,7 +60,9 @@ impl ActiveWindow {
     /// Sends Ctrl+V if this window has the focus, so text never lands somewhere else.
     pub fn paste(self) -> Result<(), String> {
         if unsafe { GetForegroundWindow() } != self.0 {
-            return Err("The target window is not active. The text is on the clipboard.".to_string());
+            return Err(
+                "The target window is not active. The text is on the clipboard.".to_string(),
+            );
         }
         press_keys(&[VK_CONTROL, VK_V]);
         Ok(())

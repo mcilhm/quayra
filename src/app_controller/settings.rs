@@ -3,7 +3,7 @@ use std::rc::Rc;
 use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, ModelRc, SharedString};
 
-use crate::features::config::schema::{AppConfig, CornerAction, LocationConfig, BarItem};
+use crate::features::config::schema::{AppConfig, BarItem, CornerAction, LocationConfig};
 use crate::features::config::{load_or_init_config_at, save_config_at};
 use crate::features::launcher::LauncherEffect;
 use crate::features::location::CITIES;
@@ -11,7 +11,7 @@ use crate::os::windows::autostart;
 use crate::os::windows::hwnd::extract_hwnd;
 use crate::os::windows::window_ops::{open_task_view, switch_language};
 use crate::os::windows::window_style::{attach_brand_window_icon, use_dark_title_bar};
-use crate::{SettingsItemData, SettingsToggle, SettingsToggleData, BarItemKind, ThemeTokens};
+use crate::{BarItemKind, SettingsItemData, SettingsToggle, SettingsToggleData, ThemeTokens};
 
 use super::AppController;
 
@@ -414,8 +414,7 @@ impl AppController {
                 self.update_top_bar_visibility();
                 self.rebuild_dock();
                 self.watch_foreground();
-                self.settings_window
-                    .set_feedback("Changes saved".into());
+                self.settings_window.set_feedback("Changes saved".into());
             }
             Err(error) => {
                 self.sync_settings_view();

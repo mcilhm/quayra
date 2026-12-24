@@ -65,11 +65,7 @@ pub fn compute_launcher_bounds(
 }
 
 /// Moves the Dock above floating docks that do not reserve their screen space.
-pub fn avoid_desktop_panels(
-    bounds: PhysicalRect,
-    area: PhysicalRect,
-    scale: f64,
-) -> PhysicalRect {
+pub fn avoid_desktop_panels(bounds: PhysicalRect, area: PhysicalRect, scale: f64) -> PhysicalRect {
     let mut panels: Vec<PhysicalRect> = Vec::new();
     unsafe {
         let _ = EnumWindows(
@@ -79,8 +75,7 @@ pub fn avoid_desktop_panels(
     }
     let edge_band = (160.0 * scale).round() as i32;
     panels.retain(|panel| {
-        panel.height <= edge_band
-            && panel.y + panel.height > area.y + area.height - edge_band
+        panel.height <= edge_band && panel.y + panel.height > area.y + area.height - edge_band
     });
     avoid_overlapping_panels(bounds, area, (8.0 * scale).round() as i32, &mut panels)
 }

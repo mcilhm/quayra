@@ -306,14 +306,8 @@ mod tests {
                 .formatted_result,
             "1031"
         );
-        assert_eq!(
-            evaluate_expression("17 % 5").unwrap().formatted_result,
-            "2"
-        );
-        assert_eq!(
-            evaluate_expression("pi * 0").unwrap().formatted_result,
-            "0"
-        );
+        assert_eq!(evaluate_expression("17 % 5").unwrap().formatted_result, "2");
+        assert_eq!(evaluate_expression("pi * 0").unwrap().formatted_result, "0");
     }
 
     #[test]
@@ -326,10 +320,7 @@ mod tests {
             evaluate_expression("10 / 4").unwrap().formatted_result,
             "2.5"
         );
-        assert_eq!(
-            evaluate_expression("-0 * 5").unwrap().formatted_result,
-            "0"
-        );
+        assert_eq!(evaluate_expression("-0 * 5").unwrap().formatted_result, "0");
     }
 
     #[test]

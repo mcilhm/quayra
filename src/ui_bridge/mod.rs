@@ -1,6 +1,6 @@
 pub mod dock_vm;
-pub mod launcher_vm;
 pub mod flyout_vm;
+pub mod launcher_vm;
 pub mod status_vm;
 
 use slint::{Image, ModelRc, Rgba8Pixel, SharedPixelBuffer};
@@ -71,7 +71,10 @@ mod tests {
 
         let mut dock = crate::features::config::schema::DockConfig::default();
         // Start, four pins, two places, and the launcher, in two groups.
-        assert_eq!(dock_vm::dock_rest_width(4, 4, &dock), 32 + 8 * 48 + 7 * 3 + 13);
+        assert_eq!(
+            dock_vm::dock_rest_width(4, 4, &dock),
+            32 + 8 * 48 + 7 * 3 + 13
+        );
         // Two open apps without a pin form a group of their own.
         assert_eq!(
             dock_vm::dock_rest_width(6, 4, &dock),

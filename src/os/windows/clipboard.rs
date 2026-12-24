@@ -199,8 +199,7 @@ fn replace(formats: &[(u32, &[u8])]) -> Result<(), String> {
     unsafe { OpenClipboard(HWND::default()) }
         .map_err(|e| format!("Could not open the clipboard: {e}"))?;
     let _session = ClipboardSession;
-    unsafe { EmptyClipboard() }
-        .map_err(|e| format!("Could not empty the clipboard: {e}"))?;
+    unsafe { EmptyClipboard() }.map_err(|e| format!("Could not empty the clipboard: {e}"))?;
 
     for (format, data) in formats {
         let memory = unsafe { GlobalAlloc(GMEM_MOVEABLE, data.len()) }

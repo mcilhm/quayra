@@ -124,4 +124,3 @@ pub fn watch(changed: fn()) {
         }
     });
 }
-

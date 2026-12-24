@@ -66,7 +66,12 @@ mod tests {
 
     #[test]
     fn thumbnails_keep_their_proportions_and_never_upscale() {
-        let area = PhysicalRect { x: 10, y: 20, width: 200, height: 100 };
+        let area = PhysicalRect {
+            x: 10,
+            y: 20,
+            width: 200,
+            height: 100,
+        };
         let wide = fit(1920, 540, area).unwrap();
         assert_eq!((wide.x, wide.width, wide.height), (10, 200, 56));
         assert_eq!(wide.y, 20 + (100 - 56) / 2);

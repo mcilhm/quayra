@@ -4,8 +4,8 @@ use crate::features::clipboard_history::Clip;
 use crate::features::launcher::{LauncherMode, LauncherRow, LauncherState, RowCategory};
 use crate::features::system_commands::SystemCommandId;
 use crate::os::traits::{PlatformServices, WindowPlacement};
-use crate::os::windows::images::preview;
 use crate::os::windows::clip_images::ClipImageStore;
+use crate::os::windows::images::preview;
 use crate::ui_bridge::{physical_size, rgba_icon_to_slint_image};
 use crate::{KeyHint, LauncherRowData, LauncherWindow};
 

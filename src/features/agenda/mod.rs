@@ -172,7 +172,11 @@ fn parse(text: &str, utc_offset: i64) -> Vec<RawEvent> {
         let Some((name, value)) = line.split_once(':') else {
             continue;
         };
-        let property = name.split(';').next().unwrap_or_default().to_ascii_uppercase();
+        let property = name
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_uppercase();
         match (property.as_str(), value) {
             ("BEGIN", "VEVENT") => current = Some(RawEvent::default()),
             ("END", "VEVENT") => list.extend(current.take()),
@@ -315,22 +319,33 @@ mod tests {
 
     #[test]
     fn utc_local_and_all_day_events_land_on_the_right_local_time() {
-        let text = calendar(&[
-            event("DTSTART:20261224T070000Z
+        let text = calendar(
+            &[
+                event(
+                    "DTSTART:20261224T070000Z
             DTEND:20261224T080000Z
             SUMMARY:Meeting\\, sm
-             all team"),
-            event("DTSTART;TZID=Asia/Jakarta:20261224T093000
+             all team",
+                ),
+                event(
+                    "DTSTART;TZID=Asia/Jakarta:20261224T093000
             SUMMARY:Coffee
             BEGIN:VALARM
             SUMMARY:Must not be used
-            END:VALARM"),
-            event("DTSTART;VALUE=DATE:20261225
-            SUMMARY:Day off"),
-            event("DTSTART:20261224T100000
+            END:VALARM",
+                ),
+                event(
+                    "DTSTART;VALUE=DATE:20261225
+            SUMMARY:Day off",
+                ),
+                event(
+                    "DTSTART:20261224T100000
             STATUS:CANCELLED
-            SUMMARY:Cancelled"),
-        ].concat());
+            SUMMARY:Cancelled",
+                ),
+            ]
+            .concat(),
+        );
         let found = list(&text, december(24), 2);
         assert_eq!(
             found,
@@ -345,24 +360,35 @@ mod tests {
 
     #[test]
     fn repeating_events_respect_days_interval_end_exceptions_and_changes() {
-        let weekly = calendar(&[
-            event("UID:a
+        let weekly = calendar(
+            &[
+                event(
+                    "UID:a
             DTSTART:20261201T090000
             RRULE:FREQ=WEEKLY;BYDAY=TU,TH
             EXDATE:20261203T090000
-            SUMMARY:Standup"),
-            event("UID:a
+            SUMMARY:Standup",
+                ),
+                event(
+                    "UID:a
             RECURRENCE-ID:20261208T090000
             DTSTART:20261208T110000
-            SUMMARY:Standup pindah"),
-        ].concat());
+            SUMMARY:Standup pindah",
+                ),
+            ]
+            .concat(),
+        );
         let days: Vec<_> = list(&weekly, december(1), 12)
             .into_iter()
             .map(|(day, time, _)| (day, time))
             .collect();
         assert_eq!(
             days,
-            [(1, "09:00".into()), (8, "11:00".into()), (10, "09:00".into())]
+            [
+                (1, "09:00".into()),
+                (8, "11:00".into()),
+                (10, "09:00".into())
+            ]
         );
 
         let count = |rule: &str, first: Date, days: i64| {
@@ -374,9 +400,15 @@ mod tests {
                 .map(|(day, ..)| day)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(count("FREQ=DAILY;INTERVAL=2;COUNT=3", december(1), 31), [1, 3, 5]);
+        assert_eq!(
+            count("FREQ=DAILY;INTERVAL=2;COUNT=3", december(1), 31),
+            [1, 3, 5]
+        );
         assert_eq!(count("FREQ=DAILY;UNTIL=20261203", december(2), 10), [2, 3]);
-        assert_eq!(count("FREQ=WEEKLY;INTERVAL=2", december(1), 31), [1, 15, 29]);
+        assert_eq!(
+            count("FREQ=WEEKLY;INTERVAL=2", december(1), 31),
+            [1, 15, 29]
+        );
         assert_eq!(count("FREQ=MONTHLY;BYDAY=-1FR", december(1), 31), [25]);
         assert_eq!(count("FREQ=MONTHLY;BYMONTHDAY=-1", december(1), 31), [31]);
         assert_eq!(count("FREQ=MONTHLY;BYDAY=2TU", december(1), 31), [8]);

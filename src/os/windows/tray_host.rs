@@ -25,8 +25,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     HWND_BOTTOM, HWND_BROADCAST, HWND_TOPMOST, ICONINFO, MSGFLT_ALLOW, SMTO_ABORTIFHUNG,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WM_ACTIVATEAPP, WM_COMMAND,
     WM_CONTEXTMENU, WM_COPYDATA, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WM_USER, WNDCLASSW, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    WM_RBUTTONUP, WM_USER, WNDCLASSW, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_POPUP,
 };
 
 use super::icons::render_hicon_to_rgba;
@@ -144,8 +144,18 @@ impl TrayHost {
                 ..Default::default()
             });
             CreateWindowExW(
-                extended, class, None, style, area.x, area.y, area.width, area.height, parent,
-                None, module, None,
+                extended,
+                class,
+                None,
+                style,
+                area.x,
+                area.y,
+                area.width,
+                area.height,
+                parent,
+                None,
+                module,
+                None,
             )
             .ok()
         };
@@ -260,10 +270,7 @@ pub fn icons() -> Vec<TrayIconView> {
 /// Sends the messages a click on the icon would cause. `index` refers to `icons()`.
 pub fn click(index: usize, click: TrayClick) {
     ICONS.with_borrow(|icons| {
-        let icon = icons
-            .iter()
-            .filter(|icon| icon.is_shown())
-            .nth(index);
+        let icon = icons.iter().filter(|icon| icon.is_shown()).nth(index);
         let Some(icon) = icon else { return };
         let mut cursor = POINT::default();
         unsafe {
@@ -331,8 +338,8 @@ unsafe extern "system" fn tray_wnd_proc(
             _ => {}
         }
     }
-    let is_for_taskbar = matches!(message, WM_COPYDATA | WM_ACTIVATEAPP | WM_COMMAND)
-        || message >= WM_USER;
+    let is_for_taskbar =
+        matches!(message, WM_COPYDATA | WM_ACTIVATEAPP | WM_COMMAND) || message >= WM_USER;
     match main_taskbar().filter(|_| is_for_taskbar) {
         Some(real) => {
             let mut result = 0;
@@ -407,7 +414,11 @@ fn update_icons(action: NOTIFY_ICON_MESSAGE, data: &IconData) -> bool {
     let flags = NOTIFY_ICON_DATA_FLAGS(data.flags);
     let has = |flag: NOTIFY_ICON_DATA_FLAGS| flags.0 & flag.0 != 0;
     let hwnd = HWND(handle(data.hwnd));
-    let guid = if has(NIF_GUID) { data.guid } else { GUID::zeroed() };
+    let guid = if has(NIF_GUID) {
+        data.guid
+    } else {
+        GUID::zeroed()
+    };
     ICONS.with_borrow_mut(|icons| {
         let position = icons.iter().position(|icon| {
             (icon.hwnd == hwnd && icon.id == data.id)
@@ -521,8 +532,14 @@ mod tests {
             assert_eq!(icons.len(), 2);
             assert_eq!((icons[0].tip.as_str(), icons[0].version), ("Test", 4));
         });
-        assert!(update_icons(NIM_DELETE, &data(10, 1, NOTIFY_ICON_DATA_FLAGS(0))));
-        assert!(!update_icons(NIM_DELETE, &data(10, 1, NOTIFY_ICON_DATA_FLAGS(0))));
+        assert!(update_icons(
+            NIM_DELETE,
+            &data(10, 1, NOTIFY_ICON_DATA_FLAGS(0))
+        ));
+        assert!(!update_icons(
+            NIM_DELETE,
+            &data(10, 1, NOTIFY_ICON_DATA_FLAGS(0))
+        ));
     }
 
     #[test]

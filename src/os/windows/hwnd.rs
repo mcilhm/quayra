@@ -1,8 +1,8 @@
 use std::ffi::c_void;
 
 use slint::winit_030::{winit, WinitWindowAccessor};
-use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::HWND;
+use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 pub fn extract_hwnd(window: &slint::Window) -> Option<HWND> {
     window

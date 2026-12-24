@@ -11,9 +11,7 @@ impl QuicklinkConfig {
 
     /// Text after the keyword, if `input` starts with it: `yt lagu` gives `lagu`.
     pub fn argument<'a>(&self, input: &'a str) -> Option<&'a str> {
-        let (keyword, rest) = input
-            .split_once(char::is_whitespace)
-            .unwrap_or((input, ""));
+        let (keyword, rest) = input.split_once(char::is_whitespace).unwrap_or((input, ""));
         (!self.keyword.is_empty() && keyword.eq_ignore_ascii_case(&self.keyword))
             .then(|| rest.trim())
     }

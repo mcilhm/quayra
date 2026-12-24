@@ -1,6 +1,7 @@
 pub mod autostart;
 pub mod backdrop;
 pub mod bluetooth;
+pub mod clip_images;
 pub mod clipboard;
 pub mod drag_drop;
 pub mod hot_corners;
@@ -12,7 +13,6 @@ pub mod keyboard;
 pub mod monitor;
 pub mod notifications;
 pub mod online;
-pub mod clip_images;
 pub mod power;
 pub mod privacy;
 pub mod process;
@@ -33,8 +33,8 @@ pub mod windows_key;
 
 use std::path::Path;
 
-use self::icons::{IconCache, LAUNCHER_ICON_CACHE_CAP};
 use self::clip_images::ClipImageStore;
+use self::icons::{IconCache, LAUNCHER_ICON_CACHE_CAP};
 use crate::features::clipboard_history::Clip;
 use crate::os::traits::{PlatformServices, PowerAction, RgbaIcon};
 

@@ -370,4 +370,3 @@ fn task_keys(task: &WindowTask) -> Vec<String> {
 fn executable_key(path: &Path) -> Option<String> {
     Some(path.file_stem()?.to_str()?.to_lowercase())
 }
-

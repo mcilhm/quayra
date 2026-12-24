@@ -52,17 +52,12 @@ pub fn acquire_single_instance_or_notify() -> InstanceCheckResult {
             .encode_utf16()
             .chain(std::iter::once(0))
             .collect();
-        if let Ok(existing_hwnd) =
-            unsafe { FindWindowW(PCWSTR(class_w.as_ptr()), PCWSTR::null()) }
+        if let Ok(existing_hwnd) = unsafe { FindWindowW(PCWSTR(class_w.as_ptr()), PCWSTR::null()) }
         {
             if !existing_hwnd.is_invalid() {
                 unsafe {
-                    let _ = PostMessageW(
-                        existing_hwnd,
-                        WM_QUAYRA_ACTIVATE_IPC,
-                        WPARAM(0),
-                        LPARAM(0),
-                    );
+                    let _ =
+                        PostMessageW(existing_hwnd, WM_QUAYRA_ACTIVATE_IPC, WPARAM(0), LPARAM(0));
                 }
             }
         }
