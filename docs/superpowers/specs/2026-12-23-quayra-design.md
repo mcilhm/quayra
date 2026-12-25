@@ -120,6 +120,11 @@ for these three the real taskbar moves to the front for a moment.
 If the user turns this on, a keyboard hook on its own thread recognizes a tap on the Windows key.
 It compares keys and records none. It is off by default.
 
+- Windows opens its Start when the key is released and no other key came in between. So the hook sends
+  an unassigned key just before the release. Sent with the press, it would arrive first and do nothing.
+- `winit` registers raw input, and Windows does not call the keyboard hook of a program with raw input
+  while that program is active. Quayra removes it, or the second tap would open the Windows Start.
+
 ## 7. Dock
 
 - Auto-hide listens to the thread of the active window with `SetWinEventHook`.

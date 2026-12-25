@@ -1,11 +1,13 @@
 //! Lets a tap on the Windows key open Quayra instead of the Start menu.
 
+use std::mem::size_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
-use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_LWIN, VK_RWIN};
+use windows::Win32::UI::Input::{RegisterRawInputDevices, RAWINPUTDEVICE, RIDEV_REMOVE};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetMessageW, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx,
     HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, WH_KEYBOARD_LL, WM_KEYDOWN, WM_QUIT,
@@ -14,13 +16,32 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::window_ops::press_keys;
 
-/// Not assigned to any key. Pressed together with the Windows key, it stops Start from
-/// opening while shortcuts such as Win+E keep working.
+/// Not assigned to any key. Windows opens Start when its key is released and no other key came
+/// in between, so this one is sent just before the release arrives. Sent together with the press
+/// it would overtake it, and Start would open.
 const UNASSIGNED_KEY: VIRTUAL_KEY = VIRTUAL_KEY(0xe8);
 
-static HELD: AtomicBool = AtomicBool::new(false);
+/// No other key has come since the Windows key was pressed.
 static ALONE: AtomicBool = AtomicBool::new(false);
 static TAPPED: OnceLock<fn()> = OnceLock::new();
+
+/// `winit` asks Windows for raw input from the mouse and the keyboard, which Slint ignores.
+/// While a window of a program with raw input is active, Windows does not call the keyboard
+/// hook of that program, and a tap that should close Quayra's Start would open the other one.
+fn stop_raw_input() {
+    const GENERIC_DESKTOP: u16 = 1;
+    const MOUSE: u16 = 2;
+    const KEYBOARD: u16 = 6;
+    let devices = [MOUSE, KEYBOARD].map(|usage| RAWINPUTDEVICE {
+        usUsagePage: GENERIC_DESKTOP,
+        usUsage: usage,
+        dwFlags: RIDEV_REMOVE,
+        hwndTarget: HWND::default(),
+    });
+    unsafe {
+        let _ = RegisterRawInputDevices(&devices, size_of::<RAWINPUTDEVICE>() as u32);
+    }
+}
 
 /// Active until dropped.
 pub struct WindowsKeyHook {
@@ -31,6 +52,7 @@ impl WindowsKeyHook {
     /// Calls `tapped` from the hook's own thread. Keys are only compared, never stored.
     pub fn start(tapped: fn()) -> Option<Self> {
         let _ = TAPPED.set(tapped);
+        stop_raw_input();
         let (sender, started) = std::sync::mpsc::channel();
         // A separate thread, because every key press on the computer waits for this hook.
         std::thread::spawn(move || {
@@ -56,6 +78,16 @@ impl Drop for WindowsKeyHook {
     }
 }
 
+/// Returns whether this key completes a tap. The release may never arrive, for example after
+/// Win+L, so every press starts over.
+fn completes_tap(is_windows_key: bool, down: bool) -> bool {
+    if down {
+        ALONE.store(is_windows_key, Ordering::Relaxed);
+        return false;
+    }
+    is_windows_key && ALONE.swap(false, Ordering::Relaxed)
+}
+
 unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 {
         let key = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
@@ -63,25 +95,60 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
         if key.flags.0 & LLKHF_INJECTED.0 == 0 {
             let down = matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
             let is_windows_key = [VK_LWIN.0, VK_RWIN.0].contains(&(key.vkCode as u16));
-            match (is_windows_key, down) {
-                (true, true) => {
-                    if !HELD.swap(true, Ordering::Relaxed) {
-                        ALONE.store(true, Ordering::Relaxed);
-                        press_keys(&[UNASSIGNED_KEY]);
-                    }
+            if completes_tap(is_windows_key, down) {
+                press_keys(&[UNASSIGNED_KEY]);
+                if let Some(tapped) = TAPPED.get() {
+                    tapped();
                 }
-                (true, false) => {
-                    HELD.store(false, Ordering::Relaxed);
-                    if ALONE.swap(false, Ordering::Relaxed) {
-                        if let Some(tapped) = TAPPED.get() {
-                            tapped();
-                        }
-                    }
-                }
-                (false, true) => ALONE.store(false, Ordering::Relaxed),
-                (false, false) => {}
             }
         }
     }
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::UI::Input::{GetRegisteredRawInputDevices, RAWINPUTDEVICE_FLAGS};
+
+    #[test]
+    fn raw_input_does_not_keep_the_hook_from_hearing_keys() {
+        let size = size_of::<RAWINPUTDEVICE>() as u32;
+        let registered = || unsafe {
+            let mut count = 0;
+            GetRegisteredRawInputDevices(None, &mut count, size);
+            count
+        };
+        let keyboard = RAWINPUTDEVICE {
+            usUsagePage: 1,
+            usUsage: 6,
+            dwFlags: RAWINPUTDEVICE_FLAGS(0),
+            hwndTarget: HWND::default(),
+        };
+        unsafe { RegisterRawInputDevices(&[keyboard], size) }.unwrap();
+        assert_eq!(registered(), 1);
+        stop_raw_input();
+        assert_eq!(registered(), 0);
+    }
+
+    #[test]
+    fn only_the_windows_key_alone_is_a_tap() {
+        let (windows, other) = (true, false);
+        let (press, release) = (true, false);
+        // Held down, the key repeats.
+        assert!(!completes_tap(windows, press));
+        assert!(!completes_tap(windows, press));
+        assert!(completes_tap(windows, release));
+        // Win+E
+        assert!(!completes_tap(windows, press));
+        assert!(!completes_tap(other, press));
+        assert!(!completes_tap(other, release));
+        assert!(!completes_tap(windows, release));
+        // Win+L: the lock screen gets both releases, and the next tap still counts.
+        assert!(!completes_tap(windows, press));
+        assert!(!completes_tap(other, press));
+        assert!(!completes_tap(windows, press));
+        assert!(completes_tap(windows, release));
+        assert!(!completes_tap(windows, release));
+    }
 }
