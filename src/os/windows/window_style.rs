@@ -4,17 +4,19 @@ use std::path::Path;
 
 use slint::winit_030::{winit, WinitWindowAccessor};
 use windows::core::{s, w};
-use windows::Win32::Foundation::{BOOL, HWND};
+use windows::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
     DWMWCP_DONOTROUND, DWMWCP_ROUND, DWM_WINDOW_CORNER_PREFERENCE,
 };
 use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn, HRGN};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowLongPtrW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
-    SWP_SHOWWINDOW, SW_SHOW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_SHOW, WM_STYLECHANGING, WS_CAPTION,
+    WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
 use crate::brand_icon::brand_icon;
@@ -31,14 +33,40 @@ pub(super) fn set_corners(hwnd: HWND, pref: DWM_WINDOW_CORNER_PREFERENCE) {
     }
 }
 
+/// For windows that never take the focus.
 pub fn apply_dock_window_style(hwnd: HWND) {
-    let ex = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
-    let updated = (ex | (WS_EX_TOOLWINDOW.0 as isize) | (WS_EX_NOACTIVATE.0 as isize))
-        & !(WS_EX_APPWINDOW.0 as isize);
     unsafe {
-        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, updated);
+        let _ = SetWindowSubclass(hwnd, Some(keep_dock_style), 1, 0);
+        for index in [GWL_STYLE, GWL_EXSTYLE] {
+            SetWindowLongPtrW(hwnd, index, GetWindowLongPtrW(hwnd, index));
+        }
     }
     set_corners(hwnd, DWMWCP_DONOTROUND);
+}
+
+/// `winit` writes its own styles again whenever a window is hidden or shown, for example around a
+/// full screen app. So they are corrected each time they are about to change.
+///
+/// `winit` also keeps the style for a title bar and only hides the bar. For a window with a
+/// region, like the Dock, Windows can then draw its old light blue frame.
+unsafe extern "system" fn keep_dock_style(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
+    if message == WM_STYLECHANGING {
+        // SAFETY: Windows passes a `STYLESTRUCT` with this message and reads it back.
+        let style = unsafe { &mut (*(lparam.0 as *mut STYLESTRUCT)).styleNew };
+        if wparam.0 as i32 == GWL_STYLE.0 {
+            *style &= !WS_CAPTION.0;
+        } else {
+            *style = (*style | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) & !WS_EX_APPWINDOW.0;
+        }
+    }
+    unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
 }
 
 pub fn apply_launcher_window_style(hwnd: HWND) {
@@ -233,5 +261,47 @@ pub fn attach_brand_window_icon(window: &slint::Window, dark_mode: bool) {
         window.with_winit_window(|w| {
             w.set_window_icon(Some(icon));
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, WS_OVERLAPPEDWINDOW,
+    };
+
+    #[test]
+    fn a_passive_window_stays_passive_and_without_a_frame() {
+        unsafe {
+            let (caption, listed) = (WS_OVERLAPPEDWINDOW, WS_EX_APPWINDOW);
+            let window = CreateWindowExW(
+                listed,
+                w!("STATIC"),
+                None,
+                caption,
+                0,
+                0,
+                9,
+                9,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            apply_dock_window_style(window);
+            // As `winit` does when the window is shown again.
+            SetWindowLongPtrW(window, GWL_STYLE, caption.0 as isize);
+            SetWindowLongPtrW(window, GWL_EXSTYLE, listed.0 as isize);
+
+            let style = GetWindowLongPtrW(window, GWL_STYLE) as u32;
+            let ex = GetWindowLongPtrW(window, GWL_EXSTYLE) as u32;
+            let _ = DestroyWindow(window);
+            assert_eq!(style & WS_CAPTION.0, 0);
+            assert_eq!(ex & WS_EX_APPWINDOW.0, 0);
+            let passive = WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0;
+            assert_eq!(ex & passive, passive);
+        }
     }
 }

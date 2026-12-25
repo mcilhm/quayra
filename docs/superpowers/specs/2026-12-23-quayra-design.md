@@ -149,6 +149,9 @@ It compares keys and records none. It is off by default.
   about 2 ms, three times as long as drawing the Dock. So the width of the strip depends only on
   whether the Dock is hovered, not on the icons. For the same reason, opening a window applies the
   blur to that window only.
+- `winit` writes its own window styles again whenever a window is hidden or shown. `keep_dock_style`
+  corrects them on the way in. Otherwise the Dock would take the focus after a full screen app, and
+  Windows could draw its old light blue frame around it.
 - A folder is a pin with `items`. A folder with one app left becomes a normal pin again.
 
 ## 8. Launcher
