@@ -1,3 +1,4 @@
+pub mod appearance;
 pub mod autostart;
 pub mod backdrop;
 pub mod bluetooth;
@@ -26,6 +27,7 @@ pub mod system_load;
 pub mod taskbar_host;
 pub mod thumbnail;
 pub mod tray_host;
+pub mod wallpaper;
 pub mod window_ops;
 pub mod window_style;
 pub mod window_tasks;

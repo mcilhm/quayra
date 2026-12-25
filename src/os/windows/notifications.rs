@@ -66,21 +66,20 @@ impl NotificationCenter {
             watch(&listener, own);
             let mut icons = HashMap::new();
             changed(read(&listener, &mut icons).ok());
-            while let Ok(request) = requests.recv() {
+            let handle = |request| {
                 let _ = match request {
                     Request::Dismiss(id) => listener.RemoveNotification(id),
                     Request::DismissAll => listener.ClearNotifications(),
-                    Request::Refresh => {
-                        std::thread::sleep(SETTLE_TIME);
-                        Ok(())
-                    }
+                    Request::Refresh => Ok(()),
                 };
-                // One reading answers every refresh that queued up meanwhile.
-                for queued in requests.try_iter() {
-                    if let Request::Dismiss(id) = queued {
-                        let _ = listener.RemoveNotification(id);
-                    }
+            };
+            while let Ok(request) = requests.recv() {
+                if matches!(request, Request::Refresh) {
+                    std::thread::sleep(SETTLE_TIME);
                 }
+                handle(request);
+                // One reading answers everything that queued up meanwhile.
+                requests.try_iter().for_each(handle);
                 changed(read(&listener, &mut icons).ok());
             }
         });

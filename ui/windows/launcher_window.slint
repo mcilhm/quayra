@@ -1,7 +1,8 @@
 import { ThemeTokens } from "../theme/tokens.slint";
-import { Divider, Label } from "../components/controls.slint";
+import { Divider, IconButton, Label } from "../components/controls.slint";
 import { SearchInput } from "../components/search_input.slint";
 import { ResultItem } from "../components/result_item.slint";
+import { AppGrid, StartAppData } from "../components/app_grid.slint";
 
 export struct LauncherRowData {
     title: string,
@@ -37,6 +38,31 @@ export component LauncherWindow inherits Window {
     in property <string> detail-text;
     in property <image> detail-image;
 
+    // Start: all apps on the whole screen, with the search on top.
+    in property <bool> is-start;
+    in property <length> screen-width: 1280px;
+    in property <length> screen-height: 720px;
+    // The blurred wallpaper in the exact size of the screen.
+    in property <image> backdrop;
+    in property <[StartAppData]> apps;
+    // Nothing is typed, so there are no results to show.
+    in property <bool> browses;
+    callback app-activated(int);
+    callback app-pin-toggled(int);
+    callback settings-requested();
+    callback power-requested();
+    // A click next to everything.
+    callback dismissed();
+
+    // Fades in or out. Reports every step, because Windows does the fading.
+    in property <bool> shown;
+    callback reveal-changed(float);
+    out property <float> reveal: root.shown ? 1 : 0;
+    animate reveal { duration: root.shown ? ThemeTokens.enter : ThemeTokens.leave; easing: ease-out; }
+    changed reveal => { root.reveal-changed(root.reveal); }
+
+    private property <bool> shows-grid: root.is-start && root.browses;
+
     callback query-edited(string);
     callback move-up();
     callback move-down();
@@ -49,9 +75,12 @@ export component LauncherWindow inherits Window {
     public function focus-search() {
         search.focus-input();
     }
+    public function reset-grid() {
+        grid.reset();
+    }
 
-    width: 700px;
-    height: 516px;
+    width: root.is-start ? root.screen-width : 700px;
+    height: root.is-start ? root.screen-height : 516px;
 
     changed query-text => { list.content-y = 0px; }
     changed selected-index => {
@@ -64,23 +93,90 @@ export component LauncherWindow inherits Window {
     }
 
     Rectangle {
-        background: ThemeTokens.panel;
-        border-radius: ThemeTokens.acrylic ? 0px : ThemeTokens.radius-panel;
+        background: root.is-start ? ThemeTokens.surface : ThemeTokens.panel;
+        border-radius: ThemeTokens.acrylic || root.is-start ? 0px : ThemeTokens.radius-panel;
+        if root.is-start : Image { width: 100%; height: 100%; source: root.backdrop; }
+        if root.is-start : TouchArea { clicked => { root.dismissed(); } }
+    }
+
+    grid := AppGrid {
+        visible: root.shows-grid;
+        x: 0px;
+        y: search.y + search.height + 24px;
+        width: root.width;
+        height: max(0px, root.height - self.y - 24px);
+        apps: root.apps;
+        activated(index) => { root.app-activated(index); }
+        pin-toggled(index) => { root.app-pin-toggled(index); }
+        dismissed => { root.dismissed(); }
+    }
+    if root.is-start : HorizontalLayout {
+        x: root.width - self.width - 24px;
+        y: root.height - self.height - 20px;
+        width: self.preferred-width;
+        height: 40px;
+        spacing: 4px;
+        IconButton { width: 40px; height: 40px; glyph: "\u{e713}"; glyph-size: 16px; label: "Quayra settings"; clicked => { root.settings-requested(); } }
+        IconButton { width: 40px; height: 40px; glyph: "\u{e7e8}"; glyph-size: 16px; label: "Power options"; clicked => { root.power-requested(); } }
+    }
+
+    // The whole small window, or a sheet for the results below the search field of Start.
+    Rectangle {
+        visible: root.is-start && !root.shows-grid;
+        x: sheet.x;
+        y: sheet.y;
+        width: sheet.width;
+        height: sheet.height;
+        border-radius: ThemeTokens.radius-panel;
+        background: ThemeTokens.surface;
+        border-width: 1px;
+        border-color: ThemeTokens.border;
+        TouchArea { }
+    }
+    Rectangle {
+        visible: root.is-start;
+        x: search.x;
+        y: search.y;
+        width: search.width;
+        height: search.height;
+        border-radius: ThemeTokens.radius-panel;
+        background: ThemeTokens.card;
+        border-width: 1px;
+        border-color: ThemeTokens.track;
+    }
+    search := SearchInput {
+        x: (root.width - self.width) / 2;
+        y: root.is-start ? max(40px, root.height * 0.07) : 0px;
+        width: root.is-start ? 480px : root.width;
+        height: root.is-start ? 48px : 60px;
+        text-size: root.is-start ? 15px : 18px;
+        moves-in-grid: root.shows-grid && root.query-text == "";
+        query-text <=> root.query-text;
+        placeholder: root.placeholder;
+        glyph: root.glyph;
+        query-edited(val) => { root.query-edited(val); }
+        move-in-grid(columns, rows) => { grid.move(columns, rows); }
+        page-turned(direction) => { grid.turn(direction); }
+        move-up => { root.move-up(); }
+        move-down => { root.move-down(); }
+        submit-pressed => {
+            if root.shows-grid { grid.activate-selected(); }
+            else { root.submit-pressed(); }
+        }
+        alternative-pressed => { if !root.shows-grid { root.alternative-pressed(); } }
+        delete-pressed => { root.delete-pressed(); }
+        escape-pressed => { root.escape-pressed(); }
+    }
+
+    sheet := Rectangle {
+        visible: !root.shows-grid;
+        x: (root.width - self.width) / 2;
+        y: search.y + search.height + (root.is-start ? 16px : 0px);
+        width: 700px;
+        height: root.is-start ? min(520px, root.height - self.y - 80px) : root.height - self.y;
 
         VerticalLayout {
-            search := SearchInput {
-                query-text <=> root.query-text;
-                placeholder: root.placeholder;
-                glyph: root.glyph;
-                query-edited(val) => { root.query-edited(val); }
-                move-up => { root.move-up(); }
-                move-down => { root.move-down(); }
-                submit-pressed => { root.submit-pressed(); }
-                alternative-pressed => { root.alternative-pressed(); }
-                delete-pressed => { root.delete-pressed(); }
-                escape-pressed => { root.escape-pressed(); }
-            }
-            Divider { }
+            if !root.is-start : Divider { }
 
             if root.banner-text != "" : Rectangle {
                 height: 36px;

@@ -52,8 +52,8 @@ const BUILTIN_COMMANDS: &[SystemCommandDef] = &[
     SystemCommandDef {
         id: SystemCommandId::OpenSettings,
         title: "Quayra settings",
-        subtitle: "Dock, top bar, launcher, and calendar",
-        keywords: "preferences options configuration dock bar",
+        subtitle: "Appearance, wallpaper, Dock, top bar, and Start",
+        keywords: "preferences options configuration dock bar theme wallpaper startup",
     },
     SystemCommandDef {
         id: SystemCommandId::LockScreen,
@@ -153,9 +153,15 @@ const BUILTIN_COMMANDS: &[SystemCommandDef] = &[
     },
     SystemCommandDef {
         id: SystemCommandId::OpenPanel(BarItem::Notifications),
-        title: "Calendar and notifications",
-        subtitle: "Weather, prayer times, agenda, and notifications",
-        keywords: "weather prayer times agenda notifications",
+        title: "Notifications",
+        subtitle: "Messages from your apps",
+        keywords: "messages alerts",
+    },
+    SystemCommandDef {
+        id: SystemCommandId::OpenPanel(BarItem::Clock),
+        title: "Calendar",
+        subtitle: "Weather, prayer times, and agenda",
+        keywords: "weather prayer times agenda date",
     },
     SystemCommandDef {
         id: SystemCommandId::OpenPanel(BarItem::Tray),

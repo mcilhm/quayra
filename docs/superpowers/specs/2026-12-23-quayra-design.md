@@ -26,6 +26,8 @@ Each thing has one name in the interface, the configuration, and the code.
 | Top bar | Quayra's bar at the top | `TopBarWindow`, `BarItem`, `[top_bar]` |
 | Taskbar | Only the one that belongs to Windows | `taskbar_host` |
 | Launcher | The search window | `LauncherWindow`, `[launcher]` |
+| Start | All apps on the whole screen. The same window in another shape | `start.rs`, `app_grid.slint` |
+| Windows Start | The menu that belongs to Windows | `DockItemKind.start` |
 | Flyout | A panel that opens from the top bar or the Dock | `FlyoutWindow` |
 | Shelf | Files parked on the top bar | `BarItem::Shelf` |
 | Folder | Several pins behind one Dock icon | `PinConfig.items`, `DockItemKind.folder` |
@@ -63,13 +65,17 @@ Slint draws with the CPU. Measured on a Ryzen 5 PRO 4650U with four Slint window
 The Direct3D backend creates a device and compiles shaders for every window. The `software`
 renderer supports transparency and shadows on Windows and looks the same.
 
+The drawing loops are generic and become machine code in `i-slint-backend-winit`, so that crate is
+optimized for speed like the renderer itself. Everything else is optimized for size.
+
 It scales images roughly, so Quayra takes the 256 px icon from Windows and reduces it once, with a
 Lanczos filter, to the pixel sizes it needs. The Dock keeps five sizes per icon, from rest to full
 magnification.
 
 ## 5. Look
 
-- One neutral base and one accent. The accent marks what is active or selected and nothing else.
+- One neutral base and one accent. The accent marks what is active or selected and nothing else. The
+  user picks it from eight, each at least 4.5:1 against the text on it and the surface behind it.
 - Panels use the acrylic blur of Windows through `SetWindowCompositionAttribute`, which is not
   documented. If it is missing, panels are opaque. The official backdrop
   (`DWMWA_SYSTEMBACKDROP_TYPE`) turns flat when a window is inactive, and these panels often are.
@@ -79,7 +85,10 @@ magnification.
   on Windows 10. These are the fonts of the system that Quayra is part of.
 - Text keeps a contrast of 4.5:1 on every panel, also over a white or a black window. The tint of the
   acrylic and the color of secondary text are chosen for that. The accent is never a text color on a
-  panel.
+  panel. The Glass styles have a lighter tint that keeps 4.5:1 for primary text only. The Dock and the
+  top bar have no other text, and no panel uses Glass.
+- The Dock has six styles and the top bar five. Windows rounds blurred windows by 8 px or not at all,
+  so styles with other shapes (Capsule, Islands, Solid) are drawn by Slint without blur.
 - Every control in the flyouts and in Quayra settings works with Tab, Enter, Space, and the arrow
   keys. `PressArea` in `controls.slint` provides this, and `tests/keyboard.rs` drives the real windows
   to check it. The Dock and the top bar never take the focus from an app, so the launcher has commands
@@ -88,6 +97,11 @@ magnification.
 - Quayra settings starts its pages with a miniature of what they change: the screen in both themes,
   the Dock with its real icons and sizes, and the top bar with its items. The parts are in
   `miniatures.slint`.
+- Motion answers the user and never loops. Its lengths are in `tokens.slint`: 120 ms under the
+  pointer, 170 ms for a panel that arrives, 100 ms for one that leaves, 240 ms for a page of Start. All
+  are zero if the user or Windows turned animations off.
+- Panels fade as whole windows (`appearance::set_opacity`). The compositor does that without drawing
+  the panel again, which would cost much more on the CPU.
 - The interface is in English, in sentence case, and uses the Windows name where one exists, such
   as Task View or Recycle Bin.
 
@@ -151,6 +165,18 @@ It compares keys and records none. It is off by default.
   copied text.
 - Sleep, restart, quit, and clearing the clipboard history need a second Enter.
 
+### Start
+
+- Start is the launcher window with the size of the screen, so search, keys, and results are the same.
+  It has its own list of apps, and shows it while nothing is typed.
+- The background is the wallpaper, reduced to 96 by 54 pixels and blurred when the wallpaper changes.
+  Opening Start only enlarges that. The large picture is freed when Start closes.
+- Icons are read ahead in a thread with the lowest priority and kept in the size of the grid, about
+  20 KB each. Turning Start off frees them.
+- Explorer reports a full screen app when Start opens. Quayra ignores that, or its own Dock would step
+  aside.
+- Pinning an app resolves its shortcut, because the Dock recognizes windows by their program.
+
 ## 9. Calendar and center of the bar
 
 - Prayer times come from the position of the sun, with the angles and rounding of Kemenag, the
@@ -158,10 +184,24 @@ It compares keys and records none. It is off by default.
   cities on three dates. They differ by one minute at most.
 - The center of the bar shows one thing: the song that is playing, or a prayer or event in the next
   20 minutes. Otherwise it is empty.
+- The calendar and the notifications are separate panels. Together they left room for two or three
+  notifications on a small screen.
+- Notifications are grouped by app, the app with the newest one first, and each group shows only its
+  newest until the user opens it.
 - Notifications come from `UserNotificationListener` and are not stored. Windows lets only the app
   itself act on its notification, so a click opens the app.
 
-## 10. Internet
+## 10. Startup and wallpaper
+
+- The startup entry is in the `Run` key. Task Manager switches entries off in another key,
+  `StartupApproved`, so the setting reads both, and turning it on clears the note there.
+- Wallpapers are files in the folder `wallpapers` next to `quayra.exe`, not part of the program. They
+  take no memory, and the user can add more. Windows itself changes them on a schedule
+  (`IDesktopWallpaper::SetSlideshow`), so Quayra needs no timer.
+- Only photos under CC0 or in the public domain are included. `CREDITS.md` has the source of each, and
+  a test fails if one is missing there.
+
+## 11. Internet
 
 - Only the weather and the agenda connect, and only `os/windows/online.rs` opens connections.
 - Connections use WinHTTP and `https`. `Windows.Web.Http` rejected the Open-Meteo server, which
@@ -172,7 +212,7 @@ It compares keys and records none. It is off by default.
 - An iCal address works like a password. It is encrypted with DPAPI in `calendar.bin`, and error
   messages never repeat it.
 
-## 11. System load, screen time, and hot corners
+## 12. System load, screen time, and hot corners
 
 - CPU, memory, and network load are read every 1.5 seconds while the quick controls are open.
 - Screen time is counted when the active window changes and once a minute. It pauses while the PC is

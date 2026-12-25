@@ -1,0 +1,176 @@
+import { ThemeTokens } from "../theme/tokens.slint";
+import { FocusRing, Label } from "controls.slint";
+
+export struct StartAppData {
+    name: string,
+    initial: string,
+    icon: image,
+    has-icon: bool,
+    pinned: bool,
+}
+
+// All apps in pages. The keyboard focus stays in the search field, which calls the functions.
+export component AppGrid inherits Rectangle {
+    in property <[StartAppData]> apps;
+    callback activated(int);
+    callback pin-toggled(int);
+    callback dismissed();
+
+    // Below the grid, for the page dots.
+    private property <length> dots-height: 44px;
+    private property <int> columns: clamp(floor((root.width - 160px) / 140px), 3, 8);
+    private property <int> rows: clamp(floor((root.height - root.dots-height) / 132px), 1, 6);
+    private property <length> cell-width: clamp((root.width - 160px) / root.columns, 100px, 172px);
+    private property <length> cell-height: clamp((root.height - root.dots-height) / root.rows, 116px, 156px);
+    private property <length> margin: (root.width - root.columns * root.cell-width) / 2;
+    private property <length> top: (root.height - root.dots-height - root.rows * root.cell-height) / 2;
+    private property <int> page-size: root.columns * root.rows;
+    private property <int> pages: max(1, ceil(root.apps.length / root.page-size));
+    private property <int> page;
+    // Chosen with the arrow keys, or -1.
+    private property <int> selected: -1;
+    // Follows `page`. The new page glides the last bit into place instead of crossing the screen
+    // with the old one, which would draw twice as much in every step.
+    private property <float> position: root.page;
+    animate position { duration: ThemeTokens.turn; easing: ease-out-quint; }
+    private property <length> glide: clamp(root.page - root.position, -1, 1) * 140px;
+    // Adds up the small steps of a touchpad. One gesture turns one page.
+    private property <length> scrolled;
+
+    changed pages => { root.page = min(root.page, root.pages - 1); }
+
+    public function reset() {
+        root.selected = -1;
+        root.page = 0;
+    }
+    public function turn(direction: int) {
+        root.page = clamp(root.page + direction, 0, root.pages - 1);
+        if root.selected >= 0 { root.selected = root.page * root.page-size; }
+    }
+    public function move(columns: int, rows: int) {
+        if root.apps.length == 0 { return; }
+        if root.selected < 0 {
+            root.selected = root.page * root.page-size;
+        } else {
+            root.selected = clamp(root.selected + columns + rows * root.columns, 0, root.apps.length - 1);
+        }
+        root.page = floor(root.selected / root.page-size);
+    }
+    public function activate-selected() {
+        if root.selected >= 0 { root.activated(root.selected); }
+    }
+
+    clip: true;
+
+    TouchArea {
+        clicked => { root.dismissed(); }
+        scroll-event(event) => {
+            if rest.running { return EventResult.accept; }
+            root.scrolled += event.delta-y + event.delta-x;
+            if abs(root.scrolled) >= 40px {
+                root.turn(root.scrolled < 0px ? 1 : -1);
+                root.scrolled = 0px;
+                rest.running = true;
+            }
+            return EventResult.accept;
+        }
+
+        for app[index] in root.apps : Rectangle {
+            private property <int> place: mod(index, root.page-size);
+            // On whole pixels also while gliding, so the icons can be copied instead of resampled.
+            x: round((root.margin + root.glide + mod(self.place, root.columns) * root.cell-width) / 1phx) * 1phx;
+            y: round((root.top + floor(self.place / root.columns) * root.cell-height) / 1phx) * 1phx;
+            width: root.cell-width;
+            height: root.cell-height;
+            visible: floor(index / root.page-size) == root.page;
+
+            tile := Rectangle {
+                width: parent.width - 12px;
+                height: 108px;
+                border-radius: ThemeTokens.radius-panel;
+                background: area.pressed ? ThemeTokens.pressed : area.has-hover || root.selected == index ? ThemeTokens.selected : transparent;
+                animate background { duration: ThemeTokens.quick; }
+                if root.selected == index : FocusRing { radius: ThemeTokens.radius-panel; }
+
+                VerticalLayout {
+                    padding: 12px;
+                    padding-bottom: 8px;
+                    spacing: 6px;
+                    Rectangle {
+                        height: 56px;
+                        // Whole pixels, so the icon is not resampled.
+                        if app.has-icon : Image {
+                            width: round(52px / 1phx) * 1phx;
+                            height: self.width;
+                            y: round((parent.height - self.height) / 2 / 1phx) * 1phx + (area.pressed ? 2px : 0px);
+                            source: app.icon;
+                        }
+                        if !app.has-icon : Rectangle {
+                            width: 48px;
+                            height: 48px;
+                            border-radius: ThemeTokens.radius-panel;
+                            background: ThemeTokens.card;
+                            border-width: 1px;
+                            border-color: ThemeTokens.border;
+                            Label { text: app.initial; font-size: 18px; font-weight: 600; horizontal-alignment: center; }
+                        }
+                    }
+                    Label { text: app.name; font-size: 12.5px; horizontal-alignment: center; }
+                }
+            }
+            ContextMenuArea {
+                width: tile.width;
+                height: tile.height;
+                area := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    accessible-role: button;
+                    accessible-label: app.name;
+                    accessible-action-default => { root.activated(index); }
+                    clicked => { root.activated(index); }
+                }
+                Menu {
+                    MenuItem { title: "Open"; activated => { root.activated(index); } }
+                    MenuItem {
+                        title: app.pinned ? "Unpin from Dock" : "Pin to Dock";
+                        activated => { root.pin-toggled(index); }
+                    }
+                }
+            }
+        }
+    }
+    rest := Timer {
+        interval: 260ms;
+        running: false;
+        triggered => { self.running = false; root.scrolled = 0px; }
+    }
+
+    if root.apps.length == 0 : Label {
+        text: "Reading the list of apps";
+        color: ThemeTokens.text-secondary;
+        horizontal-alignment: center;
+    }
+
+    if root.pages > 1 : HorizontalLayout {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height;
+        width: root.pages * 28px;
+        height: 28px;
+        for index in root.pages : Rectangle {
+            width: 28px;
+            Rectangle {
+                width: root.page == index ? 18px : 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: root.page == index ? ThemeTokens.text-primary : dot.has-hover ? ThemeTokens.text-secondary : ThemeTokens.track;
+                animate width, background { duration: ThemeTokens.quick; }
+            }
+            dot := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                accessible-role: button;
+                accessible-label: "Page " + (index + 1);
+                accessible-action-default => { root.page = index; }
+                clicked => { root.page = index; }
+            }
+        }
+    }
+}

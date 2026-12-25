@@ -94,5 +94,9 @@ codegen-units = 8
 [profile.release.package.i-slint-renderer-software]
 opt-level = 3
 
+# Its generic drawing loops only become machine code here.
+[profile.release.package.i-slint-backend-winit]
+opt-level = 3
+
 [profile.dev]
 debug = "line-tables-only"

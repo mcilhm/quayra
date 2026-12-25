@@ -128,7 +128,7 @@ mod tests {
         assert!(cfg_path.exists(), "default config.toml must be written");
         assert!(outcome.warning.is_none());
         assert_eq!(outcome.config.general.hotkey, "Alt+Space");
-        assert_eq!(outcome.config.general.theme, ThemeMode::Light);
+        assert_eq!(outcome.config.general.theme, ThemeMode::Auto);
         assert_eq!(outcome.config.dock.pins.len(), 4);
 
         let reloaded = load_or_init_config_at(&cfg_path);

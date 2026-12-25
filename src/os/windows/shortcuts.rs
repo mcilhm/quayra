@@ -200,8 +200,17 @@ pub fn scan_shortcut_dirs(dirs: &[PathBuf]) -> Vec<IndexedApp> {
             args
         };
 
+        // Windows shows some shortcuts under another name than that of the file.
+        let shown_name = unsafe {
+            SHCreateItemFromParsingName::<_, _, IShellItem>(
+                &windows::core::HSTRING::from(lnk_path.as_path()),
+                None,
+            )
+        }
+        .ok()
+        .and_then(|item| shell_item_name(&item, SIGDN_NORMALDISPLAY));
         raw_apps.push(IndexedApp {
-            name: name.to_string(),
+            name: shown_name.unwrap_or_else(|| name.to_string()),
             subtitle: String::new(),
             launch_path,
             args: final_args,
@@ -211,6 +220,44 @@ pub fn scan_shortcut_dirs(dirs: &[PathBuf]) -> Vec<IndexedApp> {
     }
 
     deduplicate_apps(raw_apps)
+}
+
+pub struct Shortcut {
+    pub target: String,
+    pub args: String,
+    pub working_dir: String,
+}
+
+/// The program behind a `.lnk` file. `None` for anything else, such as a Store app or a
+/// document.
+pub fn resolve_shortcut(path: &str) -> Option<Shortcut> {
+    if !path.to_ascii_lowercase().ends_with(".lnk") {
+        return None;
+    }
+    let _com = ComGuard::init();
+    let mut buffer = [0u16; 1024];
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        let file: IPersistFile = link.cast().ok()?;
+        file.Load(&windows::core::HSTRING::from(path), STGM_READ)
+            .ok()?;
+        link.GetPath(&mut buffer, std::ptr::null_mut(), 0).ok()?;
+        let target = expand_windows_env(&utf16_nul_to_string(&buffer));
+        let is_program = target.to_ascii_lowercase().ends_with(".exe");
+        if !is_program || !Path::new(&target).exists() {
+            return None;
+        }
+        buffer.fill(0);
+        let _ = link.GetArguments(&mut buffer);
+        let args = expand_windows_env(&utf16_nul_to_string(&buffer));
+        buffer.fill(0);
+        let _ = link.GetWorkingDirectory(&mut buffer);
+        Some(Shortcut {
+            target,
+            args,
+            working_dir: expand_windows_env(&utf16_nul_to_string(&buffer)),
+        })
+    }
 }
 
 pub fn deduplicate_apps(raw: Vec<IndexedApp>) -> Vec<IndexedApp> {
@@ -289,5 +336,10 @@ mod tests {
                 .any(|a| a.launch_path.starts_with("shell:AppsFolder")),
             "Store apps should be listed next to .lnk shortcuts"
         );
+        let programs = apps
+            .iter()
+            .filter_map(|app| resolve_shortcut(&app.launch_path));
+        assert!(programs.count() > 0);
+        assert!(resolve_shortcut("shell:AppsFolder\\App!App").is_none());
     }
 }

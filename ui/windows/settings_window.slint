@@ -1,13 +1,14 @@
 import { ComboBox, LineEdit, ScrollView, Palette } from "std-widgets.slint";
-import { BarPreview, BarSampleData, DockPreview, DockSampleData, MiniScreen } from "../components/miniatures.slint";
+import { BarPreview, BarSampleData, BarStyleSample, DockPreview, DockSampleData, DockStyleSample, MiniScreen } from "../components/miniatures.slint";
 import { ThemeTokens } from "../theme/tokens.slint";
 import { Divider, FocusRing, Glyph, Heading, Label, LevelSlider, PressArea, Switch } from "../components/controls.slint";
 
 export enum SettingsToggle {
-    autostart, dark-mode, replace-taskbar,
-    show-start, windows-key,
-    top-bar, top-bar-auto-hide,
-    auto-hide, magnification, previews, indicators, downloads, recycle-bin,
+    autostart, replace-taskbar, hide-on-fullscreen,
+    animations,
+    show-start, windows-key, full-screen-start,
+    top-bar, top-bar-auto-hide, clock-24h, clock-date,
+    auto-hide, magnification, launch-bounce, previews, indicators, downloads, recycle-bin,
     clipboard, files,
     prayer-times, weather, agenda,
     screen-time,
@@ -18,6 +19,17 @@ export struct SettingsToggleData {
     label: string,
     hint: string,
     checked: bool,
+}
+
+// Settings with more than two values. The value is a position in the list the page shows.
+export enum SettingsChoice { theme, accent, dock-style, dock-indicator, bar-style, wallpaper-change }
+
+export enum SettingsSize { icon, magnified-icon, dock-margin, bar-height, results }
+
+export struct WallpaperData {
+    title: string,
+    picture: image,
+    current: bool,
 }
 
 export struct SettingsItemData {
@@ -102,6 +114,7 @@ component NavItem inherits Rectangle {
     height: 40px;
     border-radius: ThemeTokens.radius-card;
     background: root.current ? ThemeTokens.selected : area.has-hover ? ThemeTokens.hover : transparent;
+    animate background { duration: ThemeTokens.quick; }
     HorizontalLayout {
         padding-left: 12px;
         spacing: 12px;
@@ -128,6 +141,7 @@ component PushButton inherits Rectangle {
     border-width: 1px;
     border-color: ThemeTokens.track;
     opacity: root.enabled ? 1 : 0.4;
+    animate background { duration: ThemeTokens.quick; }
     caption := Label { text: root.text; }
     area := PressArea {
         enabled: root.enabled;
@@ -138,22 +152,22 @@ component PushButton inherits Rectangle {
     }
 }
 
-component ThemeTile inherits Rectangle {
+// One of several looks, with a picture of it.
+component ChoiceTile inherits Rectangle {
     in property <string> text;
-    in property <bool> dark;
-    in property <bool> selected: ThemeTokens.dark-mode == root.dark;
+    in property <bool> selected;
     callback clicked();
-    height: 164px;
     border-radius: ThemeTokens.radius-panel;
     border-width: root.selected ? 2px : 1px;
     border-color: root.selected ? ThemeTokens.accent : ThemeTokens.border;
     background: area.has-hover && !root.selected ? ThemeTokens.hover : ThemeTokens.surface-raised;
+    animate background, border-color { duration: ThemeTokens.quick; }
     VerticalLayout {
         padding: 10px;
         spacing: 8px;
-        MiniScreen { dark: root.dark; vertical-stretch: 1; }
+        Rectangle { vertical-stretch: 1; @children }
         HorizontalLayout {
-            height: 22px;
+            height: 20px;
             Label { text: root.text; font-weight: root.selected ? 600 : 400; horizontal-stretch: 1; }
             if root.selected : Glyph { text: "\u{e73e}"; font-size: 13px; color: ThemeTokens.accent; }
         }
@@ -170,17 +184,124 @@ component ThemeTile inherits Rectangle {
     }
 }
 
-component KeyCaps inherits HorizontalLayout {
+component AccentPicker inherits Card {
+    in property <int> current;
+    callback picked(int);
+    private property <[string]> names: ["Ember", "Amber", "Green", "Teal", "Blue", "Violet", "Rose", "Graphite"];
+    Row {
+        label: "Accent color";
+        hint: root.names[root.current];
+        HorizontalLayout {
+            spacing: 6px;
+            for colors[index] in ThemeTokens.accents : Rectangle {
+                width: 34px;
+                height: 34px;
+                border-radius: 17px;
+                border-width: root.current == index ? 2px : 0px;
+                border-color: ThemeTokens.text-primary;
+                Rectangle {
+                    width: area.pressed ? 20px : 24px;
+                    height: self.width;
+                    border-radius: self.width / 2;
+                    background: ThemeTokens.dark-mode ? colors.dark : colors.light;
+                    animate width { duration: ThemeTokens.quick; }
+                }
+                area := PressArea {
+                    ring-gap: 2px;
+                    ring-radius: 17px;
+                    accessible-role: button;
+                    accessible-label: root.names[index];
+                    accessible-checkable: true;
+                    accessible-checked: root.current == index;
+                    accessible-action-default => { root.picked(index); }
+                    clicked => { root.picked(index); }
+                }
+            }
+        }
+    }
+}
+
+// Shows a shortcut. A click records a new one.
+component ShortcutField inherits Rectangle {
+    in property <string> label;
     in property <[string]> keys;
-    spacing: 4px;
-    for key in root.keys : Rectangle {
-        width: max(28px, cap.preferred-width + 16px);
+    // The key and whether Ctrl, Alt, Shift, and the Windows key are held.
+    callback recorded(string, bool, bool, bool, bool);
+    callback recording-changed(bool);
+    private property <bool> recording: recorder.has-focus;
+    changed recording => { root.recording-changed(root.recording); }
+
+    width: max(row.preferred-width, 96px) + 12px;
+    height: 38px;
+    border-radius: ThemeTokens.radius-card;
+    background: root.recording ? ThemeTokens.hover : area.has-hover ? ThemeTokens.hover : transparent;
+    border-width: root.recording ? 2px : 0px;
+    border-color: ThemeTokens.accent;
+    animate background { duration: ThemeTokens.quick; }
+
+    row := HorizontalLayout {
+        x: parent.width - self.width - 6px;
+        width: self.preferred-width;
         height: 26px;
-        border-radius: ThemeTokens.radius-control;
-        background: ThemeTokens.hover;
-        border-width: 1px;
-        border-color: ThemeTokens.track;
-        cap := Label { text: key; font-size: 12px; font-weight: 600; }
+        spacing: 4px;
+        if root.recording : Label { text: "Press a shortcut, or Esc"; font-size: 12px; }
+        for key in root.keys : Rectangle {
+            visible: !root.recording;
+            width: root.recording ? 0px : max(28px, cap.preferred-width + 16px);
+            border-radius: ThemeTokens.radius-control;
+            background: ThemeTokens.hover;
+            border-width: 1px;
+            border-color: ThemeTokens.track;
+            cap := Label { text: key; font-size: 12px; font-weight: 600; }
+        }
+    }
+    area := PressArea {
+        accessible-role: button;
+        accessible-label: "Change the shortcut: " + root.label;
+        accessible-action-default => { recorder.focus(); }
+        clicked => { recorder.focus(); }
+    }
+    recorder := FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        key-pressed(event) => {
+            if event.text == Key.Control || event.text == Key.ControlR || event.text == Key.Alt || event.text == Key.AltGr
+                || event.text == Key.Shift || event.text == Key.ShiftR || event.text == Key.Meta || event.text == Key.MetaR {
+                return EventResult.accept;
+            }
+            self.clear-focus();
+            if event.text != Key.Escape {
+                root.recorded(event.text, event.modifiers.control, event.modifiers.alt, event.modifiers.shift, event.modifiers.meta);
+            }
+            return EventResult.accept;
+        }
+    }
+}
+
+// A size with its number, saved when the slider is released.
+component SizeRow inherits Row {
+    in property <int> minimum;
+    in property <int> maximum;
+    in property <int> value;
+    in property <string> unit: " px";
+    callback edited(int);
+    HorizontalLayout {
+        width: 320px;
+        spacing: 12px;
+        slider := LevelSlider {
+            width: 264px;
+            label: root.label;
+            minimum: root.minimum;
+            maximum: root.maximum;
+            value: root.value;
+            released(value) => { root.edited(value); }
+        }
+        Label {
+            width: 44px;
+            text: slider.shown + root.unit;
+            horizontal-alignment: right;
+            color: ThemeTokens.text-secondary;
+        }
     }
 }
 
@@ -324,6 +445,8 @@ export component SettingsWindow inherits Window {
     in property <image> brand-icon;
     in property <string> version;
     in property <[SettingsToggleData]> general-toggles;
+    in property <[SettingsToggleData]> motion-toggles;
+    in property <[SettingsToggleData]> clock-toggles;
     in property <[SettingsToggleData]> bar-toggles;
     in property <[SettingsToggleData]> dock-toggles;
     in property <[SettingsToggleData]> dock-contents;
@@ -348,6 +471,15 @@ export component SettingsWindow inherits Window {
     in property <[BarSampleData]> bar-right;
     in property <image> bar-logo;
     in property <bool> bar-shown;
+    // Light, dark, or like Windows.
+    in property <int> theme;
+    in property <int> dock-style;
+    in property <int> dock-indicator;
+    in property <int> bar-style;
+    in property <int> bar-height: 32;
+    in property <int> result-count: 8;
+    in property <[WallpaperData]> wallpapers;
+    in property <int> wallpaper-change;
     in property <int> icon-size;
     in property <int> magnified-size;
     in property <int> edge-margin;
@@ -358,8 +490,13 @@ export component SettingsWindow inherits Window {
     in property <bool> feedback-is-error;
     callback toggled(SettingsToggle, bool);
     callback item-moved(int, int);
-    // Which slider: 0 icon size, 1 magnified size, 2 margin.
-    callback size-edited(int, int);
+    callback size-edited(SettingsSize, int);
+    callback chosen(SettingsChoice, int);
+    callback wallpaper-chosen(int);
+    callback wallpaper-folder-opened();
+    // Which shortcut: 0 launcher, 1 clipboard history. Then the key, Ctrl, Alt, Shift, Windows.
+    callback shortcut-recorded(int, string, bool, bool, bool, bool);
+    callback recording-changed(bool);
     callback edit-config();
     callback city-chosen(int);
     // An empty address removes the calendar.
@@ -404,14 +541,16 @@ export component SettingsWindow inherits Window {
             }
             for item[index] in [
                 { glyph: "\u{e713}", text: "General" },
+                { glyph: "\u{e790}", text: "Appearance" },
+                { glyph: "\u{e8b9}", text: "Wallpaper" },
                 { glyph: "\u{e8fc}", text: "Dock" },
                 { glyph: "\u{e90e}", text: "Top bar" },
-                { glyph: "\u{e721}", text: "Launcher" },
+                { glyph: "\u{e721}", text: "Start and search" },
                 { glyph: "\u{e787}", text: "Calendar" },
                 { glyph: "\u{e916}", text: "Screen time" },
             ] : VerticalLayout {
                 // What Quayra looks like comes first, what it knows about the day after that.
-                padding-top: index == 4 ? 14px : 0px;
+                padding-top: index == 6 ? 14px : 0px;
                 NavItem {
                     glyph: item.glyph;
                     text: item.text;
@@ -449,8 +588,7 @@ export component SettingsWindow inherits Window {
                     Heading {
                         font-size: 26px;
                         horizontal-stretch: 1;
-                        text: root.page == 0 ? "General" : root.page == 1 ? "Dock" : root.page == 2 ? "Top bar"
-                            : root.page == 3 ? "Launcher" : root.page == 4 ? "Calendar" : "Screen time";
+                        text: ["General", "Appearance", "Wallpaper", "Dock", "Top bar", "Start and search", "Calendar", "Screen time"][root.page];
                     }
                     if root.feedback != "" && !root.feedback-is-error : HorizontalLayout {
                         spacing: 8px;
@@ -485,19 +623,6 @@ export component SettingsWindow inherits Window {
                             spacing: 28px;
 
                             if root.page == 0 : Section {
-                                title: "Appearance";
-                                Rectangle {
-                                    height: 164px;
-                                    for name[index] in ["Light", "Dark"] : ThemeTile {
-                                        x: index * (self.width + 12px);
-                                        width: (parent.width - 12px) / 2;
-                                        text: name;
-                                        dark: index == 1;
-                                        clicked => { root.toggled(SettingsToggle.dark-mode, index == 1); }
-                                    }
-                                }
-                            }
-                            if root.page == 0 : Section {
                                 title: "Windows";
                                 Toggles { items: root.general-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
                             }
@@ -525,63 +650,197 @@ export component SettingsWindow inherits Window {
                                 }
                             }
 
-                            if root.page == 1 : DockPreview {
-                                samples: root.dock-samples;
-                                icon-size: root.icon-size * 1px;
-                                magnified-size: max(root.icon-size, root.magnified-size) * 1px;
-                                margin: root.edge-margin * 1px;
-                                magnifies: root.magnifies;
-                            }
                             if root.page == 1 : Section {
-                                title: "Size";
-                                Card {
-                                    for name[index] in ["Icon size", "Enlarged icon size", "Distance from bottom"] : VerticalLayout {
-                                        if index > 0 : Divider { }
-                                        Row {
-                                            label: name;
-                                            HorizontalLayout {
-                                                width: 320px;
-                                                spacing: 12px;
-                                                slider := LevelSlider {
-                                                    width: 264px;
-                                                    label: name;
-                                                    minimum: index == 0 ? 24 : index == 1 ? 32 : 0;
-                                                    maximum: index == 0 ? 64 : 96;
-                                                    value: index == 0 ? root.icon-size : index == 1 ? root.magnified-size : root.edge-margin;
-                                                    released(value) => { root.size-edited(index, value); }
-                                                }
-                                                Label {
-                                                    width: 44px;
-                                                    text: slider.shown + " px";
-                                                    horizontal-alignment: right;
-                                                    color: ThemeTokens.text-secondary;
-                                                }
+                                title: "Theme";
+                                Rectangle {
+                                    height: 156px;
+                                    for name[index] in ["Light", "Dark", "Like Windows"] : ChoiceTile {
+                                        x: index * (self.width + 12px);
+                                        width: (parent.width - 24px) / 3;
+                                        height: 156px;
+                                        text: name;
+                                        selected: root.theme == index;
+                                        clicked => { root.chosen(SettingsChoice.theme, index); }
+                                        screen := Rectangle {
+                                            MiniScreen { dark: index == 1; }
+                                            // The other half shows that both are possible.
+                                            Rectangle {
+                                                visible: index == 2;
+                                                x: screen.width / 2;
+                                                width: screen.width / 2;
+                                                clip: true;
+                                                MiniScreen { x: -screen.width / 2; width: screen.width; dark: true; }
                                             }
                                         }
                                     }
                                 }
                             }
+                            if root.page == 1 : AccentPicker {
+                                current: ThemeTokens.accent-index;
+                                picked(index) => { root.chosen(SettingsChoice.accent, index); }
+                            }
                             if root.page == 1 : Section {
+                                title: "Motion";
+                                Toggles { items: root.motion-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
+                            }
+
+                            if root.page == 2 : Section {
+                                title: "Desktop background";
+                                pictures := Rectangle {
+                                    private property <int> columns: max(1, floor((self.width + 12px) / 228px));
+                                    height: ceil(root.wallpapers.length / self.columns) * 162px - 12px;
+                                    for wallpaper[index] in root.wallpapers : Rectangle {
+                                        x: mod(index, pictures.columns) * 228px;
+                                        y: floor(index / pictures.columns) * 162px;
+                                        width: 216px;
+                                        height: 150px;
+                                        Rectangle {
+                                            y: 0px;
+                                            height: 122px;
+                                            background: ThemeTokens.wallpaper;
+                                            // Drawn in exactly this size, so nothing is resampled.
+                                            Image { width: 216px; height: 122px; source: wallpaper.picture; }
+                                            Rectangle {
+                                                border-width: wallpaper.current ? 3px : press.has-hover ? 1px : 0px;
+                                                border-color: wallpaper.current ? ThemeTokens.accent : ThemeTokens.text-primary;
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            y: 126px;
+                                            height: 24px;
+                                            Label { text: wallpaper.title; font-size: 12px; font-weight: wallpaper.current ? 600 : 400; horizontal-stretch: 1; }
+                                            if wallpaper.current : Glyph { text: "\u{e73e}"; font-size: 12px; color: ThemeTokens.accent; }
+                                        }
+                                        press := PressArea {
+                                            ring-gap: 3px;
+                                            accessible-role: button;
+                                            accessible-label: wallpaper.title;
+                                            accessible-checkable: true;
+                                            accessible-checked: wallpaper.current;
+                                            accessible-action-default => { root.wallpaper-chosen(index); }
+                                            clicked => { root.wallpaper-chosen(index); }
+                                        }
+                                    }
+                                }
+                                if root.wallpapers.length == 0 : Label { text: "There are no pictures in the wallpapers folder next to quayra.exe."; color: ThemeTokens.text-secondary; }
+                            }
+                            if root.page == 2 : Card {
+                                Row {
+                                    label: "Change automatically";
+                                    hint: "Windows goes through these pictures in random order.";
+                                    ComboBox {
+                                        width: 200px;
+                                        accessible-label: "Change the wallpaper automatically";
+                                        model: ["Never", "Every 30 minutes", "Every hour", "Every day"];
+                                        current-index: root.wallpaper-change;
+                                        selected => { root.chosen(SettingsChoice.wallpaper-change, self.current-index); }
+                                    }
+                                }
+                                Divider { }
+                                Row {
+                                    label: "Your own pictures";
+                                    hint: "Pictures in this folder appear here too. CREDITS.md names the photographers.";
+                                    PushButton { text: "Open folder"; clicked => { root.wallpaper-folder-opened(); } }
+                                }
+                            }
+
+                            if root.page == 3 : DockPreview {
+                                samples: root.dock-samples;
+                                icon-size: root.icon-size * 1px;
+                                magnified-size: max(root.icon-size, root.magnified-size) * 1px;
+                                margin: root.edge-margin * 1px;
+                                magnifies: root.magnifies;
+                                style: root.dock-style;
+                            }
+                            if root.page == 3 : Section {
+                                title: "Style";
+                                Rectangle {
+                                    height: 2 * 112px + 12px;
+                                    for name[index] in ["Floating", "Glass", "Solid", "Capsule", "Panel", "Icons only"] : ChoiceTile {
+                                        x: mod(index, 3) * (self.width + 12px);
+                                        y: floor(index / 3) * 124px;
+                                        width: (parent.width - 24px) / 3;
+                                        height: 112px;
+                                        text: name;
+                                        selected: root.dock-style == index;
+                                        clicked => { root.chosen(SettingsChoice.dock-style, index); }
+                                        DockStyleSample { style: index; }
+                                    }
+                                }
+                            }
+                            if root.page == 3 : Section {
+                                title: "Size";
+                                Card {
+                                    SizeRow { label: "Icon size"; minimum: 24; maximum: 64; value: root.icon-size; edited(value) => { root.size-edited(SettingsSize.icon, value); } }
+                                    Divider { }
+                                    SizeRow { label: "Enlarged icon size"; minimum: 32; maximum: 96; value: root.magnified-size; edited(value) => { root.size-edited(SettingsSize.magnified-icon, value); } }
+                                    if root.dock-style != 4 : VerticalLayout {
+                                        Divider { }
+                                        SizeRow { label: "Distance from bottom"; minimum: 0; maximum: 96; value: root.edge-margin; edited(value) => { root.size-edited(SettingsSize.dock-margin, value); } }
+                                    }
+                                }
+                            }
+                            if root.page == 3 : Section {
                                 title: "Behavior";
                                 Toggles { items: root.dock-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
                             }
-                            if root.page == 1 : Section {
+                            if root.page == 3 : Section {
+                                title: "Running apps";
+                                Card {
+                                    Row {
+                                        label: "Mark them with";
+                                        ComboBox {
+                                            width: 200px;
+                                            accessible-label: "Mark running apps with";
+                                            model: ["A dash", "A dot", "A tile behind the icon"];
+                                            current-index: root.dock-indicator;
+                                            selected => { root.chosen(SettingsChoice.dock-indicator, self.current-index); }
+                                        }
+                                    }
+                                }
+                            }
+                            if root.page == 3 : Section {
                                 title: "Show in the Dock";
                                 Toggles { items: root.dock-contents; toggled(id, checked) => { root.toggled(id, checked); } }
                             }
 
-                            if root.page == 2 : BarPreview {
+                            if root.page == 4 : BarPreview {
                                 left-items: root.bar-left;
                                 center-items: root.bar-center;
                                 right-items: root.bar-right;
                                 logo: root.bar-logo;
                                 shown: root.bar-shown;
+                                style: root.bar-style;
+                                bar-height: root.bar-height * 1px;
                             }
-                            if root.page == 2 : Section {
+                            if root.page == 4 : Section {
+                                title: "Style";
+                                Rectangle {
+                                    height: 2 * 104px + 12px;
+                                    for name[index] in ["Full width", "Glass", "Solid", "Floating", "Islands"] : ChoiceTile {
+                                        x: mod(index, 3) * (self.width + 12px);
+                                        y: floor(index / 3) * 116px;
+                                        width: (parent.width - 24px) / 3;
+                                        height: 104px;
+                                        text: name;
+                                        selected: root.bar-style == index;
+                                        clicked => { root.chosen(SettingsChoice.bar-style, index); }
+                                        BarStyleSample { style: index; }
+                                    }
+                                }
+                            }
+                            if root.page == 4 : Card {
+                                SizeRow { label: "Height"; minimum: 28; maximum: 44; value: root.bar-height; edited(value) => { root.size-edited(SettingsSize.bar-height, value); } }
+                            }
+                            if root.page == 4 : Section {
                                 title: "Behavior";
                                 Toggles { items: root.bar-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
                             }
-                            if root.page == 2 : Section {
+                            if root.page == 4 : Section {
+                                title: "Date and time";
+                                Toggles { items: root.clock-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
+                            }
+                            if root.page == 4 : Section {
                                 title: "Items";
                                 Card {
                                     HorizontalLayout {
@@ -612,26 +871,38 @@ export component SettingsWindow inherits Window {
                                 }
                             }
 
-                            if root.page == 3 : Section {
+                            if root.page == 5 : Section {
                                 title: "Shortcuts";
                                 Card {
-                                    Row { label: "Open launcher"; KeyCaps { keys: root.launcher-keys; } }
-                                    Divider { }
-                                    Row { label: "Open clipboard history"; KeyCaps { keys: root.clipboard-keys; } }
+                                    for name[index] in ["Search", "Clipboard history"] : VerticalLayout {
+                                        Row {
+                                            label: name;
+                                            ShortcutField {
+                                                label: name;
+                                                keys: index == 0 ? root.launcher-keys : root.clipboard-keys;
+                                                recorded(key, control, alt, shift, windows) => { root.shortcut-recorded(index, key, control, alt, shift, windows); }
+                                                recording-changed(recording) => { root.recording-changed(recording); }
+                                            }
+                                        }
+                                        if index == 0 : Divider { }
+                                    }
                                     Divider { }
                                     Row {
-                                        label: "Shortcuts, quicklinks, and snippets";
+                                        label: "Quicklinks and snippets";
                                         hint: "Edit config.toml, then run Reload configuration.";
                                         PushButton { text: "Open file"; clicked => { root.edit-config(); } }
                                     }
                                 }
                             }
-                            if root.page == 3 : Section {
-                                title: "Search and history";
+                            if root.page == 5 : Section {
+                                title: "Start, search, and history";
                                 Toggles { items: root.launcher-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
                             }
+                            if root.page == 5 : Card {
+                                SizeRow { label: "Results shown"; unit: ""; minimum: 5; maximum: 20; value: root.result-count; edited(value) => { root.size-edited(SettingsSize.results, value); } }
+                            }
 
-                            if root.page == 4 : Section {
+                            if root.page == 6 : Section {
                                 title: "Place";
                                 Card {
                                     Row {
@@ -647,11 +918,11 @@ export component SettingsWindow inherits Window {
                                     }
                                 }
                             }
-                            if root.page == 4 : Section {
+                            if root.page == 6 : Section {
                                 title: "Calendar panel";
                                 Toggles { items: root.calendar-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
                             }
-                            if root.page == 4 : Section {
+                            if root.page == 6 : Section {
                                 title: "iCal calendar";
                                 Card {
                                     VerticalLayout {
@@ -682,7 +953,7 @@ export component SettingsWindow inherits Window {
                                 }
                             }
 
-                            if root.page == 5 : Card {
+                            if root.page == 7 : Card {
                                 VerticalLayout {
                                     padding: 18px;
                                     spacing: 2px;
@@ -694,8 +965,8 @@ export component SettingsWindow inherits Window {
                                 Divider { }
                                 ScreenTimeApps { apps: root.screen-time-apps; }
                             }
-                            if root.page == 5 : Toggles { items: root.screen-time-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
-                            if root.page == 5 : HorizontalLayout {
+                            if root.page == 7 : Toggles { items: root.screen-time-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
+                            if root.page == 7 : HorizontalLayout {
                                 alignment: start;
                                 PushButton { text: "Clear screen time"; clicked => { root.screen-time-cleared(); } }
                             }

@@ -5,21 +5,123 @@ use crate::features::location::coordinates;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeMode {
-    #[default]
     Light,
     Dark,
+    /// Follows the app mode in Windows settings.
+    #[default]
+    Auto,
 }
 
 impl ThemeMode {
-    pub fn toggled(self) -> Self {
+    pub fn is_dark(self, windows_is_dark: bool) -> bool {
         match self {
-            Self::Light => Self::Dark,
-            Self::Dark => Self::Light,
+            Self::Light => false,
+            Self::Dark => true,
+            Self::Auto => windows_is_dark,
         }
     }
+}
 
-    pub fn is_dark(self) -> bool {
-        matches!(self, Self::Dark)
+/// The colors are in `tokens.slint`, in the same order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Accent {
+    #[default]
+    Ember,
+    Amber,
+    Green,
+    Teal,
+    Blue,
+    Violet,
+    Rose,
+    Graphite,
+}
+
+impl Accent {
+    pub const ALL: [Self; 8] = [
+        Self::Ember,
+        Self::Amber,
+        Self::Green,
+        Self::Teal,
+        Self::Blue,
+        Self::Violet,
+        Self::Rose,
+        Self::Graphite,
+    ];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum DockStyle {
+    /// A blurred, rounded strip above the edge of the screen.
+    #[default]
+    Floating,
+    /// The same with a lighter tint.
+    Glass,
+    Solid,
+    /// Round ends, see-through without blur.
+    Capsule,
+    /// From one side of the screen to the other, without a margin.
+    Panel,
+    /// Only the icons.
+    Clear,
+}
+
+impl DockStyle {
+    pub const ALL: [Self; 6] = [
+        Self::Floating,
+        Self::Glass,
+        Self::Solid,
+        Self::Capsule,
+        Self::Panel,
+        Self::Clear,
+    ];
+}
+
+/// How the Dock marks running apps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum IndicatorStyle {
+    #[default]
+    Dash,
+    Dot,
+    Tile,
+}
+
+impl IndicatorStyle {
+    pub const ALL: [Self; 3] = [Self::Dash, Self::Dot, Self::Tile];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum BarStyle {
+    /// Blurred, from one side of the screen to the other.
+    #[default]
+    Full,
+    /// The same with a lighter tint.
+    Glass,
+    Solid,
+    /// Rounded, with a gap to the edges of the screen.
+    Floating,
+    /// One capsule for each group of items.
+    Islands,
+}
+
+impl BarStyle {
+    pub const ALL: [Self; 5] = [
+        Self::Full,
+        Self::Glass,
+        Self::Solid,
+        Self::Floating,
+        Self::Islands,
+    ];
+
+    /// Space between the bar and the edges of the screen, in logical pixels.
+    pub fn gap(self) -> u32 {
+        match self {
+            Self::Floating | Self::Islands => 8,
+            Self::Full | Self::Glass | Self::Solid => 0,
+        }
     }
 }
 
@@ -28,13 +130,18 @@ impl ThemeMode {
 pub struct GeneralConfig {
     pub hotkey: String,
     pub theme: ThemeMode,
+    pub accent: Accent,
+    /// Windows can turn animations off as well.
+    pub animations: bool,
 }
 
 impl Default for GeneralConfig {
     fn default() -> Self {
         Self {
             hotkey: "Alt+Space".to_string(),
-            theme: ThemeMode::Light,
+            theme: ThemeMode::Auto,
+            accent: Accent::Ember,
+            animations: true,
         }
     }
 }
@@ -72,6 +179,10 @@ impl PinConfig {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DockConfig {
+    pub style: DockStyle,
+    pub indicator: IndicatorStyle,
+    /// An icon jumps while its app starts.
+    pub launch_bounce: bool,
     pub icon_size_px: u32,
     pub margin_bottom_px: i32,
     pub respect_taskbar_work_area: bool,
@@ -93,6 +204,10 @@ pub struct DockConfig {
 #[serde(default)]
 pub struct TopBarConfig {
     pub enabled: bool,
+    pub style: BarStyle,
+    pub height_px: u32,
+    pub clock_24h: bool,
+    pub clock_date: bool,
     /// Hide the Windows taskbar while Quayra runs.
     pub hide_windows_taskbar: bool,
     /// Slide away while the active window covers the bar. The bar then reserves no space.
@@ -112,6 +227,10 @@ impl Default for TopBarConfig {
     fn default() -> Self {
         Self {
             enabled: true,
+            style: BarStyle::Full,
+            height_px: 32,
+            clock_24h: true,
+            clock_date: true,
             hide_windows_taskbar: true,
             auto_hide: false,
             margin_top_px: 0,
@@ -182,6 +301,14 @@ impl BarItem {
 }
 
 impl TopBarConfig {
+    pub const MIN_HEIGHT_PX: u32 = 28;
+    pub const MAX_HEIGHT_PX: u32 = 44;
+
+    pub fn height(&self) -> u32 {
+        self.height_px
+            .clamp(Self::MIN_HEIGHT_PX, Self::MAX_HEIGHT_PX)
+    }
+
     /// Places items that appeared in an update.
     pub fn add_new_items(&mut self) {
         let known: Vec<BarItem> = if self.known_items.is_empty() {
@@ -220,7 +347,10 @@ impl DockConfig {
     }
 
     pub fn margin_bottom(&self) -> u32 {
-        self.margin_bottom_px.clamp(0, 100) as u32
+        match self.style {
+            DockStyle::Panel => 0,
+            _ => self.margin_bottom_px.clamp(0, 100) as u32,
+        }
     }
 
     /// Icon size under the pointer; equals `icon_size` when magnification is off.
@@ -236,6 +366,9 @@ impl DockConfig {
 impl Default for DockConfig {
     fn default() -> Self {
         Self {
+            style: DockStyle::Floating,
+            indicator: IndicatorStyle::Dash,
+            launch_bounce: true,
             icon_size_px: 44,
             margin_bottom_px: 10,
             respect_taskbar_work_area: true,
@@ -270,6 +403,9 @@ pub struct LauncherConfig {
     pub max_results: usize,
     /// Tapping the Windows key opens Quayra instead of the Start menu.
     pub windows_key: bool,
+    /// The Quayra button and the Windows key show all apps on the whole screen. The shortcut
+    /// always opens the small search window.
+    pub full_screen_start: bool,
 }
 
 impl Default for LauncherConfig {
@@ -277,6 +413,7 @@ impl Default for LauncherConfig {
         Self {
             max_results: 8,
             windows_key: false,
+            full_screen_start: true,
         }
     }
 }
@@ -494,6 +631,37 @@ mod tests {
         config.top_bar.center.clear();
         config.top_bar.add_new_items();
         assert!(config.top_bar.center.is_empty());
+    }
+
+    #[test]
+    fn styles_are_optional_in_old_files_and_survive_a_roundtrip() {
+        let old: AppConfig = toml::from_str("[general]\ntheme = \"dark\"\n[dock]\n").unwrap();
+        assert_eq!(old.general.theme, ThemeMode::Dark);
+        assert_eq!(old.general.accent, Accent::Ember);
+        assert_eq!(old.dock.style, DockStyle::Floating);
+        for style in DockStyle::ALL {
+            for bar in BarStyle::ALL {
+                let mut config = AppConfig::default();
+                config.dock.style = style;
+                config.top_bar.style = bar;
+                let text = toml::to_string_pretty(&config).unwrap();
+                assert_eq!(toml::from_str::<AppConfig>(&text).unwrap(), config);
+            }
+        }
+        // A panel sits on the edge of the screen whatever margin is saved for other styles.
+        let mut dock = DockConfig::default();
+        assert_eq!(dock.margin_bottom(), 10);
+        dock.style = DockStyle::Panel;
+        assert_eq!(dock.margin_bottom(), 0);
+    }
+
+    #[test]
+    fn the_theme_follows_windows_only_when_asked_to() {
+        for windows in [false, true] {
+            assert!(!ThemeMode::Light.is_dark(windows));
+            assert!(ThemeMode::Dark.is_dark(windows));
+            assert_eq!(ThemeMode::Auto.is_dark(windows), windows);
+        }
     }
 
     #[test]

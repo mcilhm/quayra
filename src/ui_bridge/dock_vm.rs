@@ -1,12 +1,12 @@
 use slint::{ModelRc, SharedString};
 
 use crate::brand_icon::brand_icon;
-use crate::features::config::schema::DockConfig;
+use crate::features::config::schema::{DockConfig, DockStyle, IndicatorStyle};
 use crate::features::dock::DockModel;
 use crate::icon_scaling::folder_icon;
 use crate::os::traits::PlatformServices;
 use crate::ui_bridge::{extract_initial_glyph, icon_model, physical_size, update_rows};
-use crate::{DockItemData, DockItemKind, DockWindow};
+use crate::{DockIndicator, DockItemData, DockItemKind, DockShape, DockWindow};
 
 /// Fixed places shown between the apps and the Launcher button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,6 +143,19 @@ pub fn apply_dock_view_state(
     dock_win.set_magnified_size(dock.magnified_size() as f32);
     dock_win.set_pin_count(dock_model.pins().len() as i32);
     dock_win.set_show_start(dock.show_start);
+    dock_win.set_shape(match dock.style {
+        DockStyle::Floating | DockStyle::Glass => DockShape::Strip,
+        DockStyle::Solid => DockShape::Solid,
+        DockStyle::Capsule => DockShape::Capsule,
+        DockStyle::Panel => DockShape::Panel,
+        DockStyle::Clear => DockShape::Clear,
+    });
+    dock_win.set_indicator(match dock.indicator {
+        IndicatorStyle::Dash => DockIndicator::Dash,
+        IndicatorStyle::Dot => DockIndicator::Dot,
+        IndicatorStyle::Tile => DockIndicator::Tile,
+    });
+    dock_win.set_bounces(dock.launch_bounce);
     sync_brand_icons(dock_win, dock, dark, scale);
     sync_dock_items(dock_win, build_dock_items(dock_model, &sizes, platform));
     dock_win.set_show_tooltips_for_open_apps(!dock.window_previews);

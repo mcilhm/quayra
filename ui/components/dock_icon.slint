@@ -3,6 +3,8 @@ import { ThemeTokens } from "../theme/tokens.slint";
 export enum DockAction { open-new, toggle-pin, ungroup, close-windows, empty-recycle-bin, open-settings, hide-start, quit }
 export enum DockItemKind { app, folder, start, downloads, recycle-bin, launcher }
 
+export enum DockIndicator { dash, dot, tile }
+
 export component DockIcon inherits Rectangle {
     in property <string> label;
     in property <string> initial;
@@ -17,6 +19,9 @@ export component DockIcon inherits Rectangle {
     in property <bool> pinned;
     in property <bool> running;
     in property <bool> active;
+    in property <DockIndicator> indicator;
+    // Jumps when a click starts the app.
+    in property <bool> bounces;
     in property <[string]> windows;
     in property <length> strip-width;
 
@@ -48,6 +53,19 @@ export component DockIcon inherits Rectangle {
     // Animated on its own: the magnified size has to follow the pointer without delay.
     private property <length> offset: ta.pressed ? 2px : root.magnified-size == root.box-size && ta.has-hover ? -4px : 0px;
     animate offset { duration: ThemeTokens.quick; easing: ease-out; }
+    // Two jumps answer the click until the window appears: up on odd steps, down on even ones.
+    private property <int> jump-step;
+    private property <length> jump: mod(root.jump-step, 2) == 1 ? -14px : 0px;
+    animate jump { duration: 170ms; easing: ease-in-out; }
+    Timer {
+        interval: 170ms;
+        running: root.jump-step > 0;
+        triggered => { root.jump-step -= 1; }
+    }
+    function activate() {
+        if root.bounces && ThemeTokens.motion && !root.running && root.kind == DockItemKind.app { root.jump-step = 3; }
+        root.activated();
+    }
 
     width: root.size + 4px + root.lead;
     background: transparent;
@@ -61,7 +79,10 @@ export component DockIcon inherits Rectangle {
     }
 
     Rectangle {
-        visible: ta.has-hover && root.show-tooltip && !root.dragging;
+        private property <bool> shown: ta.has-hover && root.show-tooltip && !root.dragging;
+        visible: self.opacity > 0;
+        opacity: self.shown ? 1 : 0;
+        animate opacity { duration: ThemeTokens.quick; }
         x: clamp(root.lead + (parent.width - root.lead - self.width) / 2, 4px - root.x, root.strip-width - root.x - self.width - 4px);
         y: tile.y - 32px;
         width: min(tip-text.preferred-width + 20px, root.strip-width - 8px, 240px);
@@ -82,11 +103,14 @@ export component DockIcon inherits Rectangle {
 
     tile := Rectangle {
         x: root.lead + 2px + root.shift;
-        y: parent.height - 5px - self.height + root.offset;
+        y: parent.height - 5px - self.height + root.offset + root.jump;
         width: root.size;
         height: root.size;
         border-radius: ThemeTokens.radius-card;
-        background: root.merge-target ? ThemeTokens.accent : ta.pressed ? ThemeTokens.pressed : transparent;
+        background: root.merge-target ? ThemeTokens.accent : ta.pressed ? ThemeTokens.pressed
+            : root.indicator != DockIndicator.tile ? transparent
+            : root.active ? ThemeTokens.track : root.running ? ThemeTokens.selected : transparent;
+        animate background { duration: ThemeTokens.quick; }
         opacity: root.dragging ? 0.8 : 1;
 
         if root.icons.length > 0 : Image {
@@ -130,13 +154,14 @@ export component DockIcon inherits Rectangle {
         }
     }
 
-    // Open windows, wider for the active application.
+    // Open windows, wider or in the accent for the active application.
     Rectangle {
+        visible: root.indicator != DockIndicator.tile;
         x: root.lead + (parent.width - root.lead - self.width) / 2 + root.shift;
         y: parent.height - 3px;
-        width: root.active ? 16px : root.running ? 5px : 0px;
-        height: 3px;
-        border-radius: 1.5px;
+        width: root.active && root.indicator == DockIndicator.dash ? 16px : root.running ? self.height + (root.indicator == DockIndicator.dash ? 2px : 0px) : 0px;
+        height: root.indicator == DockIndicator.dot ? 4px : 3px;
+        border-radius: self.height / 2;
         background: root.active ? ThemeTokens.accent : ThemeTokens.text-secondary;
         animate width { duration: ThemeTokens.quick; easing: ease-out; }
     }
@@ -154,9 +179,9 @@ export component DockIcon inherits Rectangle {
             changed has-hover => {
                 root.hovered(self.has-hover, root.absolute-position.x + root.lead + (root.width - root.lead) / 2);
             }
-            accessible-action-default => { root.activated(); }
+            accessible-action-default => { root.activate(); }
             clicked => {
-                if !root.dragging { root.activated(); }
+                if !root.dragging { root.activate(); }
             }
             moved => {
                 if root.pinned && (root.dragging || abs(self.mouse-x - self.pressed-x) > 8px) {

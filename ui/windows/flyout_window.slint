@@ -1,8 +1,8 @@
 import { ScrollView, Palette } from "std-widgets.slint";
 import { ThemeTokens } from "../theme/tokens.slint";
-import { Divider, Glyph, Heading, IconButton, Label, LevelSlider, MenuRow, PressArea } from "../components/controls.slint";
+import { Divider, Glyph, Heading, IconButton, Label, LevelSlider, MenuRow, PressArea, TextButton } from "../components/controls.slint";
 
-export enum FlyoutPage { none, system, tray, controls, notifications, shelf, folder }
+export enum FlyoutPage { none, system, tray, controls, notifications, calendar, shelf, folder }
 
 export enum SystemAction {
     none, about, windows-settings, quayra-settings, task-manager, show-taskbar,
@@ -12,12 +12,18 @@ export enum SystemAction {
 export struct TrayItemData { tip: string, icon: image }
 
 export struct NotificationData {
+    id: int,
     app: string,
     title: string,
     body: string,
     time: string,
     icon: image,
     has-icon: bool,
+    // The newest of its app, below the name of the app.
+    starts-group: bool,
+    // How many older ones of the same app are folded away under this one.
+    folded: int,
+    expanded: bool,
 }
 
 export struct PrayerData { name: string, time: string, next: bool }
@@ -128,6 +134,7 @@ component TrayPage inherits Rectangle {
         height: 44px;
         border-radius: ThemeTokens.radius-control;
         background: area.pressed ? ThemeTokens.pressed : area.has-hover ? ThemeTokens.hover : transparent;
+        animate background { duration: ThemeTokens.quick; }
         Image {
             width: round(20px / 1phx) * 1phx;
             height: self.width;
@@ -225,7 +232,7 @@ component Meter inherits VerticalLayout {
             width: parent.width * clamp(root.percent, 0, 100) / 100;
             border-radius: 2px;
             background: ThemeTokens.text-primary;
-            animate width { duration: 200ms; easing: ease-out; }
+            animate width { duration: ThemeTokens.turn; easing: ease-out; }
         }
     }
 }
@@ -389,7 +396,7 @@ component ControlsPage inherits VerticalLayout {
     }
 }
 
-component NotificationsPage inherits VerticalLayout {
+component CalendarPage inherits VerticalLayout {
     in property <string> today;
     in property <string> month;
     in property <[string]> weekdays;
@@ -397,8 +404,6 @@ component NotificationsPage inherits VerticalLayout {
     in property <[int]> days;
     // The day to highlight, or 0 in other months.
     in property <int> current-day;
-    in property <[NotificationData]> items;
-    in property <bool> readable: true;
     in property <string> weather;
     in property <string> weather-glyph;
     // Why there is no weather or agenda, or only an old one.
@@ -408,12 +413,7 @@ component NotificationsPage inherits VerticalLayout {
     in property <string> prayer-title;
     in property <[AgendaData]> agenda;
     in property <bool> has-agenda;
-    // Leaves room for the other sections on small screens.
-    in property <length> list-limit: 330px;
     callback month-moved(int);
-    callback opened(int);
-    callback dismissed(int);
-    callback dismissed-all();
     alignment: start;
 
     VerticalLayout {
@@ -516,98 +516,156 @@ component NotificationsPage inherits VerticalLayout {
             }
         }
     }
-    Divider { }
+}
+
+component NotificationCard inherits Rectangle {
+    in property <NotificationData> item;
+    callback opened();
+    callback dismissed();
+    private property <bool> pointed: card.has-hover || dismiss.has-hover;
+
+    border-radius: ThemeTokens.radius-card;
+    background: root.pointed ? ThemeTokens.card-hover : ThemeTokens.card;
+    border-width: 1px;
+    border-color: ThemeTokens.border;
+    animate background { duration: ThemeTokens.quick; }
+
+    card := PressArea {
+        ring-radius: ThemeTokens.radius-card;
+        accessible-role: button;
+        accessible-label: root.item.app + ": " + root.item.title;
+        accessible-action-default => { root.opened(); }
+        clicked => { root.opened(); }
+    }
+    VerticalLayout {
+        padding: 12px;
+        padding-top: 10px;
+        spacing: 2px;
+        HorizontalLayout {
+            height: 20px;
+            spacing: 10px;
+            Label { text: root.item.title; font-weight: 600; horizontal-stretch: 1; }
+            // The time makes room for the button that takes its place.
+            Label {
+                text: root.item.time;
+                font-size: 11.5px;
+                color: ThemeTokens.text-secondary;
+                horizontal-alignment: right;
+                min-width: 24px;
+                opacity: root.pointed || dismiss.focused ? 0 : 1;
+                animate opacity { duration: ThemeTokens.quick; }
+            }
+        }
+        if root.item.body != "" : Label {
+            text: root.item.body;
+            font-size: 12px;
+            color: ThemeTokens.text-secondary;
+            wrap: word-wrap;
+            max-height: 50px;
+            vertical-alignment: top;
+        }
+    }
+    Rectangle {
+        x: parent.width - self.width - 7px;
+        y: 7px;
+        width: 26px;
+        height: 26px;
+        border-radius: ThemeTokens.radius-control;
+        background: dismiss.pressed ? ThemeTokens.pressed : dismiss.has-hover ? ThemeTokens.hover : transparent;
+        opacity: root.pointed || dismiss.focused ? 1 : 0;
+        animate opacity, background { duration: ThemeTokens.quick; }
+        Glyph { text: "\u{e711}"; font-size: 9px; }
+        dismiss := PressArea {
+            accessible-role: button;
+            accessible-label: "Dismiss " + root.item.title;
+            accessible-action-default => { root.dismissed(); }
+            clicked => { root.dismissed(); }
+        }
+    }
+}
+
+component NotificationsPage inherits VerticalLayout {
+    in property <[NotificationData]> items;
+    in property <bool> readable: true;
+    in property <length> list-limit: 560px;
+    callback opened(int);
+    callback dismissed(int);
+    callback dismissed-all();
+    // Folds the notifications of an app or shows all of them.
+    callback group-toggled(string);
+    callback group-dismissed(string);
+    alignment: start;
+
     HorizontalLayout {
-        height: 44px;
-        padding-left: 16px;
-        padding-right: 8px;
-        Label { text: "Notifications"; font-weight: 600; horizontal-stretch: 1; }
+        height: 52px;
+        padding-left: 18px;
+        padding-right: 10px;
+        Heading { text: "Notifications"; font-size: 17px; horizontal-stretch: 1; }
         if root.items.length > 0 : VerticalLayout {
             alignment: center;
-            Rectangle {
-                width: clear-label.preferred-width + 20px;
-                height: 28px;
-                border-radius: ThemeTokens.radius-control;
-                background: clear.pressed ? ThemeTokens.pressed : clear.has-hover ? ThemeTokens.hover : transparent;
-                clear-label := Label { text: "Clear all"; font-size: 12px; }
-                clear := PressArea {
-                    accessible-role: button;
-                    accessible-label: "Clear all notifications";
-                    accessible-action-default => { root.dismissed-all(); }
-                    clicked => { root.dismissed-all(); }
-                }
-            }
+            TextButton { text: "Clear all"; label: "Clear all notifications"; clicked => { root.dismissed-all(); } }
         }
     }
     if root.items.length == 0 : VerticalLayout {
-        height: 96px;
-        padding-left: 24px;
-        padding-right: 24px;
-        padding-bottom: 20px;
+        height: 148px;
+        padding-left: 32px;
+        padding-right: 32px;
+        padding-bottom: 28px;
         alignment: center;
-        spacing: 2px;
-        Label { text: root.readable ? "No new notifications" : "Quayra can't read notifications"; horizontal-alignment: center; }
-        if !root.readable : Label {
-            text: "Allow it in Windows settings under Privacy, Notifications.";
+        spacing: 4px;
+        Glyph { height: 36px; text: "\u{ea8f}"; font-size: 24px; color: ThemeTokens.text-secondary; }
+        Label { text: root.readable ? "No new notifications" : "Quayra can't read notifications"; font-weight: 600; horizontal-alignment: center; }
+        Label {
+            text: root.readable ? "They stay here until you open or dismiss them." : "Allow it in Windows settings under Privacy, Notifications.";
             font-size: 12px;
             color: ThemeTokens.text-secondary;
             horizontal-alignment: center;
+            wrap: word-wrap;
         }
     }
     if root.items.length > 0 : ScrollView {
-        height: min(root.items.length * 90px + 8px, root.list-limit);
-        VerticalLayout {
-            padding-left: 8px;
-            padding-right: 8px;
-            padding-bottom: 8px;
-            spacing: 6px;
+        height: min(list.preferred-height, root.list-limit);
+        list := VerticalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            padding-bottom: 12px;
             alignment: start;
-            for item[index] in root.items : Rectangle {
-                height: 84px;
-                border-radius: ThemeTokens.radius-card;
-                background: card.has-hover ? ThemeTokens.card-hover : ThemeTokens.card;
-                border-width: 1px;
-                border-color: ThemeTokens.border;
-                card := PressArea {
-                    ring-radius: ThemeTokens.radius-card;
-                    accessible-role: button;
-                    accessible-label: item.app + ": " + item.title;
-                    accessible-action-default => { root.opened(index); }
-                    clicked => { root.opened(index); }
-                }
-                HorizontalLayout {
-                    padding: 10px;
-                    padding-right: 6px;
-                    spacing: 10px;
+            for item[index] in root.items : VerticalLayout {
+                padding-top: index == 0 ? 0px : item.starts-group ? 12px : 6px;
+                if item.starts-group : HorizontalLayout {
+                    height: 32px;
+                    padding-left: 6px;
+                    spacing: 8px;
                     VerticalLayout {
-                        width: 24px;
-                        alignment: start;
-                        if item.has-icon : Image { width: round(24px / 1phx) * 1phx; height: self.width; source: item.icon; }
-                        if !item.has-icon : Glyph { width: 24px; height: 24px; text: "\u{ea8f}"; }
+                        alignment: center;
+                        if item.has-icon : Image { width: round(18px / 1phx) * 1phx; height: self.width; source: item.icon; }
+                        if !item.has-icon : Glyph { width: 18px; height: 18px; text: "\u{ea8f}"; font-size: 14px; }
                     }
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        alignment: start;
-                        spacing: 1px;
-                        HorizontalLayout {
-                            spacing: 6px;
-                            Label { text: item.app; font-size: 11.5px; color: ThemeTokens.text-secondary; horizontal-stretch: 1; }
-                            Label { text: item.time; font-size: 11.5px; color: ThemeTokens.text-secondary; }
+                    Label { text: item.app; font-size: 12px; font-weight: 600; horizontal-stretch: 1; }
+                    if item.folded > 0 || item.expanded : VerticalLayout {
+                        alignment: center;
+                        TextButton {
+                            text: item.expanded ? "Show less" : item.folded + " more";
+                            label: item.expanded ? "Show fewer from " + item.app : "Show " + item.folded + " more from " + item.app;
+                            clicked => { root.group-toggled(item.app); }
                         }
-                        Label { text: item.title; font-weight: 600; }
-                        Label { text: item.body; font-size: 12px; color: ThemeTokens.text-secondary; wrap: word-wrap; max-height: 32px; vertical-alignment: top; }
                     }
-                    VerticalLayout {
-                        alignment: start;
+                    if item.folded > 0 || item.expanded : VerticalLayout {
+                        alignment: center;
                         IconButton {
-                            width: 24px;
-                            height: 24px;
+                            width: 28px;
+                            height: 28px;
                             glyph: "\u{e711}";
                             glyph-size: 9px;
-                            label: "Dismiss " + item.app;
-                            clicked => { root.dismissed(index); }
+                            label: "Dismiss all from " + item.app;
+                            clicked => { root.group-dismissed(item.app); }
                         }
                     }
+                }
+                NotificationCard {
+                    item: item;
+                    opened => { root.opened(item.id); }
+                    dismissed => { root.dismissed(item.id); }
                 }
             }
         }
@@ -648,6 +706,7 @@ component ShortcutsPage inherits VerticalLayout {
         height: 40px;
         border-radius: ThemeTokens.radius-control;
         background: area.pressed ? ThemeTokens.pressed : area.has-hover ? ThemeTokens.hover : transparent;
+        animate background { duration: ThemeTokens.quick; }
         area := PressArea {
             accessible-role: button;
             accessible-label: item.name;
@@ -718,17 +777,29 @@ export component FlyoutWindow inherits Window {
     in property <[ShortcutData]> folder;
     // Space between the bar and the bottom of the screen.
     in property <length> available-height: 800px;
+    // Fades in or out. Reports every step, because Windows does the fading.
+    in property <bool> shown;
+    callback reveal-changed(float);
+    out property <float> reveal: root.shown ? 1 : 0;
+    animate reveal { duration: root.shown ? ThemeTokens.enter : ThemeTokens.leave; easing: ease-out; }
+    changed reveal => { root.reveal-changed(root.reveal); }
 
     out property <length> panel-width: root.page == FlyoutPage.system ? 264px
         : root.page == FlyoutPage.tray ? tray.preferred-width
         : root.page == FlyoutPage.controls ? 340px
         : root.page == FlyoutPage.shelf ? 320px
-        : root.page == FlyoutPage.folder ? 260px : 372px;
+        : root.page == FlyoutPage.folder ? 260px : 368px;
     out property <length> panel-height: root.page == FlyoutPage.system ? system.preferred-height
         : root.page == FlyoutPage.tray ? tray.preferred-height
         : root.page == FlyoutPage.controls ? controls.preferred-height
         : root.page == FlyoutPage.shelf ? shelf-page.preferred-height
-        : root.page == FlyoutPage.folder ? folder-page.preferred-height : notices.preferred-height;
+        : root.page == FlyoutPage.folder ? folder-page.preferred-height
+        : root.page == FlyoutPage.calendar ? calendar.preferred-height : notices.preferred-height;
+
+    // Lists get their real height only after Slint has built their rows.
+    callback panel-resized();
+    changed panel-width => { root.panel-resized(); }
+    changed panel-height => { root.panel-resized(); }
 
     callback system-chosen(SystemAction);
     // Index, right button, double click.
@@ -740,6 +811,8 @@ export component FlyoutWindow inherits Window {
     callback notification-opened(int);
     callback notification-dismissed(int);
     callback notifications-cleared();
+    callback notification-group-toggled(string);
+    callback notification-group-dismissed(string);
     callback shelf-opened(int);
     callback shelf-removed(int);
     callback shelf-dragged(int);
@@ -786,13 +859,22 @@ export component FlyoutWindow inherits Window {
         }
         notices := NotificationsPage {
             visible: root.page == FlyoutPage.notifications;
+            items: root.notifications;
+            readable: root.notifications-readable;
+            list-limit: clamp(root.available-height - 52px, 120px, 620px);
+            opened(id) => { root.notification-opened(id); }
+            dismissed(id) => { root.notification-dismissed(id); }
+            dismissed-all => { root.notifications-cleared(); }
+            group-toggled(app) => { root.notification-group-toggled(app); }
+            group-dismissed(app) => { root.notification-group-dismissed(app); }
+        }
+        calendar := CalendarPage {
+            visible: root.page == FlyoutPage.calendar;
             today: root.today;
             month: root.month;
             weekdays: root.weekdays;
             days: root.days;
             current-day: root.current-day;
-            items: root.notifications;
-            readable: root.notifications-readable;
             weather: root.weather;
             weather-glyph: root.weather-glyph;
             prayers: root.prayers;
@@ -801,13 +883,7 @@ export component FlyoutWindow inherits Window {
             has-agenda: root.has-agenda;
             weather-note: root.weather-note;
             agenda-note: root.agenda-note;
-            // Everything above the list at its largest: header, month, prayers, five events.
-            list-limit: clamp(root.available-height - 392px - (root.prayers.length > 0 ? 107px : 0px) - (root.has-agenda ? 60px + max(1, root.agenda.length) * 24px : 0px)
-                - (root.weather-note != "" ? 40px : 0px) - (root.agenda-note != "" ? 40px : 0px), 98px, 330px);
             month-moved(offset) => { root.month-moved(offset); }
-            opened(index) => { root.notification-opened(index); }
-            dismissed(index) => { root.notification-dismissed(index); }
-            dismissed-all => { root.notifications-cleared(); }
         }
         shelf-page := ShortcutsPage {
             visible: root.page == FlyoutPage.shelf;

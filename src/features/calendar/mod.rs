@@ -95,6 +95,20 @@ impl Date {
     }
 }
 
+/// "Thu, 24 Dec  14:05", or "2:05 PM" without a date on a clock with 12 hours.
+pub fn bar_label(date: Option<Date>, hour: u32, minute: u32, is_24h: bool) -> String {
+    let time = if is_24h {
+        format!("{hour:02}:{minute:02}")
+    } else {
+        let half = if hour < 12 { "AM" } else { "PM" };
+        format!("{}:{minute:02} {half}", (hour + 11) % 12 + 1)
+    };
+    match date {
+        Some(date) => format!("{}  {time}", date.short_label()),
+        None => time,
+    }
+}
+
 pub fn month_label(year: i32, month: u32) -> String {
     format!("{} {year}", MONTHS[month as usize - 1])
 }
@@ -133,6 +147,19 @@ pub fn relative_time(now: i64, then: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_clock_has_24_or_12_hours() {
+        let date = Date {
+            year: 2026,
+            month: 12,
+            day: 24,
+        };
+        assert_eq!(bar_label(Some(date), 14, 5, true), "Thu, 24 Dec  14:05");
+        assert_eq!(bar_label(None, 0, 0, false), "12:00 AM");
+        assert_eq!(bar_label(None, 12, 30, false), "12:30 PM");
+        assert_eq!(bar_label(None, 23, 59, false), "11:59 PM");
+    }
 
     #[test]
     fn weekdays_and_month_lengths_match_known_dates() {

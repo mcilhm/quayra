@@ -187,7 +187,7 @@ impl AppController {
         });
     }
 
-    pub(super) fn install_pending_index(&self) {
+    pub(super) fn install_pending_index(self: &Rc<Self>) {
         let pending: Option<(Vec<IndexedApp>, FileIndex)> = self.pending_index.take();
         if let Some((apps, files)) = pending {
             {
@@ -197,12 +197,13 @@ impl AppController {
             }
             self.refresh_launcher_view();
             self.refresh_dock_tasks();
+            self.load_start_icons();
         }
     }
 
     pub(super) fn toggle_clipboard_history(self: &Rc<Self>) {
         let mode = self.domain.borrow().launcher_state.mode();
-        if self.launcher_visible.get() && mode == LauncherMode::Clipboard {
+        if self.launcher_visible.get() && !self.start_is_open() && mode == LauncherMode::Clipboard {
             self.hide_launcher();
             return;
         }

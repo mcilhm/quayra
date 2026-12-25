@@ -14,12 +14,71 @@ export struct BarSampleData {
     is-strong: bool,
 }
 
+// The bottom of a screen with the Dock in one of its styles, in the order of `DockStyle`.
+export component DockStyleSample inherits Rectangle {
+    in property <int> style;
+    private property <bool> is-panel: root.style == 4;
+    background: ThemeTokens.wallpaper;
+    border-radius: ThemeTokens.radius-control;
+    clip: true;
+    Rectangle {
+        y: parent.height - self.height - (root.is-panel ? 0px : 7px);
+        width: root.is-panel ? parent.width : 92px;
+        height: root.is-panel ? 24px : 22px;
+        border-radius: root.is-panel ? 0px : root.style == 3 ? self.height / 2 : root.style == 2 ? 7px : 4px;
+        background: root.style == 5 ? transparent
+            : root.style == 1 ? ThemeTokens.surface.with-alpha(0.55)
+            : root.style == 2 ? ThemeTokens.surface : ThemeTokens.surface.with-alpha(0.88);
+        border-width: root.style == 2 ? 1px : 0px;
+        border-color: ThemeTokens.border;
+        for index in 5 : Rectangle {
+            x: (parent.width - 76px) / 2 + index * 16px;
+            width: 12px;
+            height: 12px;
+            border-radius: 3px;
+            background: index == 1 ? ThemeTokens.accent : ThemeTokens.data-muted;
+        }
+    }
+}
+
+// The top of a screen with the bar in one of its styles, in the order of `BarStyle`.
+export component BarStyleSample inherits Rectangle {
+    in property <int> style;
+    private property <bool> is-apart: root.style >= 3;
+    private property <color> plate: root.style == 1 ? ThemeTokens.surface.with-alpha(0.55)
+        : root.style == 2 ? ThemeTokens.surface : ThemeTokens.surface.with-alpha(0.88);
+    background: ThemeTokens.wallpaper;
+    border-radius: ThemeTokens.radius-control;
+    clip: true;
+    Rectangle {
+        x: root.is-apart ? 6px : 0px;
+        y: root.is-apart ? 6px : 0px;
+        width: parent.width - 2 * self.x;
+        height: 14px;
+        border-radius: root.style == 3 ? 4px : 0px;
+        background: root.style == 4 ? transparent : root.plate;
+        for width[index] in [26px, 30px, 40px] : Rectangle {
+            x: index == 0 ? (root.style == 4 ? 0px : 5px) : index == 1 ? (parent.width - self.width) / 2 : parent.width - self.width - (root.style == 4 ? 0px : 5px);
+            width: width;
+            height: 14px;
+            border-radius: root.style == 4 ? 7px : 0px;
+            background: root.style == 4 ? root.plate : transparent;
+            Rectangle {
+                width: parent.width - 12px;
+                height: 3px;
+                border-radius: 1.5px;
+                background: index == 0 ? ThemeTokens.accent : ThemeTokens.data-muted;
+            }
+        }
+    }
+}
+
 // The screen with Quayra on it, in the colors of one theme whichever is in use.
 export component MiniScreen inherits Rectangle {
     in property <bool> dark: ThemeTokens.dark-mode;
     private property <color> surface: root.dark ? #1C1D20 : #F6F5F3;
     private property <color> ink: root.dark ? #FFFFFF3D : #00000033;
-    private property <color> accent: root.dark ? #E8693F : #C2441C;
+    private property <color> accent: root.dark ? ThemeTokens.accents[ThemeTokens.accent-index].dark : ThemeTokens.accents[ThemeTokens.accent-index].light;
 
     border-radius: ThemeTokens.radius-control;
     background: root.dark ? #3B3C42 : #D6D1C8;
@@ -65,6 +124,9 @@ export component DockPreview inherits Rectangle {
     in property <length> magnified-size;
     in property <length> margin;
     in property <bool> magnifies;
+    // In the order of `DockStyle`.
+    in property <int> style;
+    private property <bool> is-panel: root.style == 4;
 
     // The same falloff as in `dock_icon.slint`, with the pointer on the middle icon.
     pure function growth(index: int) -> float {
@@ -78,12 +140,13 @@ export component DockPreview inherits Rectangle {
     clip: true;
 
     strip := Rectangle {
-        y: parent.height - self.height - root.margin;
-        width: row.preferred-width;
+        y: parent.height - self.height - (root.is-panel ? 0px : root.margin);
+        width: root.is-panel ? parent.width : row.preferred-width;
         height: root.icon-size + 14px;
-        border-radius: ThemeTokens.radius-panel;
-        background: ThemeTokens.surface;
+        border-radius: root.is-panel ? 0px : root.style == 3 ? self.height / 2 : root.style == 2 ? 16px : ThemeTokens.radius-panel;
+        background: root.style == 5 ? transparent : root.style == 1 ? ThemeTokens.surface.with-alpha(0.6) : ThemeTokens.surface;
         row := HorizontalLayout {
+            alignment: center;
             y: parent.height - self.height;
             height: root.magnified-size + 14px;
             padding-left: 12px;
@@ -110,6 +173,11 @@ export component BarPreview inherits Rectangle {
     in property <[BarSampleData]> right-items;
     in property <image> logo;
     in property <bool> shown;
+    in property <length> bar-height: 32px;
+    // In the order of `BarStyle`.
+    in property <int> style;
+    private property <bool> is-islands: root.style == 4;
+    private property <length> gap: root.style >= 3 ? 8px : 0px;
 
     height: 104px;
     border-radius: ThemeTokens.radius-card;
@@ -117,26 +185,34 @@ export component BarPreview inherits Rectangle {
     clip: true;
 
     if root.shown : Rectangle {
-        y: 0px;
-        height: 32px;
-        background: ThemeTokens.surface;
+        x: root.gap;
+        y: root.gap;
+        width: parent.width - 2 * root.gap;
+        height: root.bar-height;
+        border-radius: root.style == 3 ? ThemeTokens.radius-panel : 0px;
+        background: root.is-islands ? transparent : root.style == 1 ? ThemeTokens.surface.with-alpha(0.6) : ThemeTokens.surface;
         for group in [
             { items: root.left-items, place: 0 },
             { items: root.center-items, place: 1 },
             { items: root.right-items, place: 2 },
-        ] : HorizontalLayout {
-            padding-left: 10px;
-            padding-right: 10px;
-            spacing: 9px;
-            alignment: group.place == 0 ? LayoutAlignment.start : group.place == 1 ? LayoutAlignment.center : LayoutAlignment.end;
-            for item in group.items : HorizontalLayout {
-                spacing: 6px;
-                if item.is-logo : VerticalLayout {
-                    alignment: center;
-                    Image { width: round(18px / 1phx) * 1phx; height: self.width; source: root.logo; }
+        ] : Rectangle {
+            x: group.place == 0 ? 0px : group.place == 1 ? (parent.width - self.width) / 2 : parent.width - self.width;
+            width: row.preferred-width;
+            border-radius: root.is-islands ? self.height / 2 : 0px;
+            background: root.is-islands && group.items.length > 0 ? ThemeTokens.surface : transparent;
+            row := HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 9px;
+                for item in group.items : HorizontalLayout {
+                    spacing: 6px;
+                    if item.is-logo : VerticalLayout {
+                        alignment: center;
+                        Image { width: round(18px / 1phx) * 1phx; height: self.width; source: root.logo; }
+                    }
+                    if item.glyph != "" : Glyph { text: item.glyph; font-size: 13px; letter-spacing: 4px; }
+                    if item.text != "" : Label { text: item.text; font-size: 12px; font-weight: item.is-strong ? 600 : 400; }
                 }
-                if item.glyph != "" : Glyph { text: item.glyph; font-size: 13px; letter-spacing: 4px; }
-                if item.text != "" : Label { text: item.text; font-size: 12px; font-weight: item.is-strong ? 600 : 400; }
             }
         }
     }

@@ -3,17 +3,21 @@ use std::rc::Rc;
 use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, Model, ModelRc, SharedString};
 
-use crate::features::config::schema::{AppConfig, BarItem, CornerAction, LocationConfig};
+use crate::features::config::schema::{
+    Accent, AppConfig, BarItem, BarStyle, CornerAction, DockStyle, IndicatorStyle, LocationConfig,
+    ThemeMode,
+};
 use crate::features::config::{load_or_init_config_at, save_config_at};
 use crate::features::launcher::LauncherEffect;
 use crate::features::location::CITIES;
 use crate::os::windows::autostart;
+use crate::os::windows::hotkey::parse_hotkey_str;
 use crate::os::windows::hwnd::extract_hwnd;
 use crate::os::windows::window_ops::{open_task_view, switch_language};
 use crate::os::windows::window_style::{attach_brand_window_icon, use_dark_title_bar};
 use crate::{
-    BarItemKind, BarSampleData, DockSampleData, SettingsItemData, SettingsToggle,
-    SettingsToggleData, ThemeTokens,
+    BarItemKind, BarSampleData, DockSampleData, SettingsChoice, SettingsItemData, SettingsSize,
+    SettingsToggle, SettingsToggleData,
 };
 
 use crate::ui_bridge::update_rows;
@@ -59,7 +63,7 @@ pub(super) fn item_kind(item: BarItem) -> BarItemKind {
 
 const CORNER_ACTIONS: [(CornerAction, &str); 8] = [
     (CornerAction::None, "None"),
-    (CornerAction::Launcher, "Open launcher"),
+    (CornerAction::Launcher, "Open Start"),
     (CornerAction::TaskView, "Task View"),
     (CornerAction::ShowDesktop, "Show desktop"),
     (CornerAction::Notifications, "Notifications"),
@@ -68,7 +72,9 @@ const CORNER_ACTIONS: [(CornerAction, &str); 8] = [
     (CornerAction::Screenshot, "Take a screenshot"),
 ];
 
-const SCREEN_TIME_PAGE: i32 = 5;
+pub(super) const WALLPAPER_PAGE: i32 = 2;
+const SCREEN_TIME_PAGE: i32 = 7;
+const THEMES: [ThemeMode; 3] = [ThemeMode::Light, ThemeMode::Dark, ThemeMode::Auto];
 const DOCK_SAMPLES: usize = 7;
 
 /// "Alt+Space" as separate keys.
@@ -77,7 +83,107 @@ fn keys(shortcut: &str) -> ModelRc<SharedString> {
     ModelRc::from(keys.as_slice())
 }
 
+fn position<T: PartialEq>(all: &[T], value: &T) -> i32 {
+    all.iter().position(|known| known == value).unwrap_or(0) as i32
+}
+
+/// The pressed keys as they are written in the configuration file. `None` for keys Quayra
+/// cannot use, and for keys that would no longer work in other apps.
+fn shortcut_text(key: &str, held: [bool; 4]) -> Option<String> {
+    use slint::platform::Key;
+    let functions = [
+        Key::F1,
+        Key::F2,
+        Key::F3,
+        Key::F4,
+        Key::F5,
+        Key::F6,
+        Key::F7,
+        Key::F8,
+        Key::F9,
+        Key::F10,
+        Key::F11,
+        Key::F12,
+    ];
+    let is = |known: Key| SharedString::from(known).as_str() == key;
+    let function = functions.into_iter().position(is);
+    let name = match function {
+        Some(index) => format!("F{}", index + 1),
+        None if key == " " => "Space".to_string(),
+        None if is(Key::Return) => "Enter".to_string(),
+        None if is(Key::Tab) => "Tab".to_string(),
+        None if is(Key::Backspace) => "Backspace".to_string(),
+        None => key.to_uppercase(),
+    };
+    let names = ["Ctrl", "Alt", "Shift", "Win"];
+    let [control, alt, _, windows] = held;
+    if function.is_none() && !(control || alt || windows) {
+        return None;
+    }
+    let text = names
+        .into_iter()
+        .zip(held)
+        .filter_map(|(name, held)| held.then_some(name))
+        .chain([name.as_str()])
+        .collect::<Vec<_>>()
+        .join("+");
+    parse_hotkey_str(&text).is_ok().then_some(text)
+}
+
 impl AppController {
+    /// Saves a new shortcut, or keeps the old one if another program has it.
+    fn change_shortcut(self: &Rc<Self>, is_clipboard: bool, key: &str, held: [bool; 4]) {
+        let Some(text) = shortcut_text(key, held) else {
+            self.show_feedback(Err(
+                "A shortcut needs Ctrl, Alt, or the Windows key and a letter, number, or function key."
+                    .to_string(),
+            ));
+            return;
+        };
+        let place = move |config: &mut AppConfig, text: String| {
+            if is_clipboard {
+                config.clipboard.hotkey = text;
+            } else {
+                config.general.hotkey = text;
+            }
+        };
+        let old = {
+            let config = &self.domain.borrow().config;
+            let (search, clipboard) = (&config.general.hotkey, &config.clipboard.hotkey);
+            if is_clipboard { clipboard } else { search }.clone()
+        };
+        if self.update_settings(|config| place(config, text)).is_err() {
+            return;
+        }
+        if let Some(error) = self.rebind_hotkeys() {
+            let _ = self.update_settings(|config| place(config, old));
+            self.show_feedback(Err(error));
+        }
+    }
+
+    fn change_choice(self: &Rc<Self>, choice: SettingsChoice, index: usize) {
+        if choice == SettingsChoice::WallpaperChange {
+            self.change_wallpaper_every(index);
+            return;
+        }
+        let _ = self.update_settings(|config| match choice {
+            SettingsChoice::Theme => config.general.theme = THEMES[index % THEMES.len()],
+            SettingsChoice::Accent => {
+                config.general.accent = Accent::ALL[index % Accent::ALL.len()];
+            }
+            SettingsChoice::DockStyle => {
+                config.dock.style = DockStyle::ALL[index % DockStyle::ALL.len()];
+            }
+            SettingsChoice::DockIndicator => {
+                config.dock.indicator = IndicatorStyle::ALL[index % IndicatorStyle::ALL.len()];
+            }
+            SettingsChoice::BarStyle => {
+                config.top_bar.style = BarStyle::ALL[index % BarStyle::ALL.len()];
+            }
+            SettingsChoice::WallpaperChange => {}
+        });
+    }
+
     fn wire_extra_settings(self: &Rc<Self>) {
         let window = &self.settings_window;
         let names = |names: &mut dyn Iterator<Item = &str>| -> ModelRc<SharedString> {
@@ -90,7 +196,7 @@ impl AppController {
         let weak = Rc::downgrade(self);
         window.on_city_chosen(move |index| {
             if let (Some(ctrl), Some((city, ..))) = (weak.upgrade(), CITIES.get(index as usize)) {
-                ctrl.update_settings(|config| {
+                let _ = ctrl.update_settings(|config| {
                     config.location = LocationConfig {
                         city: city.to_string(),
                         latitude: None,
@@ -103,7 +209,7 @@ impl AppController {
         window.on_corner_chosen(move |corner, action| {
             let action = CORNER_ACTIONS.get(action as usize);
             if let (Some(ctrl), Some((action, _))) = (weak.upgrade(), action) {
-                ctrl.update_settings(|config| {
+                let _ = ctrl.update_settings(|config| {
                     let corners = &mut config.hot_corners;
                     *match corner {
                         0 => &mut corners.top_left,
@@ -123,9 +229,45 @@ impl AppController {
         });
         let weak = Rc::downgrade(self);
         window.on_page_opened(move |page| {
-            if let Some(ctrl) = weak.upgrade().filter(|_| page == SCREEN_TIME_PAGE) {
+            let Some(ctrl) = weak.upgrade() else { return };
+            if page == SCREEN_TIME_PAGE {
                 ctrl.show_screen_time();
             }
+            if page == WALLPAPER_PAGE {
+                ctrl.show_wallpapers();
+            } else {
+                ctrl.forget_wallpapers();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        window.on_chosen(move |choice, index| {
+            if let Some(ctrl) = weak.upgrade() {
+                ctrl.change_choice(choice, index.max(0) as usize);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        window.on_shortcut_recorded(move |which, key, control, alt, shift, windows| {
+            if let Some(ctrl) = weak.upgrade() {
+                ctrl.change_shortcut(which == 1, &key, [control, alt, shift, windows]);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        window.on_recording_changed(move |is_recording| {
+            if let Some(ctrl) = weak.upgrade() {
+                // A shortcut that is in use would act instead of being recorded.
+                if is_recording {
+                    ctrl.hotkey_guards.borrow_mut().clear();
+                } else {
+                    let _ = ctrl.rebind_hotkeys();
+                }
+            }
+        });
+        let weak = Rc::downgrade(self);
+        window.window().on_close_requested(move || {
+            if let Some(ctrl) = weak.upgrade() {
+                ctrl.forget_wallpapers();
+            }
+            slint::CloseRequestResponse::HideWindow
         });
         let weak = Rc::downgrade(self);
         window.on_screen_time_cleared(move || {
@@ -141,7 +283,7 @@ impl AppController {
         let has_feed = self.has_calendar_feed();
         let is_on = self.domain.borrow().config.calendar.agenda;
         if result.is_ok() && has_feed != is_on {
-            self.update_settings(|config| config.calendar.agenda = has_feed);
+            let _ = self.update_settings(|config| config.calendar.agenda = has_feed);
         }
         self.sync_settings_view();
         self.show_feedback(result);
@@ -152,12 +294,14 @@ impl AppController {
         let weak = Rc::downgrade(self);
         self.settings_window.on_size_edited(move |slider, size| {
             if let Some(ctrl) = weak.upgrade() {
-                ctrl.update_settings(|config| {
-                    let dock = &mut config.dock;
+                let _ = ctrl.update_settings(|config| {
+                    let pixels = size.max(0) as u32;
                     match slider {
-                        0 => dock.icon_size_px = size.max(0) as u32,
-                        1 => dock.magnified_size_px = size.max(0) as u32,
-                        _ => dock.margin_bottom_px = size,
+                        SettingsSize::Icon => config.dock.icon_size_px = pixels,
+                        SettingsSize::MagnifiedIcon => config.dock.magnified_size_px = pixels,
+                        SettingsSize::DockMargin => config.dock.margin_bottom_px = size,
+                        SettingsSize::BarHeight => config.top_bar.height_px = pixels,
+                        SettingsSize::Results => config.launcher.max_results = pixels as usize,
                     }
                 });
             }
@@ -202,7 +346,7 @@ impl AppController {
                 let Some(&(item, ..)) = ITEMS.get(index as usize) else {
                     return;
                 };
-                ctrl.update_settings(|config| {
+                let _ = ctrl.update_settings(|config| {
                     let groups = [
                         &mut config.top_bar.left,
                         &mut config.top_bar.center,
@@ -263,9 +407,24 @@ impl AppController {
             &[
                 SettingsToggle::Autostart,
                 SettingsToggle::ReplaceTaskbar,
-                SettingsToggle::WindowsKey,
+                SettingsToggle::HideOnFullscreen,
             ],
         ));
+        window.set_motion_toggles(toggles(
+            window.get_motion_toggles(),
+            &[SettingsToggle::Animations],
+        ));
+        window.set_clock_toggles(toggles(
+            window.get_clock_toggles(),
+            &[SettingsToggle::Clock24h, SettingsToggle::ClockDate],
+        ));
+        let config = &domain.config;
+        window.set_theme(position(&THEMES, &config.general.theme));
+        window.set_dock_style(position(&DockStyle::ALL, &config.dock.style));
+        window.set_dock_indicator(position(&IndicatorStyle::ALL, &config.dock.indicator));
+        window.set_bar_style(position(&BarStyle::ALL, &config.top_bar.style));
+        window.set_bar_height(config.top_bar.height() as i32);
+        window.set_result_count(config.launcher.max_results as i32);
         window.set_bar_toggles(toggles(
             window.get_bar_toggles(),
             &[SettingsToggle::TopBar, SettingsToggle::TopBarAutoHide],
@@ -275,6 +434,7 @@ impl AppController {
             &[
                 SettingsToggle::AutoHide,
                 SettingsToggle::Magnification,
+                SettingsToggle::LaunchBounce,
                 SettingsToggle::Previews,
                 SettingsToggle::Indicators,
             ],
@@ -298,7 +458,12 @@ impl AppController {
         window.set_magnifies(domain.config.dock.magnification);
         window.set_launcher_toggles(toggles(
             window.get_launcher_toggles(),
-            &[SettingsToggle::Clipboard, SettingsToggle::Files],
+            &[
+                SettingsToggle::FullScreenStart,
+                SettingsToggle::WindowsKey,
+                SettingsToggle::Clipboard,
+                SettingsToggle::Files,
+            ],
         ));
         window.set_calendar_toggles(toggles(
             window.get_calendar_toggles(),
@@ -344,9 +509,6 @@ impl AppController {
             .set_icon_size(domain.config.dock.icon_size() as i32);
         self.settings_window
             .set_edge_margin(domain.config.dock.margin_bottom() as i32);
-        self.settings_window
-            .global::<ThemeTokens>()
-            .set_dark_mode(domain.config.general.theme.is_dark());
         drop(domain);
         self.show_dock_samples();
     }
@@ -361,7 +523,7 @@ impl AppController {
             // The miniature is narrow, so it leaves out the date.
             BarItem::Clock => {
                 let clock = self.top_bar_window.get_clock();
-                ("", clock.rsplit(' ').next().unwrap_or_default().into())
+                ("", clock.rsplit("  ").next().unwrap_or_default().into())
             }
             _ => (glyph, SharedString::default()),
         };
@@ -386,7 +548,7 @@ impl AppController {
             .set_dock_samples(ModelRc::from(samples.as_slice()));
     }
 
-    fn show_feedback(&self, result: Result<String, String>) {
+    pub(super) fn show_feedback(&self, result: Result<String, String>) {
         self.settings_window.set_feedback_is_error(result.is_err());
         let text = result.unwrap_or_else(|error| error);
         self.settings_window.set_feedback(text.into());
@@ -394,6 +556,9 @@ impl AppController {
 
     pub(super) fn show_settings(self: &Rc<Self>) {
         self.sync_settings_view();
+        if self.settings_window.get_page() == WALLPAPER_PAGE {
+            self.show_wallpapers();
+        }
         let window = self.settings_window.window();
         if !window.has_winit_window() {
             let metrics = crate::os::windows::monitor::primary_monitor_metrics();
@@ -407,7 +572,7 @@ impl AppController {
         }
         if self.settings_window.show().is_ok() {
             let weak = self.settings_window.as_weak();
-            let dark = self.domain.borrow().config.general.theme.is_dark();
+            let dark = self.is_dark();
             let _ = slint::spawn_local(async move {
                 if let Some(settings) = weak.upgrade() {
                     if let Ok(window) = settings.window().winit_window().await {
@@ -429,22 +594,22 @@ impl AppController {
                 self.sync_settings_view();
                 self.show_feedback(result.map(|()| "Changes saved".to_string()));
             }
-            SettingsToggle::DarkMode => {
-                let is_dark = self.domain.borrow().config.general.theme.is_dark();
-                if enabled != is_dark {
-                    self.handle_launcher_effect(LauncherEffect::ToggleTheme);
-                    self.sync_settings_view();
-                }
+            _ => {
+                let _ = self.update_settings(|config| {
+                    if let Some(value) = config_toggle(config, toggle) {
+                        *value = enabled;
+                    }
+                });
             }
-            _ => self.update_settings(|config| {
-                if let Some(value) = config_toggle(config, toggle) {
-                    *value = enabled;
-                }
-            }),
         }
     }
 
-    pub(super) fn update_settings(self: &Rc<Self>, edit: impl FnOnce(&mut AppConfig)) {
+    /// Changes the configuration file and applies what changed. The settings window shows how
+    /// it went; the result is for everybody else.
+    pub(super) fn update_settings(
+        self: &Rc<Self>,
+        edit: impl FnOnce(&mut AppConfig),
+    ) -> Result<(), String> {
         let path = self.domain.borrow().config_path.clone();
         let mut outcome = load_or_init_config_at(&path);
         let saved = match outcome.warning {
@@ -457,55 +622,67 @@ impl AppController {
 
         match saved {
             Ok(()) => {
-                let (clipboard_changed, files_changed, dock_changed, day_changed) = {
+                let new = outcome.config;
+                let old = {
                     let mut domain = self.domain.borrow_mut();
-                    let changed = (
-                        domain.config.clipboard != outcome.config.clipboard,
-                        domain.config.files != outcome.config.files,
-                        domain.config.dock != outcome.config.dock,
-                        domain.config.calendar != outcome.config.calendar
-                            || domain.config.location != outcome.config.location,
-                    );
-                    domain.config.calendar = outcome.config.calendar;
-                    domain.config.location = outcome.config.location;
-                    domain.config.screen_time = outcome.config.screen_time;
-                    domain.config.hot_corners = outcome.config.hot_corners;
-                    domain.config.top_bar = outcome.config.top_bar;
-                    domain.config.dock = outcome.config.dock;
-                    domain.config.clipboard = outcome.config.clipboard;
-                    domain.config.files = outcome.config.files;
-                    domain.config.launcher = outcome.config.launcher;
-                    changed
+                    // Quicklinks and snippets are read again with "Reload configuration".
+                    let new = AppConfig {
+                        quicklinks: domain.config.quicklinks.clone(),
+                        snippets: domain.config.snippets.clone(),
+                        ..new.clone()
+                    };
+                    std::mem::replace(&mut domain.config, new)
                 };
-                if clipboard_changed {
+                if old.clipboard != new.clipboard {
                     self.apply_launcher_config();
+                }
+                if old.clipboard != new.clipboard || old.general.hotkey != new.general.hotkey {
                     let error = self.rebind_hotkeys();
                     self.domain.borrow_mut().launcher_state.set_banner(error);
                 }
-                if files_changed {
+                if old.files != new.files || old.launcher.max_results != new.launcher.max_results {
                     self.rescan_index();
                 }
-                if day_changed {
+                if old.calendar != new.calendar || old.location != new.location {
                     self.restart_day_info();
+                }
+                let look = |config: &AppConfig| {
+                    let general = &config.general;
+                    (general.theme, general.accent, general.animations)
+                };
+                if look(&old) != look(&new) {
+                    self.refresh_appearance();
+                }
+                if old.launcher.full_screen_start != new.launcher.full_screen_start {
+                    self.read_wallpaper();
+                    self.load_start_icons();
                 }
                 self.sync_screen_time();
                 self.sync_corners();
                 self.sync_windows_key();
-                self.sync_settings_view();
                 self.sync_windows_taskbar();
                 self.update_top_bar_visibility();
+                if old.top_bar != new.top_bar {
+                    self.refresh_top_bar_clock();
+                }
+                if old.dock.style != new.dock.style || old.top_bar.style != new.top_bar.style {
+                    self.style_panels();
+                }
+                self.sync_settings_view();
                 // Loading every icon again takes long enough to notice.
-                if dock_changed {
+                if old.dock != new.dock {
                     self.rebuild_dock();
                 } else {
                     self.reposition_dock();
                 }
                 self.watch_foreground();
                 self.show_feedback(Ok("Changes saved".to_string()));
+                Ok(())
             }
             Err(error) => {
                 self.sync_settings_view();
-                self.show_feedback(Err(error));
+                self.show_feedback(Err(error.clone()));
+                Err(error)
             }
         }
     }
@@ -514,13 +691,27 @@ impl AppController {
 /// Label and explanation.
 fn toggle_text(toggle: SettingsToggle) -> (&'static str, &'static str) {
     match toggle {
-        SettingsToggle::Autostart => ("Start with Windows", ""),
-        SettingsToggle::DarkMode => ("Dark mode", ""),
+        SettingsToggle::Autostart => ("Start with Windows", "Quayra opens when you sign in."),
+        SettingsToggle::HideOnFullscreen => (
+            "Step aside for full screen apps",
+            "Hides the Dock and the top bar during films and games.",
+        ),
+        SettingsToggle::Animations => (
+            "Animate Quayra",
+            "Quayra also stands still if you turn off animation effects in Windows.",
+        ),
+        SettingsToggle::Clock24h => ("Use a 24-hour clock", ""),
+        SettingsToggle::ClockDate => ("Show the date", ""),
+        SettingsToggle::FullScreenStart => (
+            "Open Start on the whole screen",
+            "The Quayra button in the Dock shows all apps. If this is off, it opens the search.",
+        ),
+        SettingsToggle::LaunchBounce => ("Bounce icons while an app starts", ""),
         SettingsToggle::ReplaceTaskbar => (
             "Hide the Windows taskbar",
             "It comes back when you quit Quayra.",
         ),
-        SettingsToggle::ShowStart => ("Start button", ""),
+        SettingsToggle::ShowStart => ("Windows Start button", ""),
         SettingsToggle::WindowsKey => (
             "Open Quayra with the Windows key",
             "Replaces the Start menu. Shortcuts such as Win+E still work.",
@@ -569,15 +760,20 @@ fn toggle_text(toggle: SettingsToggle) -> (&'static str, &'static str) {
 fn toggle_value(config: &AppConfig, toggle: SettingsToggle) -> bool {
     match toggle {
         SettingsToggle::Autostart => autostart::is_enabled(),
-        SettingsToggle::DarkMode => config.general.theme.is_dark(),
         _ => config_toggle(&mut config.clone(), toggle).is_some_and(|value| *value),
     }
 }
 
-/// The config field behind a toggle; `None` for the ones stored elsewhere.
+/// The config field behind a toggle; `None` for the one that Windows keeps.
 fn config_toggle(config: &mut AppConfig, toggle: SettingsToggle) -> Option<&mut bool> {
     Some(match toggle {
-        SettingsToggle::Autostart | SettingsToggle::DarkMode => return None,
+        SettingsToggle::Autostart => return None,
+        SettingsToggle::HideOnFullscreen => &mut config.dock.hide_on_fullscreen,
+        SettingsToggle::Animations => &mut config.general.animations,
+        SettingsToggle::Clock24h => &mut config.top_bar.clock_24h,
+        SettingsToggle::ClockDate => &mut config.top_bar.clock_date,
+        SettingsToggle::FullScreenStart => &mut config.launcher.full_screen_start,
+        SettingsToggle::LaunchBounce => &mut config.dock.launch_bounce,
         SettingsToggle::Clipboard => &mut config.clipboard.enabled,
         SettingsToggle::Files => &mut config.files.enabled,
         SettingsToggle::PrayerTimes => &mut config.calendar.prayer_times,
@@ -596,4 +792,33 @@ fn config_toggle(config: &mut AppConfig, toggle: SettingsToggle) -> Option<&mut 
         SettingsToggle::Downloads => &mut config.dock.show_downloads,
         SettingsToggle::RecycleBin => &mut config.dock.show_recycle_bin,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slint::platform::Key;
+
+    #[test]
+    fn pressed_keys_become_shortcuts_that_can_be_registered() {
+        let text = |key: &str, held| shortcut_text(key, held);
+        let key = |key: Key| SharedString::from(key);
+        assert_eq!(
+            text(" ", [false, true, false, false]).as_deref(),
+            Some("Alt+Space")
+        );
+        assert_eq!(
+            text("v", [true, true, false, false]).as_deref(),
+            Some("Ctrl+Alt+V")
+        );
+        assert_eq!(text(&key(Key::F9), [false; 4]).as_deref(), Some("F9"));
+        assert_eq!(
+            text(&key(Key::Return), [false, false, true, true]).as_deref(),
+            Some("Shift+Win+Enter")
+        );
+        // These would take a letter away from every other app.
+        assert_eq!(text("v", [false; 4]), None);
+        assert_eq!(text("v", [false, false, true, false]), None);
+        assert_eq!(text(&key(Key::Home), [true, false, false, false]), None);
+    }
 }

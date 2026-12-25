@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use crate::features::calendar::relative_time;
 use crate::os::traits::{RgbaIcon, SystemStatus};
 use crate::os::windows::notifications::AppNotification;
@@ -37,15 +39,62 @@ pub fn tray_items(icons: &[TrayIconView], dark: bool, scale: f64) -> Vec<TrayIte
         .collect()
 }
 
+/// Position in the list, whether it is the first of its app, and how many follow folded away.
+type Place = (usize, bool, usize);
+
+/// Puts the notifications of one app together, the app with the newest one first. Of an app
+/// that is not in `expanded`, only the newest one is shown.
+fn group_by_app(apps: &[&str], expanded: &HashSet<String>) -> Vec<Place> {
+    let mut groups: Vec<(&str, Vec<usize>)> = Vec::new();
+    for (index, app) in apps.iter().enumerate() {
+        match groups.iter_mut().find(|(known, _)| known == app) {
+            Some((_, members)) => members.push(index),
+            None => groups.push((app, vec![index])),
+        }
+    }
+    groups
+        .into_iter()
+        .flat_map(|(app, members)| {
+            let (shown, folded) = if expanded.contains(app) {
+                (members.len(), 0)
+            } else {
+                (1, members.len() - 1)
+            };
+            members
+                .into_iter()
+                .take(shown)
+                .enumerate()
+                .map(move |(position, index)| (index, position == 0, folded))
+        })
+        .collect()
+}
+
 pub fn notification_items(
     notifications: &[AppNotification],
+    expanded: &HashSet<String>,
     now: i64,
     scale: f64,
 ) -> Vec<NotificationData> {
-    let size = physical_size(24.0, scale);
-    notifications
+    let size = physical_size(18.0, scale);
+    let apps: Vec<&str> = notifications
         .iter()
-        .map(|notification| NotificationData {
+        .map(|notification| notification.app_name.as_str())
+        .collect();
+    group_by_app(&apps, expanded)
+        .into_iter()
+        .map(|(index, starts_group, folded)| (&notifications[index], starts_group, folded))
+        .map(|(notification, starts_group, folded)| NotificationData {
+            // Only handed back to find the notification again.
+            id: notification.id as i32,
+            starts_group,
+            folded: folded as i32,
+            // An app with a single notification has nothing to fold.
+            expanded: expanded.contains(&notification.app_name)
+                && apps
+                    .iter()
+                    .filter(|app| **app == notification.app_name)
+                    .count()
+                    > 1,
             app: notification.app_name.as_str().into(),
             title: notification.title.as_str().into(),
             body: notification.body.as_str().into(),
@@ -120,6 +169,28 @@ pub fn sensor_icons(sensors: SensorUse) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notifications_are_grouped_by_app_and_older_ones_folded() {
+        let apps = ["Mail", "Chat", "Mail", "Chat", "Chat", "Store"];
+        let mut expanded = HashSet::new();
+        assert_eq!(
+            group_by_app(&apps, &expanded),
+            [(0, true, 1), (1, true, 2), (5, true, 0)]
+        );
+        expanded.insert("Chat".to_string());
+        assert_eq!(
+            group_by_app(&apps, &expanded),
+            [
+                (0, true, 1),
+                (1, true, 0),
+                (3, false, 0),
+                (4, false, 0),
+                (5, true, 0)
+            ]
+        );
+        assert!(group_by_app(&[], &expanded).is_empty());
+    }
 
     #[test]
     fn speeds_switch_units_where_the_number_gets_long() {

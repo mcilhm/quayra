@@ -23,8 +23,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW, EVENT_SYSTEM_FOREGROUND, HSHELL_HIGHBIT,
     HSHELL_LANGUAGE, HSHELL_REDRAW, HSHELL_WINDOWACTIVATED, HSHELL_WINDOWCREATED,
     HSHELL_WINDOWDESTROYED, HSHELL_WINDOWREPLACED, OBJID_WINDOW, PBT_APMPOWERSTATUSCHANGE,
-    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLIPBOARDUPDATE, WM_DISPLAYCHANGE,
-    WM_ENDSESSION, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_WTSSESSION_CHANGE, WNDCLASSEXW,
+    SPI_SETCLIENTAREAANIMATION, SPI_SETDESKWALLPAPER, WINEVENT_OUTOFCONTEXT,
+    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLIPBOARDUPDATE, WM_DISPLAYCHANGE, WM_ENDSESSION,
+    WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_WTSSESSION_CHANGE, WNDCLASSEXW,
     WS_EX_TOOLWINDOW, WS_POPUP, WTS_CONSOLE_CONNECT, WTS_CONSOLE_DISCONNECT, WTS_SESSION_LOCK,
     WTS_SESSION_UNLOCK,
 };
@@ -55,6 +56,9 @@ pub enum ShellEvent {
     ClipboardChanged,
     TrayChanged,
     LanguageChanged,
+    /// Light or dark apps, or animations, were switched in Windows settings.
+    AppearanceChanged,
+    WallpaperChanged,
     /// The user locked or unlocked the computer, or switched to another account.
     SessionActive(bool),
     /// Windows asks whether it may shut down or sign out.
@@ -116,6 +120,15 @@ unsafe extern "system" fn shell_receiver_wnd_proc(
         emit(ShellEvent::PowerChanged);
     }
 
+    if msg == WM_SETTINGCHANGE {
+        let what = wparam.0 as u32;
+        if what == SPI_SETDESKWALLPAPER.0 {
+            emit(ShellEvent::WallpaperChanged);
+        } else if what == SPI_SETCLIENTAREAANIMATION.0 || changes_colors(lparam) {
+            emit(ShellEvent::AppearanceChanged);
+        }
+    }
+
     // Signing out ends the process without returning from the event loop.
     if msg == WM_QUERYENDSESSION {
         emit(ShellEvent::SessionEnding);
@@ -156,6 +169,13 @@ unsafe extern "system" fn shell_receiver_wnd_proc(
     }
 
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+}
+
+/// Windows names the changed settings in the message.
+fn changes_colors(name: LPARAM) -> bool {
+    let name = PCWSTR(name.0 as *const u16);
+    // SAFETY: with `WM_SETTINGCHANGE` this is null or a string that ends with zero.
+    !name.is_null() && unsafe { name.to_string() }.is_ok_and(|name| name == "ImmersiveColorSet")
 }
 
 struct WinEventHook(HWINEVENTHOOK);

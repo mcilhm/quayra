@@ -6,6 +6,7 @@ param([switch]$Uninstall)
 $ErrorActionPreference = 'Stop'
 $installDir = Join-Path $env:LOCALAPPDATA 'Programs\Quayra'
 $installed = Join-Path $installDir 'quayra.exe'
+$wallpapers = Join-Path $installDir 'wallpapers'
 $shortcut = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Quayra.lnk'
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 
@@ -25,6 +26,11 @@ if ($Uninstall) {
     Stop-Quayra
     Remove-ItemProperty $runKey -Name Quayra -ErrorAction SilentlyContinue
     Remove-Item $shortcut, $installed -ErrorAction SilentlyContinue
+    # Only the pictures that came with Quayra; the folder may hold others.
+    Get-ChildItem (Join-Path $PSScriptRoot '..\assets\wallpapers') | ForEach-Object {
+        Remove-Item (Join-Path $wallpapers $_.Name) -ErrorAction SilentlyContinue
+    }
+    if ((Test-Path $wallpapers) -and -not (Get-ChildItem $wallpapers)) { Remove-Item $wallpapers }
     if ((Test-Path $installDir) -and -not (Get-ChildItem $installDir)) { Remove-Item $installDir }
     Write-Host "Quayra is uninstalled. Your settings are still in $env:APPDATA\Quayra."
     return
@@ -35,6 +41,7 @@ try {
     cargo build --release
     if ($LASTEXITCODE -ne 0) { throw 'The build failed.' }
     $built = Resolve-Path 'target\release\quayra.exe'
+    $pictures = Resolve-Path 'assets\wallpapers'
 } finally {
     Pop-Location
 }
@@ -42,6 +49,8 @@ try {
 Stop-Quayra
 New-Item -ItemType Directory -Force $installDir | Out-Null
 Copy-Item $built $installed -Force
+New-Item -ItemType Directory -Force $wallpapers | Out-Null
+Copy-Item (Join-Path $pictures '*') $wallpapers -Force
 
 $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
 $link.TargetPath = $installed

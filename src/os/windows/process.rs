@@ -3,6 +3,9 @@ use std::path::{Path, PathBuf};
 
 use windows::core::PCWSTR;
 use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Threading::{
+    GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN,
+};
 use windows::Win32::UI::Shell::{
     FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures,
     FOLDERID_Videos, SHGetKnownFolderPath, ShellExecuteExW, KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI,
@@ -100,6 +103,13 @@ pub fn resolve_command_on_path(target: &str) -> Option<String> {
 }
 
 /// The folders people keep their own files in, wherever they were moved to.
+/// For work nobody waits for: the thread gets the lowest priority for processor and disk.
+pub fn rest_in_background() {
+    unsafe {
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+    }
+}
+
 pub fn personal_folders() -> Vec<PathBuf> {
     [
         FOLDERID_Desktop,

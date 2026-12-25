@@ -13,8 +13,8 @@ use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn, H
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowLongPtrW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_SHOW,
-    WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+    SWP_SHOWWINDOW, SW_SHOW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
 use crate::brand_icon::brand_icon;
@@ -65,6 +65,29 @@ pub fn use_dark_title_bar(hwnd: HWND, dark: bool) {
     }
 }
 
+/// What Windows puts behind a panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Material {
+    /// Opaque enough to read secondary text over a white or black window.
+    Frosted,
+    /// Lighter; only primary text and icons stay readable everywhere.
+    Glass,
+    Nothing,
+}
+
+impl Material {
+    /// `0xAABBGGRR`
+    fn tint(self, dark: bool) -> u32 {
+        match (self, dark) {
+            (Self::Frosted, true) => 0xe020_1d1c,
+            (Self::Frosted, false) => 0xdef3_f5f6,
+            (Self::Glass, true) => 0xa820_1d1c,
+            (Self::Glass, false) => 0xa8f3_f5f6,
+            (Self::Nothing, _) => 0,
+        }
+    }
+}
+
 /// A window that is one panel from edge to edge: Windows rounds it and draws its shadow.
 pub fn apply_panel_window_style(hwnd: HWND, dark: bool, takes_focus: bool) -> bool {
     if takes_focus {
@@ -73,14 +96,19 @@ pub fn apply_panel_window_style(hwnd: HWND, dark: bool, takes_focus: bool) -> bo
         apply_dock_window_style(hwnd);
     }
     set_corners(hwnd, DWMWCP_ROUND);
-    apply_acrylic(hwnd, dark)
+    apply_material(hwnd, dark, Material::Frosted)
+}
+
+/// Start covers the whole screen and is opaque, so blurring behind it would be wasted.
+pub fn apply_full_screen_style(hwnd: HWND) {
+    apply_launcher_window_style(hwnd);
+    apply_material(hwnd, false, Material::Nothing);
 }
 
 #[repr(C)]
 struct AccentPolicy {
     state: u32,
     flags: u32,
-    /// `0xAABBGGRR`
     tint: u32,
     animation: u32,
 }
@@ -97,9 +125,10 @@ struct CompositionAttribute {
 ///
 /// `SetWindowCompositionAttribute` is undocumented but stable since Windows 10 1803. The
 /// documented backdrops turn plain when a window is not active, which these never are.
-pub fn apply_acrylic(hwnd: HWND, dark: bool) -> bool {
+pub fn apply_material(hwnd: HWND, dark: bool, material: Material) -> bool {
     type SetAttribute = unsafe extern "system" fn(HWND, *mut CompositionAttribute) -> BOOL;
     const ACCENT_POLICY: u32 = 19;
+    const DISABLED: u32 = 0;
     const ACRYLIC_BLUR: u32 = 4;
     let Some(function) = (unsafe {
         GetModuleHandleW(w!("user32.dll"))
@@ -111,10 +140,13 @@ pub fn apply_acrylic(hwnd: HWND, dark: bool) -> bool {
     // SAFETY: the signature has been the same in every Windows version that has the function.
     let set_attribute: SetAttribute = unsafe { std::mem::transmute(function) };
     let mut policy = AccentPolicy {
-        state: ACRYLIC_BLUR,
+        state: if material == Material::Nothing {
+            DISABLED
+        } else {
+            ACRYLIC_BLUR
+        },
         flags: 0,
-        // Opaque enough to read secondary text over a white or black window.
-        tint: if dark { 0xe020_1d1c } else { 0xdef3_f5f6 },
+        tint: material.tint(dark),
         animation: 0,
     };
     let mut attribute = CompositionAttribute {
@@ -153,6 +185,21 @@ pub fn set_window_hit_region(hwnd: HWND, region: Option<PhysicalRect>) {
         if SetWindowRgn(hwnd, region, true) == 0 && !region.is_invalid() {
             let _ = DeleteObject(region);
         }
+    }
+}
+
+/// Moves a window without giving it the focus or changing its size.
+pub fn move_window(hwnd: HWND, x: i32, y: i32) {
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            x,
+            y,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
     }
 }
 

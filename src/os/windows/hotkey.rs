@@ -152,9 +152,7 @@ where
     let manager = GlobalHotKeyManager::new()
         .map_err(|e| format!("Could not set up global shortcuts: {e}"))?;
     manager.register(hotkey).map_err(|_| {
-        format!(
-            "Another app already uses {spec}. Change it in config.toml, then run Reload configuration."
-        )
+        format!("Another app already uses {spec}. Choose another shortcut in Quayra settings.")
     })?;
 
     if let Ok(mut handlers) = HANDLERS.lock() {

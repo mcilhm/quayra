@@ -9,12 +9,13 @@ use slint::{ComponentHandle, ModelRc, SharedString, Timer, VecModel};
 use windows::Win32::Foundation::HWND;
 
 use crate::features::clipboard_history::Clip;
-use crate::features::config::schema::AppConfig;
-use crate::features::config::{load_or_init_config_at, resolve_config_path, save_config_at};
+use crate::features::config::schema::{Accent, AppConfig, ThemeMode};
+use crate::features::config::{load_or_init_config_at, resolve_config_path};
 use crate::features::dock::{merge_pins, DockModel};
 use crate::features::files::FileIndex;
 use crate::features::launcher::{LauncherEffect, LauncherMode, LauncherState};
 use crate::os::traits::{IndexedApp, PlatformServices};
+use crate::os::windows::appearance::{set_opacity, windows_animates, windows_is_dark};
 use crate::os::windows::backdrop::Backdrop;
 use crate::os::windows::hot_corners::CornerWatch;
 use crate::os::windows::hotkey::{register_global_hotkey, HotkeyGuard};
@@ -51,11 +52,14 @@ mod panels;
 mod previews;
 mod screen_time;
 mod settings;
+mod start;
+mod wallpapers;
 
 use day_info::DayInfo;
 use flyouts::FlyoutState;
 use previews::PreviewState;
 use screen_time::ScreenTimeState;
+use start::StartState;
 
 struct RuntimeDomain {
     config: AppConfig,
@@ -128,7 +132,12 @@ pub struct AppController {
     /// `LauncherState::revision` of the rows on screen.
     drawn_revision: Cell<Option<u64>>,
     launcher_visible: Cell<bool>,
+    /// Start fades out before its window goes away.
+    launcher_is_leaving: Cell<bool>,
     launcher_styled: Cell<bool>,
+    start: StartState,
+    /// Pictures on the Wallpaper page.
+    wallpapers: RefCell<Vec<PathBuf>>,
     fullscreen_active: Cell<bool>,
 }
 
@@ -150,7 +159,7 @@ impl AppController {
             launcher_state.set_banner(Some(warn.clone()));
         }
 
-        let theme = outcome.config.general.theme;
+        let dark = outcome.config.general.theme.is_dark(windows_is_dark());
         let scale = primary_monitor_metrics().scale_factor;
 
         let dock_window = DockWindow::new()?;
@@ -167,7 +176,7 @@ impl AppController {
             &dock_window,
             &dock_model,
             &outcome.config.dock,
-            theme.is_dark(),
+            dark,
             scale,
             &mut platform,
         );
@@ -232,14 +241,17 @@ impl AppController {
             previous_window: Cell::default(),
             drawn_revision: Cell::default(),
             launcher_visible: Cell::new(false),
+            launcher_is_leaving: Cell::new(false),
             launcher_styled: Cell::new(false),
+            start: StartState::default(),
+            wallpapers: RefCell::default(),
             fullscreen_active: Cell::new(false),
         });
 
         UI_THREAD_CONTROLLER.with(|slot| {
             *slot.borrow_mut() = Some(Rc::downgrade(&controller));
         });
-        controller.apply_theme(theme.is_dark());
+        controller.apply_theme();
         controller.show_brand_images();
         controller.load_launcher_data();
         controller.load_calendar_feed();
@@ -249,6 +261,9 @@ impl AppController {
         controller.wire_settings_callbacks();
         controller.sync_settings_view();
         controller.wire_launcher_callbacks();
+        controller.wire_start_callbacks();
+        controller.wire_wallpaper_callbacks();
+        controller.read_wallpaper();
         controller.wire_preview_callbacks();
         controller.wire_flyout_callbacks();
         controller.refresh_window_tasks();
@@ -418,7 +433,7 @@ impl AppController {
         let weak_toggle = Rc::downgrade(self);
         self.dock_window.on_toggle_launcher(move || {
             if let Some(ctrl) = weak_toggle.upgrade() {
-                ctrl.toggle_launcher();
+                ctrl.toggle_start();
             }
         });
     }
@@ -505,6 +520,13 @@ impl AppController {
             }
         });
 
+        let weak = Rc::downgrade(self);
+        self.launcher_window.on_reveal_changed(move |progress| {
+            if let Some(ctrl) = weak.upgrade() {
+                ctrl.reveal_launcher(progress);
+            }
+        });
+
         let weak_row = Rc::downgrade(self);
         self.launcher_window.on_row_activated(move |idx| {
             let Some(ctrl) = weak_row.upgrade() else {
@@ -525,7 +547,7 @@ impl AppController {
     }
 
     fn toggle_launcher(self: &Rc<Self>) {
-        if self.launcher_visible.get() {
+        if self.launcher_visible.get() && !self.start_is_open() {
             self.hide_launcher();
         } else {
             self.show_launcher();
@@ -533,25 +555,41 @@ impl AppController {
     }
 
     fn show_launcher(self: &Rc<Self>) {
+        self.open_launcher(false);
+    }
+
+    /// Opens the small search window, or Start on the whole screen.
+    fn open_launcher(self: &Rc<Self>, full_screen: bool) {
         self.close_flyout();
+        self.finish_hiding_launcher();
         self.refresh_index_if_stale();
         if let Some(window) = ActiveWindow::current() {
             self.previous_window.set(Some(window));
         }
-        self.launcher_visible.set(true);
+        let is_new = !self.launcher_visible.replace(true);
+        let metrics = primary_monitor_metrics();
+        if full_screen {
+            self.prepare_start(&metrics);
+        }
+        self.launcher_window.set_is_start(full_screen);
         self.refresh_launcher_view();
 
+        if is_new {
+            self.reveal_launcher(0.0);
+        }
         if self.launcher_window.show().is_err() {
             self.launcher_visible.set(false);
             return;
         }
-
-        let is_dark = self.domain.borrow().config.general.theme.is_dark();
+        if is_new {
+            // The first time, the window exists only now.
+            self.reveal_launcher(0.0);
+        }
+        self.style_launcher_window();
 
         if !self.launcher_styled.get() {
             self.launcher_styled.set(true);
-            attach_brand_window_icon(self.launcher_window.window(), is_dark);
-            self.style_launcher_window();
+            attach_brand_window_icon(self.launcher_window.window(), self.is_dark());
 
             self.launcher_window
                 .window()
@@ -575,9 +613,11 @@ impl AppController {
                 });
         }
 
-        let metrics = primary_monitor_metrics();
-        let bounds =
-            compute_launcher_bounds(&metrics, LAUNCHER_LOGICAL_WIDTH, LAUNCHER_LOGICAL_HEIGHT);
+        let bounds = if full_screen {
+            metrics.monitor_rect
+        } else {
+            compute_launcher_bounds(&metrics, LAUNCHER_LOGICAL_WIDTH, LAUNCHER_LOGICAL_HEIGHT)
+        };
         if let Some(hwnd) = extract_hwnd(self.launcher_window.window()) {
             focus_launcher_window(hwnd, bounds);
         }
@@ -585,13 +625,37 @@ impl AppController {
             w.focus_window();
         });
         self.launcher_window.invoke_focus_search();
+        self.launcher_window.set_shown(true);
+        // Hidden and shown again at once, or without animations, there is no step to wait for.
+        self.reveal_launcher(self.launcher_window.get_reveal());
     }
 
-    fn hide_launcher(&self) {
-        if !self.launcher_visible.get() {
+    fn reveal_launcher(self: &Rc<Self>, progress: f32) {
+        if let Some(hwnd) = extract_hwnd(self.launcher_window.window()) {
+            set_opacity(hwnd, progress);
+        }
+        if progress <= 0.0 && !self.launcher_visible.get() {
+            self.finish_hiding_launcher();
+        }
+    }
+
+    fn hide_launcher(self: &Rc<Self>) {
+        let is_start = self.start_is_open();
+        if !self.launcher_visible.replace(false) {
             return;
         }
-        self.launcher_visible.set(false);
+        self.launcher_is_leaving.set(true);
+        self.launcher_window.set_shown(false);
+        // What follows a search, such as pasting, needs the previous window at once.
+        if !is_start || self.launcher_window.get_reveal() <= 0.0 {
+            self.finish_hiding_launcher();
+        }
+    }
+
+    fn finish_hiding_launcher(self: &Rc<Self>) {
+        if !self.launcher_is_leaving.take() {
+            return;
+        }
         {
             let mut dom = self.domain.borrow_mut();
             dom.launcher_state.reset_on_hide();
@@ -599,6 +663,8 @@ impl AppController {
         self.launcher_window.set_query_text(SharedString::new());
         self.refresh_launcher_view();
         let _ = self.launcher_window.hide();
+        // As large as the screen, so it only takes memory while it is visible.
+        self.launcher_window.set_backdrop(slint::Image::default());
         self.install_pending_index();
     }
 
@@ -640,22 +706,16 @@ impl AppController {
                 self.hide_launcher();
             }
             LauncherEffect::ToggleTheme => {
-                let is_dark = {
-                    let mut dom = self.domain.borrow_mut();
-                    let next = dom.config.general.theme.toggled();
-                    dom.config.general.theme = next;
-                    let save_warn = save_config_at(&dom.config_path, &dom.config).err();
-                    dom.launcher_state.set_banner(save_warn);
-                    next.is_dark()
+                let next = if self.is_dark() {
+                    ThemeMode::Light
+                } else {
+                    ThemeMode::Dark
                 };
-                self.apply_theme(is_dark);
-                self.show_brand_images();
-                sync_brand_icons(
-                    &self.dock_window,
-                    &self.domain.borrow().config.dock,
-                    is_dark,
-                    self.scale.get(),
-                );
+                let result = self.update_settings(|config| config.general.theme = next);
+                self.domain
+                    .borrow_mut()
+                    .launcher_state
+                    .set_banner(result.err());
                 self.refresh_launcher_view();
             }
             LauncherEffect::ClearQuery => {
@@ -701,7 +761,35 @@ impl AppController {
         }
     }
 
-    fn apply_theme(&self, dark: bool) {
+    fn is_dark(&self) -> bool {
+        let theme = self.domain.borrow().config.general.theme;
+        theme.is_dark(windows_is_dark())
+    }
+
+    /// After the theme, the accent, or animations changed, here or in Windows settings.
+    fn refresh_appearance(&self) {
+        self.apply_theme();
+        self.show_brand_images();
+        sync_brand_icons(
+            &self.dock_window,
+            &self.domain.borrow().config.dock,
+            self.is_dark(),
+            self.scale.get(),
+        );
+    }
+
+    fn apply_theme(&self) {
+        let dark = self.is_dark();
+        let (accent, motion) = {
+            let general = &self.domain.borrow().config.general;
+            let accent = Accent::ALL
+                .iter()
+                .position(|accent| *accent == general.accent);
+            (
+                accent.unwrap_or(0) as i32,
+                general.animations && windows_animates(),
+            )
+        };
         let themes = [
             self.dock_window.global::<ThemeTokens>(),
             self.top_bar_window.global::<ThemeTokens>(),
@@ -712,6 +800,8 @@ impl AppController {
         ];
         for theme in themes {
             theme.set_dark_mode(dark);
+            theme.set_accent_index(accent);
+            theme.set_motion(motion);
             // Windows 10 only has the older fonts.
             if !has_fluent_fonts() {
                 theme.set_icon_font("Segoe MDL2 Assets".into());
@@ -734,7 +824,7 @@ impl AppController {
 
     /// Draws Quayra's mark for the current theme and scale in the sizes the windows use.
     fn show_brand_images(&self) {
-        let dark = self.domain.borrow().config.general.theme.is_dark();
+        let dark = self.is_dark();
         let image = |logical| brand_image(dark, logical, self.scale.get());
         // The scale may have changed, and with it the size of every icon in the bar.
         self.bar_icons.borrow_mut().clear();
@@ -750,15 +840,13 @@ impl AppController {
         if !enabled {
             *hook = None;
         } else if hook.is_none() {
-            *hook = WindowsKeyHook::start(|| on_ui_thread(|ctrl| ctrl.toggle_launcher()));
+            *hook = WindowsKeyHook::start(|| on_ui_thread(|ctrl| ctrl.toggle_start()));
         }
     }
 
     fn reload_configuration(self: &Rc<Self>) {
         let config_path = self.domain.borrow().config_path.clone();
         let outcome = load_or_init_config_at(&config_path);
-        let new_theme = outcome.config.general.theme;
-
         {
             let mut dom = self.domain.borrow_mut();
             dom.config = outcome.config;
@@ -768,8 +856,9 @@ impl AppController {
         self.apply_launcher_config();
         self.rescan_index();
 
-        let is_dark = new_theme.is_dark();
-        self.apply_theme(is_dark);
+        self.apply_theme();
+        self.read_wallpaper();
+        self.load_start_icons();
         self.sync_settings_view();
         self.rebuild_dock();
         self.show_brand_images();
@@ -781,6 +870,7 @@ impl AppController {
         self.sync_windows_taskbar();
         self.update_dock_visibility();
         self.update_top_bar_visibility();
+        self.refresh_top_bar_clock();
         self.watch_foreground();
 
         if let Some(hk_err) = self.rebind_hotkeys() {

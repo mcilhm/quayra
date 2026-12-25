@@ -18,7 +18,7 @@ use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
 use super::shortcuts::ComGuard;
 use crate::os::traits::RgbaIcon;
 
-fn factory() -> Result<IWICImagingFactory> {
+pub(super) fn factory() -> Result<IWICImagingFactory> {
     unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }
 }
 
@@ -78,7 +78,7 @@ fn decode(png: &[u8], factory: &IWICImagingFactory) -> Result<IWICBitmapSource> 
     }
 }
 
-fn pixels(source: &IWICBitmapSource, rgba: bool) -> Result<(Vec<u8>, u32, u32)> {
+pub(super) fn pixels(source: &IWICBitmapSource, rgba: bool) -> Result<(Vec<u8>, u32, u32)> {
     let format = if rgba {
         &GUID_WICPixelFormat32bppRGBA
     } else {

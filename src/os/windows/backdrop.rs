@@ -3,7 +3,7 @@
 
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Dwm::DWMWCP_DONOTROUND;
+use windows::Win32::Graphics::Dwm::{DWMWCP_DONOTROUND, DWMWCP_ROUND};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, SetWindowPos, ShowWindow,
@@ -12,16 +12,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::monitor::PhysicalRect;
-use super::window_style::{apply_panel_window_style, set_corners};
+use super::window_style::{apply_dock_window_style, apply_material, set_corners, Material};
 
 pub struct Backdrop {
     hwnd: HWND,
-    is_rounded: bool,
 }
 
 impl Backdrop {
-    /// `None` where Windows cannot blur, so the strip has to be opaque.
-    pub fn new(dark: bool, is_rounded: bool) -> Option<Self> {
+    pub fn new() -> Option<Self> {
         let module = unsafe { GetModuleHandleW(None) }.ok()?;
         let class = w!("QuayraBackdrop");
         let hwnd = unsafe {
@@ -47,16 +45,19 @@ impl Backdrop {
             )
         }
         .ok()?;
-        let backdrop = Self { hwnd, is_rounded };
-        backdrop.set_dark(dark).then_some(backdrop)
+        apply_dock_window_style(hwnd);
+        Some(Self { hwnd })
     }
 
-    pub fn set_dark(&self, dark: bool) -> bool {
-        let is_blurred = apply_panel_window_style(self.hwnd, dark, false);
-        if !self.is_rounded {
-            set_corners(self.hwnd, DWMWCP_DONOTROUND);
-        }
-        is_blurred
+    /// Returns `false` where Windows cannot blur, so the strip has to be opaque.
+    pub fn style(&self, dark: bool, material: Material, is_rounded: bool) -> bool {
+        let corners = if is_rounded {
+            DWMWCP_ROUND
+        } else {
+            DWMWCP_DONOTROUND
+        };
+        set_corners(self.hwnd, corners);
+        apply_material(self.hwnd, dark, material)
     }
 
     /// Shows the plate directly behind `front`.

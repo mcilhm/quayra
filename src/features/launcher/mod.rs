@@ -162,6 +162,30 @@ impl LauncherState {
         self.on_query_changed("");
     }
 
+    /// Every app, sorted by name.
+    pub fn apps(&self) -> &[IndexedApp] {
+        self.engine.apps()
+    }
+
+    /// Nothing is typed and nothing has to be said, so Start can show its apps.
+    pub fn is_idle(&self) -> bool {
+        self.mode == LauncherMode::Everything && self.query.is_empty() && self.banner.is_none()
+    }
+
+    /// Opens an app from the list of all apps, as if it had been searched for.
+    pub fn launch_app(&mut self, index: usize, platform: &dyn PlatformServices) -> LauncherEffect {
+        let Some(app) = self.engine.apps().get(index).cloned() else {
+            return LauncherEffect::None;
+        };
+        let result = platform.launch_target(&app.launch_path, &app.args, &app.working_dir);
+        let effect = self.finish(result, LauncherEffect::HideWindow);
+        if effect != LauncherEffect::None {
+            self.engine.usage.record(&app.launch_path, unix_now());
+            self.usage_changed = true;
+        }
+        effect
+    }
+
     pub fn is_index_empty(&self) -> bool {
         self.engine.apps().is_empty()
     }
@@ -616,6 +640,26 @@ mod tests {
 
         // Second Esc hides window
         assert_eq!(state.on_escape(), LauncherEffect::HideWindow);
+    }
+
+    #[test]
+    fn start_shows_all_apps_until_something_is_typed_or_goes_wrong() {
+        let mut platform = MockPlatform::new();
+        let mut state = LauncherState::new(test_apps(), 8);
+        assert!(state.is_idle());
+        assert_eq!(state.launch_app(1, &platform), LauncherEffect::HideWindow);
+        assert_eq!(*platform.launched.borrow(), ["explorer.exe"]);
+        assert!(state.take_changed_usage().is_some());
+        assert_eq!(state.launch_app(9, &platform), LauncherEffect::None);
+
+        state.on_query_changed("note");
+        assert!(!state.is_idle());
+        state.on_query_changed("");
+        assert!(state.is_idle());
+
+        platform.fail_launch = true;
+        assert_eq!(state.launch_app(0, &platform), LauncherEffect::None);
+        assert!(!state.is_idle(), "the banner has to be seen");
     }
 
     #[test]

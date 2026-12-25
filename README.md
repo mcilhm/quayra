@@ -1,6 +1,6 @@
 # Quayra
 
-A Dock, a top bar, and a launcher for Windows 10 and 11 in one app. Quayra replaces the Windows
+A Dock, a top bar, Start, and a launcher for Windows 10 and 11 in one app. Quayra replaces the Windows
 taskbar. It is written in Rust with Slint and works offline, unless you turn on the weather or
 the agenda.
 
@@ -16,10 +16,44 @@ The script builds Quayra, installs it in `%LOCALAPPDATA%\Programs\Quayra`, and a
 shortcut. Run it with `-Uninstall` to remove Quayra.
 
 Close Muelle, Raycast, or PowerToys Run first. They use the same taskbar or the same `Alt+Space`
-shortcut. To start Quayra with Windows, turn on **Start with Windows** in Quayra settings.
+shortcut. To start Quayra with Windows, turn on **Start with Windows** on the first page of Quayra
+settings. The switch also shows when Task Manager has turned the startup entry off.
 
 If the build stops with `STATUS_STACK_BUFFER_OVERRUN`, the computer ran out of memory. Close a few
 large apps and run the script again.
+
+## Appearance
+
+Quayra settings has pages for the look of everything:
+
+| Page | Choices |
+| --- | --- |
+| Appearance | Light, dark, or like Windows; eight accent colors; animations on or off |
+| Wallpaper | 16 photos, changed by hand or by Windows every 30 minutes, hour, or day |
+| Dock | Floating, Glass, Solid, Capsule, Panel, or Icons only; three ways to mark running apps |
+| Top bar | Full width, Glass, Solid, Floating, or Islands; its height; the clock |
+
+The photos are under CC0, so anyone may use and share them.
+[assets/wallpapers/CREDITS.md](assets/wallpapers/CREDITS.md) names the photographers and sources. Put
+your own pictures into the same folder with **Open folder** on the Wallpaper page.
+
+Glass lets more of the background through. Its icons and main text stay readable over any window.
+
+## Start
+
+The Quayra button in the Dock opens Start: all apps on the whole screen, over a blurred copy of your
+wallpaper. The Windows key and a hot corner can open it too.
+
+| Action | Result |
+| --- | --- |
+| Type | Searches like the launcher |
+| Arrow keys, then `Enter` | Chooses and opens an app |
+| Mouse wheel, `Page Up`, `Page Down` | Turns the page |
+| Right-click an app | Pins it to the Dock or removes it |
+| `Esc`, or a click next to the apps | Closes Start |
+
+To open the small search window instead, turn off **Open Start on the whole screen** on the Start and
+search page.
 
 ## Top bar
 
@@ -31,7 +65,8 @@ large apps and run the script again.
 | Search, Task View | Opens the launcher or all windows |
 | Arrow | Tray icons of all apps, with click, double click, and right click |
 | Network, volume, battery | Wi-Fi, Bluetooth, volume, brightness, media, dark mode, CPU and memory load, battery of Bluetooth devices |
-| Weather, bell, or clock | Calendar, prayer times, agenda, and notifications |
+| Weather or clock | Calendar, prayer times, and agenda |
+| Bell | Notifications, grouped by app. Older ones are folded away under the newest |
 
 A microphone or camera icon appears while an app uses one. The keyboard language appears if you
 have more than one. Choose the place of each item in Quayra settings, on the Top bar page.
@@ -47,8 +82,8 @@ Their icons appear after you restart those apps, or if Quayra starts before them
 
 ## Windows Start
 
-In Quayra settings you can hide the Start button (Dock page) and let the Windows key open Quayra
-(General page). Shortcuts such as Win+E still work.
+In Quayra settings you can hide the Windows Start button (Dock page) and let the Windows key open
+Quayra (Start and search page). Shortcuts such as Win+E still work.
 
 ## Dock
 
@@ -67,6 +102,8 @@ them on the General page. Hot corners pause while an app fills the screen.
 
 ## Launcher
 
+To change the first two shortcuts, click them on the Start and search page and press the new keys.
+
 | Key | Function |
 | --- | --- |
 | `Alt+Space` | Open or close the launcher |
@@ -78,7 +115,8 @@ them on the General page. Hot corners pause while an app fills the screen.
 
 Everything in the panels and in Quayra settings also works with the keyboard: `Tab` moves, `Enter` or
 `Space` presses, the arrow keys change sliders and choices, and `Esc` closes a panel. Open the panels
-with the commands `quick controls`, `notifications`, `tray icons`, `shelf`, and `system menu`.
+with the commands `quick controls`, `notifications`, `calendar`, `tray icons`, `shelf`, and
+`system menu`.
 
 Type the name of an app or file, a calculation such as `125 * 48`, or a command such as `lock`,
 `left half`, or `clipboard history`. Apps you use often move up.

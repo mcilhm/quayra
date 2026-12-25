@@ -1,12 +1,13 @@
 //! Placement and visibility of the Dock, the top bar, and the Windows taskbar behind them.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
 use slint::winit_030::{winit, EventResult, WinitWindowAccessor};
 use slint::{ComponentHandle, Timer, TimerMode};
 
-use crate::features::config::schema::CornerAction;
+use crate::features::config::schema::{BarStyle, CornerAction, DockStyle};
 use crate::features::dock::DockModel;
 use crate::os::traits::{PlatformServices, PowerAction};
 use crate::os::windows::backdrop::Backdrop;
@@ -21,8 +22,8 @@ use crate::os::windows::taskbar_host::{self, EdgeReservation, ScreenEdge};
 use crate::os::windows::tray_host::TrayHost;
 use crate::os::windows::window_ops::{open_task_view, show_desktop, take_screenshot};
 use crate::os::windows::window_style::{
-    apply_dock_window_style, apply_panel_window_style, attach_brand_window_icon,
-    set_window_hit_region,
+    apply_dock_window_style, apply_full_screen_style, apply_panel_window_style,
+    attach_brand_window_icon, set_window_hit_region, Material,
 };
 use crate::os::windows::window_tasks::{clock_until_next_minute, foreground_covers};
 use crate::ui_bridge::dock_vm::{
@@ -31,13 +32,12 @@ use crate::ui_bridge::dock_vm::{
 };
 use crate::ui_bridge::status_vm::{battery_label, status_icons};
 
-use crate::{BarItemKind, ThemeTokens};
+use crate::{BarItemKind, BarShape, ThemeTokens};
 
 use super::{on_ui_thread, position_passive_window, AppController};
 
-const TOP_BAR_HEIGHT: u32 = 32;
-/// Long enough for the animations in `dock_window.slint` and `top_bar_window.slint`.
-const SLIDE_ANIMATION: Duration = Duration::from_millis(170);
+/// Long enough for `slide` in `tokens.slint`.
+const SLIDE_ANIMATION: Duration = Duration::from_millis(190);
 /// How long the Dock and the top bar stay after the pointer has left.
 const LEAVE_DELAY: Duration = Duration::from_millis(450);
 /// Browser tabs and window buttons are at the top edge too, so passing it is not enough.
@@ -45,6 +45,29 @@ const TOP_EDGE_REST: Duration = Duration::from_millis(150);
 /// Bars change places with the Windows taskbar while they reserve their screen space, and
 /// icons that arrive meanwhile are lost.
 const TRAY_REQUEST_DELAY: Duration = Duration::from_millis(1_500);
+
+/// Creates, changes, or removes the blurred plate behind a panel. Returns whether there is one.
+fn style_backdrop(
+    slot: &RefCell<Option<Backdrop>>,
+    dark: bool,
+    look: Option<(Material, bool)>,
+) -> bool {
+    let mut slot = slot.borrow_mut();
+    let Some((material, is_rounded)) = look else {
+        *slot = None;
+        return false;
+    };
+    if slot.is_none() {
+        *slot = Backdrop::new();
+    }
+    let is_blurred = slot
+        .as_ref()
+        .is_some_and(|plate| plate.style(dark, material, is_rounded));
+    if !is_blurred {
+        *slot = None;
+    }
+    is_blurred
+}
 
 impl AppController {
     pub(super) fn realize_and_position_dock(
@@ -57,7 +80,7 @@ impl AppController {
             if let Some(ctrl) = weak.upgrade() {
                 let window = ctrl.dock_window.window();
                 if window.winit_window().await.is_ok() {
-                    let is_dark = ctrl.domain.borrow().config.general.theme.is_dark();
+                    let is_dark = ctrl.is_dark();
                     attach_brand_window_icon(window, is_dark);
                     if let Some(hwnd) = extract_hwnd(window) {
                         apply_dock_window_style(hwnd);
@@ -74,6 +97,7 @@ impl AppController {
 
     /// Reapplies pins and sizes from the config to the Dock window.
     pub(super) fn rebuild_dock(&self) {
+        let dark = self.is_dark();
         {
             let mut dom = self.domain.borrow_mut();
             let dom = &mut *dom;
@@ -83,7 +107,7 @@ impl AppController {
                 &self.dock_window,
                 &dom.dock_model,
                 &dom.config.dock,
-                dom.config.general.theme.is_dark(),
+                dark,
                 self.scale.get(),
                 &mut dom.platform,
             );
@@ -133,50 +157,58 @@ impl AppController {
 
     /// Blurs and rounds the panels that exist by now. Repeated after a change of theme.
     pub(super) fn style_panels(&self) {
-        let dark = self.domain.borrow().config.general.theme.is_dark();
+        let dark = self.is_dark();
         if let Some(hwnd) = extract_hwnd(self.top_bar_window.window()) {
             apply_dock_window_style(hwnd);
         }
-        let mut backdrop = self.top_bar_backdrop.borrow_mut();
-        match backdrop.as_ref() {
-            Some(plate) => {
-                plate.set_dark(dark);
-            }
-            None => *backdrop = Backdrop::new(dark, false),
-        }
+        let (bar, dock) = {
+            let config = &self.domain.borrow().config;
+            (config.top_bar.style, config.dock.style)
+        };
+        let bar_look = match bar {
+            BarStyle::Full => Some((Material::Frosted, false)),
+            BarStyle::Glass => Some((Material::Glass, false)),
+            BarStyle::Floating => Some((Material::Frosted, true)),
+            BarStyle::Solid | BarStyle::Islands => None,
+        };
+        let is_blurred = style_backdrop(&self.top_bar_backdrop, dark, bar_look);
         self.top_bar_window
             .global::<ThemeTokens>()
-            .set_acrylic(backdrop.is_some());
-        drop(backdrop);
+            .set_acrylic(is_blurred);
         self.place_top_bar_backdrop();
         self.style_flyout_window();
         self.style_preview_window();
         self.style_launcher_window();
-        let mut backdrop = self.dock_backdrop.borrow_mut();
-        match backdrop.as_ref() {
-            Some(plate) => {
-                plate.set_dark(dark);
-            }
-            None => *backdrop = Backdrop::new(dark, true),
-        }
+        let dock_look = match dock {
+            DockStyle::Floating => Some((Material::Frosted, true)),
+            DockStyle::Glass => Some((Material::Glass, true)),
+            DockStyle::Panel => Some((Material::Frosted, false)),
+            DockStyle::Solid | DockStyle::Capsule | DockStyle::Clear => None,
+        };
+        let is_blurred = style_backdrop(&self.dock_backdrop, dark, dock_look);
         self.dock_window
             .global::<ThemeTokens>()
-            .set_acrylic(backdrop.is_some());
-        drop(backdrop);
+            .set_acrylic(is_blurred);
         self.place_dock_backdrop();
     }
 
     pub(super) fn style_launcher_window(&self) {
-        let dark = self.domain.borrow().config.general.theme.is_dark();
+        let dark = self.is_dark();
         if let Some(hwnd) = extract_hwnd(self.launcher_window.window()) {
+            let is_blurred = if self.launcher_window.get_is_start() {
+                apply_full_screen_style(hwnd);
+                false
+            } else {
+                apply_panel_window_style(hwnd, dark, true)
+            };
             self.launcher_window
                 .global::<ThemeTokens>()
-                .set_acrylic(apply_panel_window_style(hwnd, dark, true));
+                .set_acrylic(is_blurred);
         }
     }
 
     pub(super) fn style_flyout_window(&self) {
-        let dark = self.domain.borrow().config.general.theme.is_dark();
+        let dark = self.is_dark();
         if let Some(hwnd) = extract_hwnd(self.flyout_window.window()) {
             self.flyout_window
                 .global::<ThemeTokens>()
@@ -185,7 +217,7 @@ impl AppController {
     }
 
     pub(super) fn style_preview_window(&self) {
-        let dark = self.domain.borrow().config.general.theme.is_dark();
+        let dark = self.is_dark();
         if let Some(hwnd) = extract_hwnd(self.preview_window.window()) {
             self.preview_window
                 .global::<ThemeTokens>()
@@ -202,23 +234,30 @@ impl AppController {
             return;
         };
         let [x, y, width, height] = self.dock_strip.get();
-        let is_hidden =
-            self.fullscreen_active.get() && self.domain.borrow().config.dock.hide_on_fullscreen;
+        let (is_hidden, is_panel) = {
+            let dock = &self.domain.borrow().config.dock;
+            (
+                self.fullscreen_active.get() && dock.hide_on_fullscreen,
+                dock.style == DockStyle::Panel,
+            )
+        };
         if is_hidden || width <= 0.0 {
             plate.hide();
             return;
         }
         let bounds = self.dock_bounds.get();
         let px = |logical: f32| (f64::from(logical) * self.scale.get()).round() as i32;
-        plate.place(
-            dock,
-            PhysicalRect {
-                x: bounds.x + px(x),
-                y: bounds.y + px(y),
-                width: px(width),
-                height: px(height),
-            },
-        );
+        let mut area = PhysicalRect {
+            x: bounds.x + px(x),
+            y: bounds.y + px(y),
+            width: px(width),
+            height: px(height),
+        };
+        if is_panel {
+            let screen = primary_monitor_metrics().monitor_rect;
+            (area.x, area.width) = (screen.x, screen.width);
+        }
+        plate.place(dock, area);
     }
 
     /// Shows the hidden taskbar for as long as it is used, e.g. to reach a tray icon.
@@ -243,7 +282,8 @@ impl AppController {
             let mut reservation = self.dock_reservation.borrow_mut();
             let area = match hwnd {
                 Some(hwnd) if replace && !dock.auto_hide => {
-                    let strip = dock_strip_height(dock) + 4;
+                    let gap = if dock.style == DockStyle::Panel { 0 } else { 4 };
+                    let strip = dock_strip_height(dock) + gap;
                     let granted = reservation
                         .get_or_insert_with(|| EdgeReservation::new(hwnd, ScreenEdge::Bottom))
                         .reserve(monitor, (f64::from(strip) * scale).round() as i32);
@@ -449,25 +489,44 @@ impl AppController {
             return;
         };
         let bounds = self.top_bar_bounds.get();
-        let slide = f64::from(self.top_bar_slide.get()) * self.scale.get();
-        let height = bounds.height - slide.round() as i32;
+        let gap = self.domain.borrow().config.top_bar.style.gap();
+        let gap = (f64::from(gap) * self.scale.get()).round() as i32;
+        let slide = (f64::from(self.top_bar_slide.get()) * self.scale.get()).round() as i32;
+        // It leaves through the edge of the screen, not onto a monitor above.
+        let y = (bounds.y + gap - slide).max(bounds.y);
+        let height = bounds.y + bounds.height - slide - y;
         if height > 0 && self.top_bar_visible.get() {
-            plate.place(bar, PhysicalRect { height, ..bounds });
+            let area = PhysicalRect {
+                x: bounds.x + gap,
+                y,
+                width: bounds.width - 2 * gap,
+                height,
+            };
+            plate.place(bar, area);
         } else {
             plate.hide();
         }
     }
 
     fn reposition_top_bar(&self) {
-        let (auto_hide, margin) = {
+        let (auto_hide, margin, height, style) = {
             let bar = &self.domain.borrow().config.top_bar;
-            (bar.auto_hide, bar.margin_top_px)
+            (bar.auto_hide, bar.margin_top_px, bar.height(), bar.style)
         };
         let margin = if auto_hide { 0 } else { margin };
+        let gap = style.gap();
+        self.top_bar_window.set_bar_height(height as f32);
+        self.top_bar_window.set_gap(gap as f32);
+        self.top_bar_window.set_shape(match style {
+            BarStyle::Full | BarStyle::Glass | BarStyle::Solid => BarShape::Band,
+            BarStyle::Floating => BarShape::Floating,
+            BarStyle::Islands => BarShape::Islands,
+        });
         let metrics = primary_monitor_metrics();
         let scale = metrics.scale_factor;
         let px = |logical: u32| (f64::from(logical) * scale).round() as i32;
-        let thickness = px(margin + TOP_BAR_HEIGHT);
+        // Windows below a floating bar keep a little distance too.
+        let thickness = px(margin + gap + height + gap / 2);
         let strip = match extract_hwnd(self.top_bar_window.window()) {
             Some(hwnd) if !auto_hide => self
                 .top_bar_reservation
@@ -486,7 +545,7 @@ impl AppController {
             .set_panel_width((f64::from(strip.width) / scale) as f32);
         let bounds = PhysicalRect {
             y: strip.y + px(margin),
-            height: px(TOP_BAR_HEIGHT),
+            height: px(gap + height),
             ..strip
         };
         self.top_bar_bounds.set(bounds);
@@ -540,8 +599,12 @@ impl AppController {
         }
     }
 
-    fn refresh_top_bar_clock(self: &Rc<Self>) {
-        let (time, until_next_minute) = clock_until_next_minute();
+    pub(super) fn refresh_top_bar_clock(self: &Rc<Self>) {
+        let (is_24h, with_date) = {
+            let bar = &self.domain.borrow().config.top_bar;
+            (bar.clock_24h, bar.clock_date)
+        };
+        let (time, until_next_minute) = clock_until_next_minute(is_24h, with_date);
         self.top_bar_window.set_clock(time.into());
         if let Some(monitor) = self.status_monitor.borrow_mut().as_mut() {
             monitor.refresh_audio_device();
@@ -624,7 +687,7 @@ impl AppController {
     fn corner_reached(self: &Rc<Self>, corner: Corner) {
         match self.corner_action(corner) {
             CornerAction::None => {}
-            CornerAction::Launcher => self.toggle_launcher(),
+            CornerAction::Launcher => self.toggle_start(),
             CornerAction::TaskView => open_task_view(),
             CornerAction::ShowDesktop => show_desktop(),
             CornerAction::Notifications => self.open_page_of(BarItemKind::Notifications),
@@ -653,7 +716,11 @@ impl AppController {
     fn handle_shell_event(self: &Rc<Self>, event: ShellEvent) {
         match event {
             ShellEvent::FullscreenChanged(is_full) => {
-                self.fullscreen_active.set(is_full);
+                // Start fills the screen as well, but nothing has to step aside for it.
+                let is_full = is_full && !self.start_is_open();
+                if self.fullscreen_active.replace(is_full) == is_full {
+                    return;
+                }
                 self.sync_corners();
                 self.update_dock_visibility();
                 self.update_top_bar_visibility();
@@ -675,6 +742,8 @@ impl AppController {
                     self.drawn_revision.set(None);
                     self.show_brand_images();
                     self.rebuild_dock();
+                    self.forget_start_icons();
+                    self.load_start_icons();
                 }
                 self.reposition_dock();
                 if self.top_bar_visible.get() {
@@ -735,6 +804,11 @@ impl AppController {
             }
             ShellEvent::CornerReached(corner) => self.corner_reached(corner),
             ShellEvent::LanguageChanged => self.refresh_language(),
+            ShellEvent::AppearanceChanged => {
+                self.refresh_appearance();
+                self.sync_settings_view();
+            }
+            ShellEvent::WallpaperChanged => self.read_wallpaper(),
         }
     }
 

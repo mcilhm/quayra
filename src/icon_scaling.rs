@@ -36,6 +36,14 @@ fn weights(source: usize, target: usize) -> Vec<(usize, Vec<f32>)> {
         .collect()
 }
 
+#[inline]
+fn add(sum: &mut [f32; 4], pixel: &[f32; 4], weight: f32) {
+    sum[0] += pixel[0] * weight;
+    sum[1] += pixel[1] * weight;
+    sum[2] += pixel[2] * weight;
+    sum[3] += pixel[3] * weight;
+}
+
 impl RgbaIcon {
     /// A square copy with `size` pixels per side.
     pub fn resized(&self, size: u32) -> RgbaIcon {
@@ -57,31 +65,28 @@ impl RgbaIcon {
                 ]
             })
             .collect();
-        let blend = |pixels: &mut dyn Iterator<Item = [f32; 4]>, row: &[f32]| {
-            let mut sum = [0.0; 4];
-            for (pixel, weight) in pixels.zip(row) {
-                for (total, channel) in sum.iter_mut().zip(pixel) {
-                    *total += channel * weight;
-                }
-            }
-            sum
-        };
 
         let columns = weights(width, target);
         let mut narrowed = Vec::with_capacity(target * height);
         for line in premultiplied.chunks_exact(width) {
             for (first, row) in &columns {
-                narrowed.push(blend(&mut line[*first..].iter().copied(), row));
+                let mut sum = [0.0; 4];
+                for (pixel, weight) in line[*first..].iter().zip(row) {
+                    add(&mut sum, pixel, *weight);
+                }
+                narrowed.push(sum);
             }
         }
         let mut data = Vec::with_capacity(target * target * 4);
         for (first, row) in &weights(height, target) {
-            for x in 0..target {
-                let column = &mut narrowed[first * target + x..]
-                    .iter()
-                    .step_by(target)
-                    .copied();
-                let [r, g, b, a] = blend(column, row);
+            // Whole lines at a time, in the order they lie in memory.
+            let mut line = vec![[0.0; 4]; target];
+            for (source, weight) in narrowed[first * target..].chunks_exact(target).zip(row) {
+                for (sum, pixel) in line.iter_mut().zip(source) {
+                    add(sum, pixel, *weight);
+                }
+            }
+            for [r, g, b, a] in line {
                 let alpha = a.clamp(0.0, 255.0);
                 let restore = if alpha > 0.0 { 255.0 / alpha } else { 0.0 };
                 for channel in [r * restore, g * restore, b * restore, alpha] {

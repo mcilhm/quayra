@@ -5,10 +5,16 @@ export component SearchInput inherits Rectangle {
     in-out property <string> query-text;
     in property <string> placeholder;
     in property <string> glyph;
+    in property <length> text-size: 18px;
+    // Left, right, and the page keys move through a grid instead of the empty text.
+    in property <bool> moves-in-grid;
 
     callback query-edited(string);
     callback move-up();
     callback move-down();
+    // Columns and rows.
+    callback move-in-grid(int, int);
+    callback page-turned(int);
     callback submit-pressed();
     callback alternative-pressed();
     callback delete-pressed();
@@ -18,13 +24,11 @@ export component SearchInput inherits Rectangle {
         input.focus();
     }
 
-    height: 60px;
-
     Glyph {
         x: 20px;
         width: 20px;
         text: root.glyph;
-        font-size: 18px;
+        font-size: root.text-size;
         color: ThemeTokens.text-secondary;
     }
 
@@ -40,7 +44,7 @@ export component SearchInput inherits Rectangle {
             text: root.placeholder;
             font-family: ThemeTokens.display-font;
             color: ThemeTokens.text-secondary;
-            font-size: 18px;
+            font-size: root.text-size;
             vertical-alignment: center;
             overflow: elide;
         }
@@ -54,7 +58,7 @@ export component SearchInput inherits Rectangle {
             text <=> root.query-text;
             font-family: ThemeTokens.display-font;
             color: ThemeTokens.text-primary;
-            font-size: 18px;
+            font-size: root.text-size;
             vertical-alignment: center;
             selection-background-color: ThemeTokens.accent;
             selection-foreground-color: ThemeTokens.on-accent;
@@ -62,6 +66,14 @@ export component SearchInput inherits Rectangle {
             edited => { root.query-edited(self.text); }
 
             key-pressed(event) => {
+                if root.moves-in-grid {
+                    if event.text == Key.UpArrow { root.move-in-grid(0, -1); return EventResult.accept; }
+                    if event.text == Key.DownArrow { root.move-in-grid(0, 1); return EventResult.accept; }
+                    if event.text == Key.LeftArrow || event.text == Key.Backtab { root.move-in-grid(-1, 0); return EventResult.accept; }
+                    if event.text == Key.RightArrow || event.text == Key.Tab { root.move-in-grid(1, 0); return EventResult.accept; }
+                    if event.text == Key.PageUp { root.page-turned(-1); return EventResult.accept; }
+                    if event.text == Key.PageDown { root.page-turned(1); return EventResult.accept; }
+                }
                 if event.text == Key.UpArrow { root.move-up(); return EventResult.accept; }
                 if event.text == Key.DownArrow { root.move-down(); return EventResult.accept; }
                 if event.text == Key.Escape { root.escape-pressed(); return EventResult.accept; }

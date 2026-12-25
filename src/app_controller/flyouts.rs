@@ -1,6 +1,8 @@
-//! The panels that drop down from the top bar: system menu, tray, controls, notifications.
+//! The panels that drop down from the top bar: system menu, tray, controls, notifications,
+//! calendar.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::Path;
 use std::rc::Rc;
@@ -14,6 +16,7 @@ use crate::features::config::schema::BarItem;
 use crate::features::dock::take_from_folder;
 use crate::features::launcher::LauncherEffect;
 use crate::os::traits::{PlatformServices, PowerAction};
+use crate::os::windows::appearance::set_opacity;
 use crate::os::windows::bluetooth;
 use crate::os::windows::drag_drop::drag_file;
 use crate::os::windows::hwnd::extract_hwnd;
@@ -26,7 +29,9 @@ use crate::os::windows::quick_controls::{NowPlaying, QuickControls, QuickRequest
 use crate::os::windows::system_load::LoadMeter;
 use crate::os::windows::tray_host::{self, TrayClick};
 use crate::os::windows::window_ops::take_screenshot;
-use crate::os::windows::window_style::focus_launcher_window;
+use crate::os::windows::window_style::{
+    focus_launcher_window, move_window, set_window_bounds_topmost,
+};
 use crate::os::windows::window_tasks::today;
 use crate::ui_bridge::flyout_vm::{
     notification_items, quick_data, sensor_icons, speed_label, tray_items,
@@ -39,6 +44,8 @@ use crate::{
 use super::{on_ui_thread, AppController};
 
 const SCREEN_MARGIN: f64 = 8.0;
+/// How far a panel moves while it fades in, in logical pixels.
+const REVEAL_DISTANCE: f64 = 10.0;
 const CLICK_TIME: Duration = Duration::from_millis(500);
 const LOAD_INTERVAL: Duration = Duration::from_millis(1_500);
 
@@ -49,10 +56,18 @@ pub(super) struct FlyoutState {
     /// arrives. That click must not open it again.
     lost_focus: Cell<Option<(Source, Instant)>>,
     listening: Cell<bool>,
+    /// The window is there, perhaps still fading in or out.
+    on_screen: Cell<bool>,
+    /// From 0, invisible, to 1.
+    reveal: Cell<f32>,
+    /// Where the window belongs once it is completely visible.
+    place: Cell<PhysicalRect>,
     month_offset: Cell<i32>,
     notification_center: RefCell<Option<NotificationCenter>>,
     /// `None` when Windows does not allow reading them.
     notifications: RefCell<Option<Vec<AppNotification>>>,
+    /// Apps whose older notifications are shown too.
+    expanded_apps: RefCell<HashSet<String>>,
     /// Time of the newest notification the user has had a chance to see.
     seen_until: Cell<Option<i64>>,
     controls: RefCell<Option<QuickControls>>,
@@ -85,9 +100,8 @@ fn page_of(kind: BarItemKind) -> FlyoutPage {
         BarItemKind::System => FlyoutPage::System,
         BarItemKind::Tray => FlyoutPage::Tray,
         BarItemKind::Status => FlyoutPage::Controls,
-        BarItemKind::Notifications | BarItemKind::Clock | BarItemKind::Weather => {
-            FlyoutPage::Notifications
-        }
+        BarItemKind::Notifications => FlyoutPage::Notifications,
+        BarItemKind::Clock | BarItemKind::Weather => FlyoutPage::Calendar,
         BarItemKind::Shelf => FlyoutPage::Shelf,
         _ => FlyoutPage::None,
     }
@@ -159,15 +173,45 @@ impl AppController {
             }
         });
         let weak = Rc::downgrade(self);
-        window.on_notification_opened(move |index| {
+        window.on_notification_opened(move |id| {
             if let Some(ctrl) = weak.upgrade() {
-                ctrl.open_notification(index as usize);
+                ctrl.open_notification(id as u32);
             }
         });
         let weak = Rc::downgrade(self);
-        window.on_notification_dismissed(move |index| {
+        window.on_notification_dismissed(move |id| {
             if let Some(ctrl) = weak.upgrade() {
-                ctrl.dismiss_notification(index as usize);
+                ctrl.dismiss_notifications(|notification| notification.id == id as u32);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        window.on_notification_group_dismissed(move |app| {
+            if let Some(ctrl) = weak.upgrade() {
+                ctrl.dismiss_notifications(|notification| notification.app_name == app.as_str());
+            }
+        });
+        let weak = Rc::downgrade(self);
+        window.on_notification_group_toggled(move |app| {
+            if let Some(ctrl) = weak.upgrade() {
+                {
+                    let mut expanded = ctrl.flyouts.expanded_apps.borrow_mut();
+                    if !expanded.remove(app.as_str()) {
+                        expanded.insert(app.to_string());
+                    }
+                }
+                ctrl.show_notifications();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        window.on_panel_resized(move || {
+            if let Some(ctrl) = weak.upgrade() {
+                ctrl.layout_flyout();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        window.on_reveal_changed(move |progress| {
+            if let Some(ctrl) = weak.upgrade() {
+                ctrl.reveal_flyout(progress);
             }
         });
         let weak = Rc::downgrade(self);
@@ -211,7 +255,7 @@ impl AppController {
     pub(super) fn toggle_flyout(self: &Rc<Self>, kind: BarItemKind, center: f32) {
         let page = match kind {
             BarItemKind::Activity if self.activity_is_media.get() => FlyoutPage::Controls,
-            BarItemKind::Activity => FlyoutPage::Notifications,
+            BarItemKind::Activity => FlyoutPage::Calendar,
             _ => page_of(kind),
         };
         self.toggle_source(Open {
@@ -270,8 +314,47 @@ impl AppController {
         if self.flyouts.open.take().is_some() {
             self.flyouts.load_timer.stop();
             self.top_bar_window.set_has_open_item(false);
+            // It goes away once it has faded out.
+            self.flyout_window.set_shown(false);
+            if self.flyout_window.get_reveal() <= 0.0 {
+                self.finish_closing_flyout();
+            }
+        }
+    }
+
+    fn reveal_flyout(&self, progress: f32) {
+        self.flyouts.reveal.set(progress);
+        if progress <= 0.0 && self.flyouts.open.get().is_none() {
+            self.finish_closing_flyout();
+        } else {
+            self.place_flyout();
+        }
+    }
+
+    /// Fades and shifts the panel to where `reveal` says.
+    fn place_flyout(&self) {
+        let Some(hwnd) = extract_hwnd(self.flyout_window.window()) else {
+            return;
+        };
+        let place = self.flyouts.place.get();
+        let left = 1.0 - f64::from(self.flyouts.reveal.get());
+        let distance = (REVEAL_DISTANCE * self.scale.get() * left).round() as i32;
+        // Away from the edge it belongs to: down from the bar, up from the Dock.
+        let is_below_bar = place.y < primary_monitor_metrics().monitor_rect.height / 2;
+        let y = if is_below_bar {
+            place.y - distance
+        } else {
+            place.y + distance
+        };
+        move_window(hwnd, place.x, y);
+        set_opacity(hwnd, self.flyouts.reveal.get());
+    }
+
+    fn finish_closing_flyout(&self) {
+        if self.flyouts.on_screen.take() {
             let _ = self.flyout_window.hide();
             self.flyout_window.set_page(FlyoutPage::None);
+            self.flyouts.expanded_apps.borrow_mut().clear();
             // Images are only needed while they are on screen.
             self.flyout_window.set_tray_items(ModelRc::default());
             self.flyout_window.set_notifications(ModelRc::default());
@@ -301,21 +384,32 @@ impl AppController {
                 self.start_load_meter();
                 self.read_device_batteries();
             }
-            FlyoutPage::Notifications => {
+            FlyoutPage::Notifications => self.show_notifications(),
+            FlyoutPage::Calendar => {
                 self.flyouts.month_offset.set(0);
                 self.refresh_day_info();
                 self.show_calendar();
-                self.show_notifications();
             }
             _ => {}
         }
         self.flyout_window.set_page(open.page);
         if self.flyout_window.show().is_err() {
-            self.close_flyout();
+            self.flyouts.open.set(None);
+            self.top_bar_window.set_has_open_item(false);
             return;
         }
+        if !self.flyouts.on_screen.replace(true) {
+            self.flyouts.reveal.set(0.0);
+        }
+        self.flyouts.place.set(PhysicalRect::default());
         self.style_flyout();
         self.layout_flyout();
+        if let Some(hwnd) = extract_hwnd(self.flyout_window.window()) {
+            focus_launcher_window(hwnd, self.flyouts.place.get());
+        }
+        self.flyout_window.set_shown(true);
+        // Without animations there is no step to wait for.
+        self.reveal_flyout(self.flyout_window.get_reveal());
         self.flyout_window
             .window()
             .with_winit_window(|window| window.focus_window());
@@ -388,15 +482,17 @@ impl AppController {
                 self.dock_strip_rect().y - margin - height,
             ),
         };
-        focus_launcher_window(
-            hwnd,
-            PhysicalRect {
-                x: (window_left + px(f64::from(open.center)) - width / 2).clamp(left, right),
-                y,
-                width,
-                height,
-            },
-        );
+        let place = PhysicalRect {
+            x: (window_left + px(f64::from(open.center)) - width / 2).clamp(left, right),
+            y,
+            width,
+            height,
+        };
+        // Most changes of the content leave the size alone.
+        if self.flyouts.place.replace(place) != place {
+            set_window_bounds_topmost(hwnd, place, true);
+            self.place_flyout();
+        }
     }
 
     fn is_page_open(&self, page: FlyoutPage) -> bool {
@@ -579,7 +675,7 @@ impl AppController {
     }
 
     fn show_tray_icons(&self) {
-        let dark = self.domain.borrow().config.general.theme.is_dark();
+        let dark = self.is_dark();
         let rows = tray_items(&tray_host::icons(), dark, self.scale.get());
         let window = &self.flyout_window;
         window.set_tray_items(update_rows(window.get_tray_items(), rows));
@@ -675,6 +771,8 @@ impl AppController {
             QuickAction::DarkMode => self.handle_launcher_effect(LauncherEffect::ToggleTheme),
             QuickAction::Screenshot => {
                 self.close_flyout();
+                // Windows takes the picture at once, and the panel must not be in it.
+                self.finish_closing_flyout();
                 take_screenshot();
             }
             QuickAction::Mute => {
@@ -738,7 +836,7 @@ impl AppController {
         }
     }
 
-    fn open_from_flyout(self: &Rc<Self>, target: &str, args: &str) {
+    pub(super) fn open_from_flyout(self: &Rc<Self>, target: &str, args: &str) {
         self.close_flyout();
         let result = self
             .domain
@@ -791,7 +889,12 @@ impl AppController {
             let list = self.flyouts.notifications.borrow();
             self.flyout_window
                 .set_notifications_readable(list.is_some());
-            let rows = notification_items(list.as_deref().unwrap_or_default(), unix_now(), scale);
+            let rows = notification_items(
+                list.as_deref().unwrap_or_default(),
+                &self.flyouts.expanded_apps.borrow(),
+                unix_now(),
+                scale,
+            );
             let window = &self.flyout_window;
             window.set_notifications(update_rows(window.get_notifications(), rows));
         }
@@ -802,30 +905,33 @@ impl AppController {
         self.layout_flyout();
     }
 
-    fn take_notification(&self, index: usize) -> Option<AppNotification> {
-        let mut list = self.flyouts.notifications.borrow_mut();
-        let list = list.as_mut().filter(|list| index < list.len())?;
-        let notification = list.remove(index);
-        if let Some(center) = self.flyouts.notification_center.borrow().as_ref() {
-            center.dismiss(notification.id);
+    fn dismiss_notifications(&self, is_gone: impl Fn(&AppNotification) -> bool) {
+        if let Some(list) = self.flyouts.notifications.borrow_mut().as_mut() {
+            let center = self.flyouts.notification_center.borrow();
+            for notification in list.iter().filter(|notification| is_gone(notification)) {
+                if let Some(center) = center.as_ref() {
+                    center.dismiss(notification.id);
+                }
+            }
+            list.retain(|notification| !is_gone(notification));
         }
-        Some(notification)
-    }
-
-    fn dismiss_notification(&self, index: usize) {
-        if self.take_notification(index).is_some() {
-            self.show_notifications();
-        }
+        self.show_notifications();
     }
 
     /// Windows only lets the application itself follow a notification, so open the application.
-    fn open_notification(self: &Rc<Self>, index: usize) {
-        if let Some(notification) = self.take_notification(index) {
-            if notification.app_id.is_empty() {
-                self.close_flyout();
-            } else {
-                self.open_from_flyout(&packaged_target(&notification.app_id), "");
-            }
+    fn open_notification(self: &Rc<Self>, id: u32) {
+        let app_id = {
+            let list = self.flyouts.notifications.borrow();
+            let mut list = list.iter().flatten();
+            list.find(|notification| notification.id == id)
+                .map(|notification| notification.app_id.clone())
+        };
+        let Some(app_id) = app_id else { return };
+        self.dismiss_notifications(|notification| notification.id == id);
+        if app_id.is_empty() {
+            self.close_flyout();
+        } else {
+            self.open_from_flyout(&packaged_target(&app_id), "");
         }
     }
 }

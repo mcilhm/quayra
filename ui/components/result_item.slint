@@ -16,6 +16,7 @@ export component ResultItem inherits Rectangle {
     height: 48px;
     border-radius: ThemeTokens.radius-card;
     background: root.selected ? ThemeTokens.selected : area.has-hover ? ThemeTokens.hover : transparent;
+    animate background { duration: ThemeTokens.quick; }
 
     HorizontalLayout {
         padding-left: 12px;

@@ -36,6 +36,7 @@ export component PreviewWindow inherits Window {
                 height: 156px;
                 border-radius: ThemeTokens.radius-card;
                 background: card.has-hover ? ThemeTokens.hover : transparent;
+                animate background { duration: ThemeTokens.quick; }
 
                 card := TouchArea {
                     mouse-cursor: MouseCursor.pointer;

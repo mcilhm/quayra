@@ -86,10 +86,33 @@ export component IconButton inherits Rectangle {
     border-radius: ThemeTokens.radius-control;
     background: area.pressed ? ThemeTokens.pressed : area.has-hover ? ThemeTokens.hover : transparent;
     opacity: root.enabled ? 1 : 0.4;
+    animate background { duration: ThemeTokens.quick; }
 
     Glyph { text: root.glyph; font-size: root.glyph-size; }
     area := PressArea {
         enabled: root.enabled;
+        accessible-role: button;
+        accessible-label: root.label;
+        accessible-action-default => { root.clicked(); }
+        clicked => { root.clicked(); }
+    }
+}
+
+// A quiet button with a word on it.
+export component TextButton inherits Rectangle {
+    in property <string> text;
+    // What it does, where the word alone does not say enough.
+    in property <string> label: root.text;
+    callback clicked();
+
+    width: caption.preferred-width + 20px;
+    height: 28px;
+    border-radius: ThemeTokens.radius-control;
+    background: area.pressed ? ThemeTokens.pressed : area.has-hover ? ThemeTokens.hover : transparent;
+    animate background { duration: ThemeTokens.quick; }
+
+    caption := Label { text: root.text; font-size: 12px; }
+    area := PressArea {
         accessible-role: button;
         accessible-label: root.label;
         accessible-action-default => { root.clicked(); }
@@ -224,6 +247,7 @@ export component MenuRow inherits Rectangle {
     border-radius: ThemeTokens.radius-control;
     background: root.emphasized ? ThemeTokens.accent
         : area.pressed ? ThemeTokens.pressed : area.has-hover ? ThemeTokens.hover : transparent;
+    animate background { duration: ThemeTokens.quick; }
 
     HorizontalLayout {
         padding-left: 10px;

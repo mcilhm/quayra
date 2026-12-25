@@ -230,7 +230,9 @@ impl AppController {
                 std::thread::spawn(empty_recycle_bin);
             }
             DockAction::OpenSettings => self.show_settings(),
-            DockAction::HideStart => self.update_settings(|config| config.dock.show_start = false),
+            DockAction::HideStart => {
+                let _ = self.update_settings(|config| config.dock.show_start = false);
+            }
             DockAction::Quit => {
                 let _ = slint::quit_event_loop();
             }
@@ -285,7 +287,7 @@ impl AppController {
     fn toggle_pin(self: &Rc<Self>, index: usize) {
         let pinned = self.domain.borrow().config.dock.pins.get(index).cloned();
         if let Some(pin) = pinned {
-            self.update_settings(|config| config.dock.pins.retain(|other| *other != pin));
+            let _ = self.update_settings(|config| config.dock.pins.retain(|other| *other != pin));
         } else if let Some((name, target)) = self.running_app(index) {
             // Some installers put the version in the path, so keep the Start Menu entry as backup.
             let fallback_target = self
@@ -295,7 +297,7 @@ impl AppController {
                 .app_target(&name)
                 .filter(|other| *other != target)
                 .map(str::to_string);
-            self.update_settings(|config| {
+            let _ = self.update_settings(|config| {
                 config.dock.pins.push(PinConfig {
                     fallback_target,
                     ..PinConfig::new(&name, &target)
@@ -308,7 +310,7 @@ impl AppController {
     /// positions may mean something else by now.
     pub(super) fn edit_pins(self: &Rc<Self>, edit: impl FnOnce(&mut Vec<PinConfig>)) {
         let shown = self.domain.borrow().config.dock.pins.clone();
-        self.update_settings(|config| {
+        let _ = self.update_settings(|config| {
             if config.dock.pins == shown {
                 edit(&mut config.dock.pins);
             }

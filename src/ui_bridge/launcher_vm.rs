@@ -54,6 +54,7 @@ fn glyph(row: &LauncherRow) -> &'static str {
             BarItem::Status => "\u{e9e9}",
             BarItem::Shelf => "\u{e8b7}",
             BarItem::Tray => "\u{e71d}",
+            BarItem::Notifications => "\u{ea8f}",
             _ => "\u{e787}",
         },
         Some(SystemCommandId::QuitQuayra) => "\u{e711}",
@@ -152,6 +153,7 @@ pub fn sync_launcher_mode(launcher_win: &LauncherWindow, state: &LauncherState) 
             "Add more folders under [files] in config.toml",
         ),
     };
+    launcher_win.set_browses(state.is_idle());
     launcher_win.set_mode_name(name.into());
     launcher_win.set_glyph(glyph.into());
     launcher_win.set_placeholder(placeholder.into());

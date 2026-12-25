@@ -1,13 +1,14 @@
 //! Every control has to work without a mouse. Drives the real windows with key events, without
 //! showing them.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use quayra::ui_bridge::update_rows;
 use quayra::{
-    FlyoutPage, FlyoutWindow, NotificationData, QuickData, SettingsItemData, SettingsToggle,
-    SettingsToggleData, SettingsWindow, ShortcutData, TrayItemData,
+    FlyoutPage, FlyoutWindow, LauncherWindow, NotificationData, QuickData, SettingsItemData,
+    SettingsToggle, SettingsToggleData, SettingsWindow, ShortcutData, StartAppData, ThemeTokens,
+    TrayItemData, WallpaperData,
 };
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Key, Platform, PlatformError, WindowAdapter, WindowEvent};
@@ -54,6 +55,7 @@ fn every_control_is_reached_with_tab_and_used_with_keys() {
     let log = Rc::new(RefCell::new(Vec::new()));
     settings(&log);
     flyouts(&log);
+    start(&log);
 }
 
 fn settings(log: &Rc<RefCell<Vec<String>>>) {
@@ -64,11 +66,23 @@ fn settings(log: &Rc<RefCell<Vec<String>>>) {
     settings.on_page_opened(record!(log, "page {}", page));
     settings.on_toggled(record!(log, "{:?} {}", id, checked));
     settings.on_item_moved(record!(log, "item {} to {}", item, position));
-    settings.on_size_edited(record!(log, "size {} {}", which, value));
+    settings.on_size_edited(record!(log, "{:?} {}", which, value));
+    settings.on_chosen(record!(log, "{:?} {}", choice, index));
+    settings.on_wallpaper_chosen(record!(log, "wallpaper {}", index));
+    settings.on_shortcut_recorded(record!(
+        log,
+        "{} {} {} {} {} {}",
+        which,
+        key,
+        control,
+        alt,
+        shift,
+        windows
+    ));
     settings.on_edit_config(record!(log, "config"));
 
-    let pages: Vec<String> = (0..6).map(|page| format!("page {page}")).collect();
-    assert_eq!(walk(window, log, Key::Return, 6), pages);
+    let pages: Vec<String> = (0..8).map(|page| format!("page {page}")).collect();
+    assert_eq!(walk(window, log, Key::Return, 8), pages);
 
     let toggle = |id, checked| SettingsToggleData {
         id,
@@ -76,9 +90,24 @@ fn settings(log: &Rc<RefCell<Vec<String>>>) {
         ..Default::default()
     };
     // The navigation keeps the focus, so Tab goes on from its last entry.
+    settings.set_page(1);
+    let themes = walk(window, log, Key::Return, 4);
+    assert_eq!(themes, ["Theme 0", "Theme 1", "Theme 2", "Accent 0"]);
+    let start_over = |stops| {
+        // Back to the last entry of the navigation.
+        for _ in 0..stops {
+            press(window, Key::Backtab);
+        }
+    };
+    start_over(4);
+
+    settings.set_page(2);
+    settings.set_wallpapers(list(vec![WallpaperData::default(); 2]));
+    let pictures = walk(window, log, Key::Return, 2);
+    assert_eq!(pictures, ["wallpaper 0", "wallpaper 1"]);
+    start_over(2);
+
     settings.set_page(0);
-    let themes = walk(window, log, Key::Return, 2);
-    assert_eq!(themes, ["DarkMode false", "DarkMode true"]);
     settings.set_general_toggles(list(vec![
         toggle(SettingsToggle::WindowsKey, false),
         toggle(SettingsToggle::Autostart, true),
@@ -96,36 +125,52 @@ fn settings(log: &Rc<RefCell<Vec<String>>>) {
     press(window, Key::Space);
     assert_eq!(*log.borrow(), ["Autostart true"]);
 
-    settings.set_page(1);
+    settings.set_page(3);
     settings.set_icon_size(44);
     settings.set_magnified_size(60);
     settings.set_edge_margin(10);
-    let start_over = |stops| {
-        // Back to the last entry of the navigation.
-        for _ in 0..stops {
-            press(window, Key::Backtab);
-        }
-    };
-    start_over(1);
-    for _ in 0..6 {
+    // The control that had the focus is gone, so Tab starts again with the navigation.
+    for _ in 0..8 {
         press(window, Key::Tab);
     }
+    let styles: Vec<String> = (0..6).map(|style| format!("DockStyle {style}")).collect();
+    assert_eq!(walk(window, log, Key::Return, 6), styles);
     let sizes = walk(window, log, Key::RightArrow, 3);
-    assert_eq!(sizes, ["size 0 45", "size 1 61", "size 2 12"]);
+    assert_eq!(sizes, ["Icon 45", "MagnifiedIcon 61", "DockMargin 12"]);
 
-    settings.set_page(2);
+    settings.set_page(4);
     settings.set_items(list(vec![SettingsItemData {
         position: 1,
         ..Default::default()
     }]));
-    for _ in 0..6 {
+    for _ in 0..8 {
         press(window, Key::Tab);
     }
+    let styles: Vec<String> = (0..5).map(|style| format!("BarStyle {style}")).collect();
+    assert_eq!(walk(window, log, Key::Return, 5), styles);
+    settings.set_bar_height(32);
+    assert_eq!(walk(window, log, Key::RightArrow, 1), ["BarHeight 33"]);
     press(window, Key::Tab);
     log.borrow_mut().clear();
     press(window, Key::RightArrow);
     press(window, Key::LeftArrow);
     assert_eq!(*log.borrow(), ["item 0 to 2", "item 0 to 0"]);
+
+    // Enter starts recording, the next key ends it, and Esc keeps the old shortcut.
+    settings.set_page(5);
+    for _ in 0..9 {
+        press(window, Key::Tab);
+    }
+    log.borrow_mut().clear();
+    press(window, Key::Return);
+    window.dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Control.into(),
+    });
+    press(window, "k");
+    window.dispatch_event(WindowEvent::KeyReleased {
+        text: Key::Control.into(),
+    });
+    assert_eq!(*log.borrow(), ["0 k true false false false"]);
 }
 
 fn flyouts(log: &Rc<RefCell<Vec<String>>>) {
@@ -141,8 +186,10 @@ fn flyouts(log: &Rc<RefCell<Vec<String>>>) {
     flyout.on_tray_clicked(record!(log, "tray {} {} {}", index, right, double));
     flyout.on_month_moved(record!(log, "month {}", offset));
     flyout.on_notifications_cleared(record!(log, "clear"));
-    flyout.on_notification_opened(record!(log, "open {}", index));
-    flyout.on_notification_dismissed(record!(log, "dismiss {}", index));
+    flyout.on_notification_opened(record!(log, "open {}", id));
+    flyout.on_notification_dismissed(record!(log, "dismiss {}", id));
+    flyout.on_notification_group_toggled(record!(log, "toggle {}", app));
+    flyout.on_notification_group_dismissed(record!(log, "dismiss all of {}", app));
     flyout.on_shelf_cleared(record!(log, "clear shelf"));
     flyout.on_shelf_opened(record!(log, "file {}", index));
     flyout.on_shelf_removed(record!(log, "remove {}", index));
@@ -183,10 +230,42 @@ fn flyouts(log: &Rc<RefCell<Vec<String>>>) {
     ];
     assert_eq!(walk(window, log, Key::Space, 9), expected);
 
-    flyout.set_notifications(list(vec![NotificationData::default()]));
+    open(FlyoutPage::Calendar);
+    assert_eq!(walk(window, log, Key::Return, 2), ["month -1", "month 1"]);
+
+    flyout.set_notifications(list(vec![
+        NotificationData {
+            id: 7,
+            app: "Mail".into(),
+            starts_group: true,
+            folded: 2,
+            ..Default::default()
+        },
+        NotificationData {
+            id: 9,
+            app: "Chat".into(),
+            starts_group: true,
+            ..Default::default()
+        },
+    ]));
     open(FlyoutPage::Notifications);
-    let expected = ["month -1", "month 1", "clear", "open 0", "dismiss 0"];
-    assert_eq!(walk(window, log, Key::Return, 5), expected);
+    let expected = [
+        "clear",
+        "toggle Mail",
+        "dismiss all of Mail",
+        "open 7",
+        "dismiss 7",
+        "open 9",
+        "dismiss 9",
+    ];
+    let resized = Rc::new(Cell::new(false));
+    let noticed = resized.clone();
+    flyout.on_panel_resized(move || noticed.set(true));
+    let short = flyout.get_panel_height();
+    assert_eq!(walk(window, log, Key::Return, 7), expected);
+    // The rows have their height only now, and the window has to hear about it.
+    slint::platform::update_timers_and_animations();
+    assert!(flyout.get_panel_height() > short && resized.get());
 
     flyout.set_shelf(list(vec![ShortcutData::default()]));
     open(FlyoutPage::Shelf);
@@ -199,4 +278,83 @@ fn flyouts(log: &Rc<RefCell<Vec<String>>>) {
     log.borrow_mut().clear();
     press(window, Key::Menu);
     assert_eq!(*log.borrow(), ["tray 0 true false"]);
+}
+
+fn start(log: &Rc<RefCell<Vec<String>>>) {
+    let start = LauncherWindow::new().unwrap();
+    let window = start.window();
+    start.set_is_start(true);
+    start.set_browses(true);
+    start.set_screen_width(1280.0);
+    start.set_screen_height(720.0);
+    let app = |index| StartAppData {
+        name: slint::format!("App {index}"),
+        ..Default::default()
+    };
+    start.set_apps(list((0..100).map(app).collect()));
+    start.on_app_activated(record!(log, "app {}", index));
+    start.on_submit_pressed(record!(log, "result"));
+    start.on_query_edited(record!(log, "query {}", text));
+    start.on_escape_pressed(record!(log, "escape"));
+    start.show().unwrap();
+    start.invoke_focus_search();
+    log.borrow_mut().clear();
+
+    // Without a choice, Enter must not open an app the user cannot see.
+    press(window, Key::Return);
+    assert!(log.borrow().is_empty());
+    // 8 columns and 4 rows fit here, so a page has 32 apps.
+    for key in [
+        Key::RightArrow,
+        Key::RightArrow,
+        Key::DownArrow,
+        Key::PageDown,
+        Key::LeftArrow,
+    ] {
+        press(window, key);
+        press(window, Key::Return);
+    }
+    assert_eq!(
+        *log.borrow(),
+        ["app 0", "app 1", "app 9", "app 32", "app 31"]
+    );
+    log.borrow_mut().clear();
+
+    press(window, "n");
+    start.set_browses(false);
+    press(window, Key::Return);
+    press(window, Key::Escape);
+    assert_eq!(*log.borrow(), ["query n", "result", "escape"]);
+}
+
+#[test]
+fn a_panel_reports_every_step_of_fading_or_none_without_animations() {
+    // Slint has one platform for each thread, and tests run in threads of their own.
+    slint::platform::set_platform(Box::new(Offscreen)).unwrap();
+    let flyout = FlyoutWindow::new().unwrap();
+    flyout.show().unwrap();
+    let steps = Rc::new(RefCell::new(Vec::new()));
+    let log = steps.clone();
+    flyout.on_reveal_changed(move |step| log.borrow_mut().push(step));
+    let wait = || {
+        for _ in 0..30 {
+            slint::platform::update_timers_and_animations();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        std::mem::take(&mut *steps.borrow_mut())
+    };
+
+    flyout.set_shown(true);
+    assert_eq!(flyout.get_reveal(), 0.0);
+    let arriving = wait();
+    assert!(arriving.len() > 3 && arriving.is_sorted(), "{arriving:?}");
+    assert_eq!(arriving.last(), Some(&1.0));
+    flyout.set_shown(false);
+    assert_eq!(wait().last(), Some(&0.0));
+
+    flyout.global::<ThemeTokens>().set_motion(false);
+    flyout.set_shown(true);
+    assert_eq!(flyout.get_reveal(), 1.0);
+    flyout.set_shown(false);
+    assert_eq!(flyout.get_reveal(), 0.0);
 }

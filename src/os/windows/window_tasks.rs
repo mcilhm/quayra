@@ -28,7 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::monitor::PhysicalRect;
-use crate::features::calendar::Date;
+use crate::features::calendar::{bar_label, Date};
 
 /// Result of `GetTimeZoneInformation` during daylight saving time.
 const TIME_ZONE_ID_DAYLIGHT: u32 = 2;
@@ -287,15 +287,15 @@ pub fn idle_time() -> Duration {
     }
 }
 
-pub fn clock_until_next_minute() -> (String, Duration) {
+pub fn clock_until_next_minute(is_24h: bool, with_date: bool) -> (String, Duration) {
     let now = unsafe { GetLocalTime() };
     let elapsed_ms = u64::from(now.wSecond) * 1_000 + u64::from(now.wMilliseconds);
     (
-        format!(
-            "{}  {:02}:{:02}",
-            today().short_label(),
-            now.wHour,
-            now.wMinute
+        bar_label(
+            with_date.then(today),
+            now.wHour.into(),
+            now.wMinute.into(),
+            is_24h,
         ),
         Duration::from_millis(60_000 - elapsed_ms),
     )

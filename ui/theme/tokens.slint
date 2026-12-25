@@ -1,12 +1,31 @@
 // One neutral base, one accent. The accent marks what is active or chosen, nothing else.
+
+struct AccentColors { light: color, dark: color }
+
 export global ThemeTokens {
     in property <bool> dark-mode: false;
     // Set once Windows blurs the area behind a panel; without it panels are opaque.
     in property <bool> acrylic: false;
+    // Off if the user or Windows turned animations off.
+    in property <bool> motion: true;
+    // Index into `accents`, in the order of `Accent` in `schema.rs`.
+    in property <int> accent-index: 0;
     // Windows 10 has neither of these; Rust falls back to the older families there.
     in property <string> icon-font: "Segoe Fluent Icons";
     in property <string> text-font: "Segoe UI Variable Text";
     in property <string> display-font: "Segoe UI Variable Display";
+
+    // Each at least 4.5:1 against `on-accent` and against the surface of its theme.
+    out property <[AccentColors]> accents: [
+        { light: #C2441C, dark: #E8693F },
+        { light: #8F5E00, dark: #E0A83A },
+        { light: #2F7A35, dark: #6BC071 },
+        { light: #0B7474, dark: #3FBDB6 },
+        { light: #1F63C9, dark: #6EA4F5 },
+        { light: #6B4BC4, dark: #A78EF0 },
+        { light: #B8316A, dark: #F07BA6 },
+        { light: #4A4B50, dark: #C9C8C5 },
+    ];
 
     out property <color> surface: root.dark-mode ? #1C1D20 : #F6F5F3;
     // The page of a window with a sidebar, between the surface and the cards on it.
@@ -15,6 +34,8 @@ export global ThemeTokens {
     out property <color> wallpaper: root.dark-mode ? #3B3C42 : #D6D1C8;
     out property <color> surface-raised: root.dark-mode ? #28292D : #FFFFFF;
     out property <color> panel: root.acrylic ? transparent : root.surface;
+    // See-through without blur, for shapes Windows cannot blur. Readable over any wallpaper.
+    out property <color> veil: root.dark-mode ? #1C1D20E0 : #F6F5F3E0;
     // A card on top of a panel.
     out property <color> card: root.dark-mode ? #FFFFFF0D : #FFFFFF99;
     out property <color> card-hover: root.dark-mode ? #FFFFFF17 : #FFFFFFD9;
@@ -27,7 +48,7 @@ export global ThemeTokens {
     out property <color> text-primary: root.dark-mode ? #F4F3F1 : #1A1B1E;
     // At least 4.5:1 on every surface, also on a blurred panel over a white or black window.
     out property <color> text-secondary: root.dark-mode ? #C8C6C1 : #504E49;
-    out property <color> accent: root.dark-mode ? #E8693F : #C2441C;
+    out property <color> accent: root.dark-mode ? root.accents[root.accent-index].dark : root.accents[root.accent-index].light;
     // Data that is not the point of a chart, 3:1 on a card.
     out property <color> data-muted: root.dark-mode ? #7D7B77 : #8F8D87;
     out property <color> on-accent: root.dark-mode ? #1A1B1E : #FFFFFF;
@@ -38,5 +59,13 @@ export global ThemeTokens {
     out property <length> radius-panel: 8px;
     out property <length> radius-card: 6px;
     out property <length> radius-control: 4px;
-    out property <duration> quick: 120ms;
+
+    // Feedback under the pointer.
+    out property <duration> quick: root.motion ? 120ms : 0ms;
+    // The Dock and the top bar sliding in and out. `SLIDE_ANIMATION` in `panels.rs` waits for it.
+    out property <duration> slide: root.motion ? 180ms : 0ms;
+    // Panels and pages. Leaving is faster than arriving.
+    out property <duration> enter: root.motion ? 170ms : 0ms;
+    out property <duration> leave: root.motion ? 100ms : 0ms;
+    out property <duration> turn: root.motion ? 240ms : 0ms;
 }
