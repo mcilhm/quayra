@@ -135,6 +135,8 @@ fn settings(log: &Rc<RefCell<Vec<String>>>) {
     }
     let styles: Vec<String> = (0..6).map(|style| format!("DockStyle {style}")).collect();
     assert_eq!(walk(window, log, Key::Return, 6), styles);
+    let icons: Vec<String> = (0..5).map(|style| format!("DockIcons {style}")).collect();
+    assert_eq!(walk(window, log, Key::Return, 5), icons);
     let sizes = walk(window, log, Key::RightArrow, 3);
     assert_eq!(sizes, ["Icon 45", "MagnifiedIcon 61", "DockMargin 12"]);
 
@@ -148,6 +150,8 @@ fn settings(log: &Rc<RefCell<Vec<String>>>) {
     }
     let styles: Vec<String> = (0..5).map(|style| format!("BarStyle {style}")).collect();
     assert_eq!(walk(window, log, Key::Return, 5), styles);
+    let icons: Vec<String> = (0..5).map(|style| format!("BarIcons {style}")).collect();
+    assert_eq!(walk(window, log, Key::Return, 5), icons);
     settings.set_bar_height(32);
     assert_eq!(walk(window, log, Key::RightArrow, 1), ["BarHeight 33"]);
     press(window, Key::Tab);

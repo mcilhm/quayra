@@ -1,7 +1,7 @@
 import { ThemeTokens } from "../theme/tokens.slint";
 
 export enum DockAction { open-new, toggle-pin, ungroup, close-windows, empty-recycle-bin, open-settings, hide-start, quit }
-export enum DockItemKind { app, folder, start, downloads, recycle-bin, launcher }
+export enum DockItemKind { app, folder, start, downloads, recycle-bin }
 
 export enum DockIndicator { dash, dot, tile }
 
@@ -121,20 +121,7 @@ export component DockIcon inherits Rectangle {
             source: root.icons[round(root.growth * (root.icons.length - 1))];
         }
 
-        if root.kind == DockItemKind.start : Rectangle {
-            width: root.icon-size * 0.72;
-            height: self.width;
-            for index in 4 : Rectangle {
-                x: mod(index, 2) * (parent.width / 2 + 1px);
-                y: floor(index / 2) * (parent.height / 2 + 1px);
-                width: parent.width / 2 - 1px;
-                height: self.width;
-                border-radius: 1px;
-                background: #0A7CD8;
-            }
-        }
-
-        if root.icons.length == 0 && root.kind != DockItemKind.start : Rectangle {
+        if root.icons.length == 0 : Rectangle {
             width: root.icon-size;
             height: root.icon-size;
             border-radius: ThemeTokens.radius-card;
@@ -238,11 +225,11 @@ export component DockIcon inherits Rectangle {
                 title: "Empty Recycle Bin";
                 activated => { root.action(DockAction.empty-recycle-bin); }
             }
-            if root.kind == DockItemKind.launcher : MenuItem {
+            if root.kind == DockItemKind.start : MenuItem {
                 title: "Quayra settings";
                 activated => { root.action(DockAction.open-settings); }
             }
-            if root.kind == DockItemKind.launcher : MenuItem {
+            if root.kind == DockItemKind.start : MenuItem {
                 title: "Quit Quayra";
                 activated => { root.action(DockAction.quit); }
             }

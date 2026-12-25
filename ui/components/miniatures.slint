@@ -73,6 +73,34 @@ export component BarStyleSample inherits Rectangle {
     }
 }
 
+// The active app and two symbols of the top bar, in the order of `IconStyle`.
+export component BarIconSample inherits Rectangle {
+    in property <int> style;
+    background: ThemeTokens.wallpaper;
+    border-radius: ThemeTokens.radius-control;
+    clip: true;
+    Rectangle {
+        width: 112px;
+        height: 34px;
+        border-radius: ThemeTokens.radius-card;
+        background: ThemeTokens.surface;
+        for glyph[index] in ["", "\u{e701}", "\u{ea8f}"] : Rectangle {
+            x: 11px + index * 32px;
+            width: 26px;
+            height: 26px;
+            border-radius: root.style == 2 ? 13px : ThemeTokens.radius-card;
+            background: root.style == 1 || root.style == 2 ? ThemeTokens.hover : transparent;
+            if index == 0 : Rectangle {
+                width: 16px;
+                height: 16px;
+                border-radius: ThemeTokens.radius-control;
+                background: root.style == 3 ? ThemeTokens.data-muted : root.style == 4 ? ThemeTokens.accent : #2E8DE6;
+            }
+            Glyph { text: glyph; font-size: 14px; color: root.style == 4 ? ThemeTokens.accent : ThemeTokens.text-primary; }
+        }
+    }
+}
+
 // The screen with Quayra on it, in the colors of one theme whichever is in use.
 export component MiniScreen inherits Rectangle {
     in property <bool> dark: ThemeTokens.dark-mode;
@@ -176,6 +204,9 @@ export component BarPreview inherits Rectangle {
     in property <length> bar-height: 32px;
     // In the order of `BarStyle`.
     in property <int> style;
+    // In the order of `IconStyle`.
+    in property <int> icon-style;
+    private property <bool> has-plates: root.icon-style == 1 || root.icon-style == 2;
     private property <bool> is-islands: root.style == 4;
     private property <length> gap: root.style >= 3 ? 8px : 0px;
 
@@ -203,15 +234,32 @@ export component BarPreview inherits Rectangle {
             row := HorizontalLayout {
                 padding-left: 10px;
                 padding-right: 10px;
-                spacing: 9px;
-                for item in group.items : HorizontalLayout {
-                    spacing: 6px;
-                    if item.is-logo : VerticalLayout {
-                        alignment: center;
-                        Image { width: round(18px / 1phx) * 1phx; height: self.width; source: root.logo; }
+                spacing: root.has-plates ? 4px : 9px;
+                for item in group.items : Rectangle {
+                    private property <bool> plated: root.has-plates && (item.is-logo || item.glyph != "");
+                    width: max(content.preferred-width, self.plated ? 24px : 0px);
+                    Rectangle {
+                        height: 24px;
+                        border-radius: root.icon-style == 2 ? 12px : ThemeTokens.radius-card;
+                        background: parent.plated ? ThemeTokens.hover : transparent;
                     }
-                    if item.glyph != "" : Glyph { text: item.glyph; font-size: 13px; letter-spacing: 4px; }
-                    if item.text != "" : Label { text: item.text; font-size: 12px; font-weight: item.is-strong ? 600 : 400; }
+                    content := HorizontalLayout {
+                        padding-left: parent.plated && !item.is-logo ? 5px : 0px;
+                        padding-right: self.padding-left;
+                        alignment: center;
+                        spacing: 6px;
+                        if item.is-logo : VerticalLayout {
+                            alignment: center;
+                            Image { width: round(18px / 1phx) * 1phx; height: self.width; source: root.logo; }
+                        }
+                        if item.glyph != "" : Glyph {
+                            text: item.glyph;
+                            font-size: 13px;
+                            letter-spacing: 4px;
+                            color: root.icon-style == 4 ? ThemeTokens.accent : ThemeTokens.text-primary;
+                        }
+                        if item.text != "" : Label { text: item.text; font-size: 12px; font-weight: item.is-strong ? 600 : 400; }
+                    }
                 }
             }
         }

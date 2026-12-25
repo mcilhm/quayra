@@ -27,6 +27,7 @@ export component DockWindow inherits Window {
     in property <[DockItemData]> items;
     in property <[DockItemData]> extras;
     in property <bool> show-start;
+    in property <[image]> start-icons;
     in property <bool> show-tooltips-for-open-apps;
     in property <int> pin-count;
     // Space between the strip and the bottom of the window.
@@ -35,7 +36,6 @@ export component DockWindow inherits Window {
     in property <DockShape> shape;
     in property <DockIndicator> indicator;
     in property <bool> bounces;
-    in property <[image]> brand-icons;
     in property <length> icon-box-size: 44px;
     in property <length> magnified-size: 60px;
     in property <length> window-width: 340px;
@@ -54,7 +54,6 @@ export component DockWindow inherits Window {
     callback pins-merged(int, int);
     // A folder was clicked; passes its center in window coordinates.
     callback folder-opened(int, length);
-    callback toggle-launcher();
     callback hover-changed(bool);
     // The glass strip moved: x, y, width, height in window coordinates.
     callback strip-changed(length, length, length, length);
@@ -149,6 +148,7 @@ export component DockWindow inherits Window {
 
                 if root.show-start : DockIcon {
                     label: "Start";
+                    icons: root.start-icons;
                     kind: DockItemKind.start;
                     box-size: root.icon-box-size;
                     magnified-size: root.magnified-size;
@@ -216,24 +216,6 @@ export component DockWindow inherits Window {
                     indicator: root.indicator;
                     bounces: root.bounces;
                     activated => { root.extra-activated(idx); }
-                    action(action) => { root.item-action(-1, action); }
-                }
-
-                DockIcon {
-                    label: "Quayra";
-                    initial: "Q";
-                    icons: root.brand-icons;
-                    kind: DockItemKind.launcher;
-                    starts-group: root.extras.length == 0;
-                    box-size: root.icon-box-size;
-                    magnified-size: root.magnified-size;
-                    strip-width: root.content-size;
-                    pointer-pos: root.pointer-pos;
-                    rest-center: root.rest-center(root.items.length + root.extras.length);
-                    zoom: root.zoom;
-                    indicator: root.indicator;
-                    bounces: root.bounces;
-                    activated => { root.toggle-launcher(); }
                     action(action) => { root.item-action(-1, action); }
                 }
             }

@@ -7,7 +7,7 @@ use std::time::Duration;
 use slint::winit_030::{winit, EventResult, WinitWindowAccessor};
 use slint::{ComponentHandle, Timer, TimerMode};
 
-use crate::features::config::schema::{BarStyle, CornerAction, DockStyle};
+use crate::features::config::schema::{BarStyle, CornerAction, DockStyle, IconStyle};
 use crate::features::dock::DockModel;
 use crate::os::traits::{PlatformServices, PowerAction};
 use crate::os::windows::backdrop::Backdrop;
@@ -97,7 +97,6 @@ impl AppController {
 
     /// Reapplies pins and sizes from the config to the Dock window.
     pub(super) fn rebuild_dock(&self) {
-        let dark = self.is_dark();
         {
             let mut dom = self.domain.borrow_mut();
             let dom = &mut *dom;
@@ -107,7 +106,6 @@ impl AppController {
                 &self.dock_window,
                 &dom.dock_model,
                 &dom.config.dock,
-                dark,
                 self.scale.get(),
                 &mut dom.platform,
             );
@@ -161,12 +159,15 @@ impl AppController {
         if let Some(hwnd) = extract_hwnd(self.top_bar_window.window()) {
             apply_dock_window_style(hwnd);
         }
-        let (bar, dock) = {
+        let (bar, bar_icons, dock) = {
             let config = &self.domain.borrow().config;
-            (config.top_bar.style, config.dock.style)
+            let bar = &config.top_bar;
+            (bar.style, bar.icon_style, config.dock.style)
         };
         let bar_look = match bar {
             BarStyle::Full => Some((Material::Frosted, false)),
+            // The light tint keeps 3:1 for the main text color only.
+            BarStyle::Glass if bar_icons == IconStyle::Accent => Some((Material::Frosted, false)),
             BarStyle::Glass => Some((Material::Glass, false)),
             BarStyle::Floating => Some((Material::Frosted, true)),
             BarStyle::Solid | BarStyle::Islands => None,
@@ -517,6 +518,8 @@ impl AppController {
         let gap = style.gap();
         self.top_bar_window.set_bar_height(height as f32);
         self.top_bar_window.set_gap(gap as f32);
+        self.top_bar_window
+            .set_icon_style(self.domain.borrow().config.top_bar.icon_style as i32);
         self.top_bar_window.set_shape(match style {
             BarStyle::Full | BarStyle::Glass | BarStyle::Solid => BarShape::Band,
             BarStyle::Floating => BarShape::Floating,

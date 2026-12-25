@@ -89,7 +89,7 @@ impl AppController {
         self.domain.borrow().config.launcher.full_screen_start
     }
 
-    /// The Quayra button, the Windows key, and the hot corner. The shortcut opens the search.
+    /// The Start button, the Windows key, and the hot corner. The shortcut opens the search.
     pub(super) fn toggle_start(self: &Rc<Self>) {
         let full_screen = self.has_full_screen_start();
         if self.launcher_visible.get() && self.start_is_open() == full_screen {

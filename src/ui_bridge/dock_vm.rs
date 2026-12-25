@@ -1,14 +1,14 @@
-use slint::{ModelRc, SharedString};
+use slint::{ComponentHandle, ModelRc, SharedString};
 
-use crate::brand_icon::brand_icon;
 use crate::features::config::schema::{DockConfig, DockStyle, IndicatorStyle};
 use crate::features::dock::DockModel;
+use crate::icon_look::{start_logo, IconLook};
 use crate::icon_scaling::folder_icon;
 use crate::os::traits::PlatformServices;
-use crate::ui_bridge::{extract_initial_glyph, icon_model, physical_size, update_rows};
-use crate::{DockIndicator, DockItemData, DockItemKind, DockShape, DockWindow};
+use crate::ui_bridge::{extract_initial_glyph, icon_look, icon_model, physical_size, update_rows};
+use crate::{DockIndicator, DockItemData, DockItemKind, DockShape, DockWindow, ThemeTokens};
 
-/// Fixed places shown between the apps and the Launcher button.
+/// Fixed places shown after the apps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DockExtra {
     Downloads,
@@ -60,13 +60,13 @@ pub fn dock_strip_height(dock: &DockConfig) -> u32 {
 /// Strip width at rest. Must match the paddings and spacing in `dock_window.slint`.
 pub fn dock_rest_width(item_count: usize, pin_count: usize, dock: &DockConfig) -> u32 {
     let start_button = usize::from(dock.show_start);
-    let launcher_button = 1;
-    let count = (start_button + item_count + dock_extras(dock).len() + launcher_button) as u32;
+    let extras = dock_extras(dock).len();
+    let count = (start_button + item_count + extras) as u32;
     let padding = 32;
     let icons = count * (dock.icon_size() + 4);
-    let gaps = (count - 1) * 3;
+    let gaps = count.saturating_sub(1) * 3;
     let has_unpinned = pin_count > 0 && item_count > pin_count;
-    let separators = (1 + u32::from(has_unpinned)) * 13;
+    let separators = (u32::from(extras > 0) + u32::from(has_unpinned)) * 13;
     padding + icons + gaps + separators
 }
 
@@ -94,6 +94,7 @@ pub fn dock_icon_sizes(dock: &DockConfig, scale: f64) -> Vec<u32> {
 pub fn build_dock_items(
     dock_model: &DockModel,
     sizes: &[u32],
+    look: IconLook,
     platform: &mut dyn PlatformServices,
 ) -> Vec<DockItemData> {
     dock_model
@@ -101,7 +102,8 @@ pub fn build_dock_items(
         .iter()
         .map(|pin| {
             let (kind, icons) = if pin.items.is_empty() {
-                (DockItemKind::App, platform.load_icon(&pin.target, sizes))
+                let icons = look.draw(sizes, |sizes| platform.load_icon(&pin.target, sizes));
+                (DockItemKind::App, icons)
             } else {
                 let contents: Vec<_> = pin
                     .items
@@ -110,8 +112,9 @@ pub fn build_dock_items(
                     .flat_map(|item| platform.load_icon(&item.target, &[96]))
                     .collect();
                 let folder = folder_icon(&contents);
-                let icons = sizes.iter().map(|size| folder.resized(*size)).collect();
-                (DockItemKind::Folder, icons)
+                let resized =
+                    |sizes: &[u32]| sizes.iter().map(|size| folder.resized(*size)).collect();
+                (DockItemKind::Folder, look.draw(sizes, resized))
             };
             DockItemData {
                 name: SharedString::from(pin.name.as_str()),
@@ -134,11 +137,11 @@ pub fn apply_dock_view_state(
     dock_win: &DockWindow,
     dock_model: &DockModel,
     dock: &DockConfig,
-    dark: bool,
     scale: f64,
     platform: &mut dyn PlatformServices,
 ) {
     let sizes = dock_icon_sizes(dock, scale);
+    let look = icon_look(&dock_win.global::<ThemeTokens>(), dock.icon_style);
     dock_win.set_icon_box_size(dock.icon_size() as f32);
     dock_win.set_magnified_size(dock.magnified_size() as f32);
     dock_win.set_pin_count(dock_model.pins().len() as i32);
@@ -156,17 +159,16 @@ pub fn apply_dock_view_state(
         IndicatorStyle::Tile => DockIndicator::Tile,
     });
     dock_win.set_bounces(dock.launch_bounce);
-    sync_brand_icons(dock_win, dock, dark, scale);
-    sync_dock_items(dock_win, build_dock_items(dock_model, &sizes, platform));
+    let logo = look.draw(&sizes, |sizes| {
+        sizes.iter().map(|size| start_logo(*size)).collect()
+    });
+    dock_win.set_start_icons(icon_model(&logo));
+    sync_dock_items(
+        dock_win,
+        build_dock_items(dock_model, &sizes, look, platform),
+    );
     dock_win.set_show_tooltips_for_open_apps(!dock.window_previews);
     sync_dock_extras(dock_win, dock, scale, platform);
-}
-
-/// The only icon in the Dock that follows the theme.
-pub fn sync_brand_icons(dock_win: &DockWindow, dock: &DockConfig, dark: bool, scale: f64) {
-    let sizes = dock_icon_sizes(dock, scale);
-    let brand: Vec<_> = sizes.iter().map(|size| brand_icon(dark, *size)).collect();
-    dock_win.set_brand_icons(icon_model(&brand));
 }
 
 /// Also refreshes the Recycle Bin icon, which shows whether it is empty.
@@ -177,12 +179,15 @@ pub fn sync_dock_extras(
     platform: &mut dyn PlatformServices,
 ) {
     let sizes = dock_icon_sizes(dock, scale);
+    let look = icon_look(&dock_win.global::<ThemeTokens>(), dock.icon_style);
     let rows: Vec<DockItemData> = dock_extras(dock)
         .into_iter()
         .map(|extra| DockItemData {
             name: extra.label().into(),
             initial: extract_initial_glyph(extra.label()).into(),
-            icons: icon_model(&platform.load_icon(extra.target(), &sizes)),
+            icons: icon_model(
+                &look.draw(&sizes, |sizes| platform.load_icon(extra.target(), sizes)),
+            ),
             kind: extra.kind(),
             ..Default::default()
         })

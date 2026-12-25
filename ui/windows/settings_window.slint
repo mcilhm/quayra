@@ -1,12 +1,12 @@
 import { ComboBox, LineEdit, ScrollView, Palette } from "std-widgets.slint";
-import { BarPreview, BarSampleData, BarStyleSample, DockPreview, DockSampleData, DockStyleSample, MiniScreen } from "../components/miniatures.slint";
+import { BarIconSample, BarPreview, BarSampleData, BarStyleSample, DockPreview, DockSampleData, DockStyleSample, MiniScreen } from "../components/miniatures.slint";
 import { ThemeTokens } from "../theme/tokens.slint";
 import { Divider, FocusRing, Glyph, Heading, Label, LevelSlider, PressArea, Switch } from "../components/controls.slint";
 
 export enum SettingsToggle {
     autostart, replace-taskbar, hide-on-fullscreen,
     animations,
-    show-start, windows-key, full-screen-start,
+    show-start, start-button, windows-key, full-screen-start,
     top-bar, top-bar-auto-hide, clock-24h, clock-date,
     auto-hide, magnification, launch-bounce, previews, indicators, downloads, recycle-bin,
     clipboard, files,
@@ -22,7 +22,7 @@ export struct SettingsToggleData {
 }
 
 // Settings with more than two values. The value is a position in the list the page shows.
-export enum SettingsChoice { theme, accent, dock-style, dock-indicator, bar-style, wallpaper-change }
+export enum SettingsChoice { theme, accent, dock-style, dock-icons, dock-indicator, bar-style, bar-icons, wallpaper-change }
 
 export enum SettingsSize { icon, magnified-icon, dock-margin, bar-height, results }
 
@@ -474,6 +474,10 @@ export component SettingsWindow inherits Window {
     // Light, dark, or like Windows.
     in property <int> theme;
     in property <int> dock-style;
+    // In the order of `IconStyle` in `schema.rs`.
+    in property <int> dock-icon-style;
+    in property <int> bar-icon-style;
+    in property <[image]> dock-icon-samples;
     in property <int> dock-indicator;
     in property <int> bar-style;
     in property <int> bar-height: 32;
@@ -769,6 +773,30 @@ export component SettingsWindow inherits Window {
                                 }
                             }
                             if root.page == 3 : Section {
+                                title: "Icons";
+                                Rectangle {
+                                    height: 2 * 104px + 12px;
+                                    for name[index] in ["Original", "Rounded", "Circle", "Monochrome", "Accent color"] : ChoiceTile {
+                                        x: mod(index, 3) * (self.width + 12px);
+                                        y: floor(index / 3) * 116px;
+                                        width: (parent.width - 24px) / 3;
+                                        height: 104px;
+                                        text: name;
+                                        selected: root.dock-icon-style == index;
+                                        clicked => { root.chosen(SettingsChoice.dock-icons, index); }
+                                        Rectangle {
+                                            background: ThemeTokens.wallpaper;
+                                            border-radius: ThemeTokens.radius-control;
+                                            Image {
+                                                width: round(36px / 1phx) * 1phx;
+                                                height: self.width;
+                                                source: root.dock-icon-samples[index];
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if root.page == 3 : Section {
                                 title: "Size";
                                 Card {
                                     SizeRow { label: "Icon size"; minimum: 24; maximum: 64; value: root.icon-size; edited(value) => { root.size-edited(SettingsSize.icon, value); } }
@@ -811,6 +839,7 @@ export component SettingsWindow inherits Window {
                                 logo: root.bar-logo;
                                 shown: root.bar-shown;
                                 style: root.bar-style;
+                                icon-style: root.bar-icon-style;
                                 bar-height: root.bar-height * 1px;
                             }
                             if root.page == 4 : Section {
@@ -826,6 +855,22 @@ export component SettingsWindow inherits Window {
                                         selected: root.bar-style == index;
                                         clicked => { root.chosen(SettingsChoice.bar-style, index); }
                                         BarStyleSample { style: index; }
+                                    }
+                                }
+                            }
+                            if root.page == 4 : Section {
+                                title: "Icons";
+                                Rectangle {
+                                    height: 2 * 104px + 12px;
+                                    for name[index] in ["Original", "Rounded", "Circle", "Monochrome", "Accent color"] : ChoiceTile {
+                                        x: mod(index, 3) * (self.width + 12px);
+                                        y: floor(index / 3) * 116px;
+                                        width: (parent.width - 24px) / 3;
+                                        height: 104px;
+                                        text: name;
+                                        selected: root.bar-icon-style == index;
+                                        clicked => { root.chosen(SettingsChoice.bar-icons, index); }
+                                        BarIconSample { style: index; }
                                     }
                                 }
                             }

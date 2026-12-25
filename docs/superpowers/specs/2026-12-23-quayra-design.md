@@ -27,7 +27,8 @@ Each thing has one name in the interface, the configuration, and the code.
 | Taskbar | Only the one that belongs to Windows | `taskbar_host` |
 | Launcher | The search window | `LauncherWindow`, `[launcher]` |
 | Start | All apps on the whole screen. The same window in another shape | `start.rs`, `app_grid.slint` |
-| Windows Start | The menu that belongs to Windows | `DockItemKind.start` |
+| Windows Start | The menu that belongs to Windows | `open_start_menu` |
+| Start button | The Windows logo in the Dock. It opens Start, or Windows Start if the user prefers | `DockItemKind.start` |
 | Flyout | A panel that opens from the top bar or the Dock | `FlyoutWindow` |
 | Shelf | Files parked on the top bar | `BarItem::Shelf` |
 | Folder | Several pins behind one Dock icon | `PinConfig.items`, `DockItemKind.folder` |
@@ -89,6 +90,9 @@ magnification.
   top bar have no other text, and no panel uses Glass.
 - The Dock has six styles and the top bar five. Windows rounds blurred windows by 8 px or not at all,
   so styles with other shapes (Capsule, Islands, Solid) are drawn by Slint without blur.
+- Icons have five styles. `icon_look.rs` redraws the pictures once when they are loaded, so a style
+  costs nothing while the Dock moves. The top bar draws its plates in Slint, because its symbols are
+  text. Symbols in the accent color need the darker tint, so the Glass bar uses it with that style.
 - Every control in the flyouts and in Quayra settings works with Tab, Enter, Space, and the arrow
   keys. `PressArea` in `controls.slint` provides this, and `tests/keyboard.rs` drives the real windows
   to check it. The Dock and the top bar never take the focus from an app, so the launcher has commands
@@ -153,6 +157,8 @@ It compares keys and records none. It is off by default.
   corrects them on the way in. Otherwise the Dock would take the focus after a full screen app, and
   Windows could draw its old light blue frame around it.
 - A folder is a pin with `items`. A folder with one app left becomes a normal pin again.
+- The Dock has one Start button and no icon of Quayra. Quayra settings and Quit are in its menu, in the
+  menu of the top bar, and in the launcher.
 
 ## 8. Launcher
 

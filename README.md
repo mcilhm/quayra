@@ -30,8 +30,11 @@ Quayra settings has pages for the look of everything:
 | --- | --- |
 | Appearance | Light, dark, or like Windows; eight accent colors; animations on or off |
 | Wallpaper | 16 photos, changed by hand or by Windows every 30 minutes, hour, or day |
-| Dock | Floating, Glass, Solid, Capsule, Panel, or Icons only; three ways to mark running apps |
-| Top bar | Full width, Glass, Solid, Floating, or Islands; its height; the clock |
+| Dock | Floating, Glass, Solid, Capsule, Panel, or Icons only; five icon styles; three ways to mark running apps |
+| Top bar | Full width, Glass, Solid, Floating, or Islands; five icon styles; its height; the clock |
+
+The icon styles are Original, Rounded and Circle (on a plate), Monochrome, and Accent color. The Dock
+and the top bar each have their own.
 
 The photos are under CC0, so anyone may use and share them.
 [assets/wallpapers/CREDITS.md](assets/wallpapers/CREDITS.md) names the photographers and sources. Put
@@ -41,7 +44,7 @@ Glass lets more of the background through. Its icons and main text stay readable
 
 ## Start
 
-The Quayra button in the Dock opens Start: all apps on the whole screen, over a blurred copy of your
+The Windows logo in the Dock opens Start: all apps on the whole screen, over a blurred copy of your
 wallpaper. The Windows key and a hot corner can open it too.
 
 | Action | Result |
@@ -82,8 +85,9 @@ Their icons appear after you restart those apps, or if Quayra starts before them
 
 ## Windows Start
 
-In Quayra settings you can hide the Windows Start button (Dock page) and let the Windows key open
-Quayra (Start and search page). Shortcuts such as Win+E still work.
+On the Start and search page of Quayra settings you choose which Start the Windows logo and the
+Windows key open. The logo opens Quayra's unless you change it, the key the one of Windows. Shortcuts
+such as Win+E still work. The Dock page can hide the logo.
 
 ## Dock
 

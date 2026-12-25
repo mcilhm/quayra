@@ -102,39 +102,47 @@ impl RgbaIcon {
     }
 }
 
-/// A image for a Dock folder: up to four of its icons on a rounded plate.
+/// An image for a Dock folder: up to four of its icons on a rounded plate.
 pub fn folder_icon(icons: &[RgbaIcon]) -> RgbaIcon {
-    const SIZE: usize = 256;
-    const CORNER: f32 = 48.0;
-    const ICON: usize = 96;
-    const PLACES: [usize; 2] = [24, 136];
-    let mut data = Vec::with_capacity(SIZE * SIZE * 4);
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            // Distance into the corner circle, zero along the straight edges.
-            let inset = |at: usize| {
-                let at = at as f32 + 0.5;
-                (CORNER - at).max(at - (SIZE as f32 - CORNER)).max(0.0)
-            };
-            let edge = CORNER - inset(x).hypot(inset(y));
-            let alpha = 72.0 * (edge + 0.5).clamp(0.0, 1.0);
-            data.extend([128, 128, 128, alpha as u8]);
-        }
-    }
+    const PLACES: [u32; 2] = [24, 136];
+    let mut folder = plate(256, 48.0, [128, 128, 128, 72]);
     for (index, icon) in icons.iter().take(4).enumerate() {
-        let icon = icon.resized(ICON as u32);
-        let (left, top) = (PLACES[index % 2], PLACES[index / 2]);
-        for (row, line) in icon.data.chunks_exact(ICON * 4).enumerate() {
-            for (column, px) in line.chunks_exact(4).enumerate() {
-                let at = ((top + row) * SIZE + left + column) * 4;
-                blend_over(&mut data[at..at + 4], px);
-            }
+        let icon = icon.resized(96);
+        paste(&mut folder, &icon, PLACES[index % 2], PLACES[index / 2]);
+    }
+    folder
+}
+
+/// A square with round corners.
+pub fn plate(size: u32, corner: f32, color: [u8; 4]) -> RgbaIcon {
+    let mut data = Vec::with_capacity((size * size * 4) as usize);
+    for y in 0..size {
+        for x in 0..size {
+            // Distance into the corner circle, zero along the straight edges.
+            let inset = |at: u32| {
+                let at = at as f32 + 0.5;
+                (corner - at).max(at - (size as f32 - corner)).max(0.0)
+            };
+            let edge = corner - inset(x).hypot(inset(y));
+            let alpha = f32::from(color[3]) * (edge + 0.5).clamp(0.0, 1.0);
+            data.extend([color[0], color[1], color[2], alpha as u8]);
         }
     }
     RgbaIcon {
-        width: SIZE as u32,
-        height: SIZE as u32,
+        width: size,
+        height: size,
         data,
+    }
+}
+
+/// Draws `icon` over `below`. What does not fit is left out.
+pub fn paste(below: &mut RgbaIcon, icon: &RgbaIcon, left: u32, top: u32) {
+    for y in 0..icon.height.min(below.height.saturating_sub(top)) {
+        for x in 0..icon.width.min(below.width.saturating_sub(left)) {
+            let from = ((y * icon.width + x) * 4) as usize;
+            let to = (((top + y) * below.width + left + x) * 4) as usize;
+            blend_over(&mut below.data[to..to + 4], &icon.data[from..from + 4]);
+        }
     }
 }
 

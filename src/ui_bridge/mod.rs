@@ -6,7 +6,10 @@ pub mod status_vm;
 use slint::{Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
 use crate::brand_icon::brand_icon;
+use crate::features::config::schema::IconStyle;
+use crate::icon_look::IconLook;
 use crate::os::traits::RgbaIcon;
+use crate::ThemeTokens;
 
 pub fn rgba_icon_to_slint_image(icon: &RgbaIcon) -> Image {
     if icon.width == 0
@@ -47,6 +50,24 @@ pub fn update_rows<T: Clone + 'static>(current: ModelRc<T>, rows: Vec<T>) -> Mod
 /// Physical pixels for a square of `logical` pixels, rounded the way the `.slint` files do.
 pub fn physical_size(logical: f64, scale: f64) -> u32 {
     (logical * scale).round().max(1.0) as u32
+}
+
+/// The style with the colors of the theme. Two equal looks draw the same icons.
+pub fn icon_look(theme: &ThemeTokens, style: IconStyle) -> IconLook {
+    match style {
+        IconStyle::Original | IconStyle::Monochrome => IconLook {
+            style,
+            ..Default::default()
+        },
+        IconStyle::Rounded | IconStyle::Circle | IconStyle::Accent => {
+            let accent = theme.get_accent();
+            IconLook {
+                style,
+                dark: theme.get_dark_mode(),
+                accent: [accent.red(), accent.green(), accent.blue()],
+            }
+        }
+    }
 }
 
 pub fn brand_image(dark: bool, logical: f64, scale: f64) -> Image {
@@ -100,16 +121,28 @@ mod tests {
         assert!(!ui_row.has_icon && !ui_row.glyph.is_empty());
 
         let mut dock = crate::features::config::schema::DockConfig::default();
-        // Start, four pins, two places, and the launcher, in two groups.
+        // Start, four pins, and two places, in two groups.
         assert_eq!(
             dock_vm::dock_rest_width(4, 4, &dock),
-            32 + 8 * 48 + 7 * 3 + 13
+            32 + 7 * 48 + 6 * 3 + 13
         );
         // Two open apps without a pin form a group of their own.
         assert_eq!(
             dock_vm::dock_rest_width(6, 4, &dock),
-            32 + 10 * 48 + 9 * 3 + 2 * 13
+            32 + 9 * 48 + 8 * 3 + 2 * 13
         );
+        // Nothing follows the pins, so no line does either.
+        let pins_only = crate::features::config::schema::DockConfig {
+            show_start: false,
+            show_downloads: false,
+            show_recycle_bin: false,
+            ..dock.clone()
+        };
+        assert_eq!(
+            dock_vm::dock_rest_width(4, 4, &pins_only),
+            32 + 4 * 48 + 3 * 3
+        );
+        assert_eq!(dock_vm::dock_rest_width(0, 0, &pins_only), 32);
         assert_eq!(
             dock_vm::dock_full_width(4, 4, &dock),
             dock_vm::dock_rest_width(4, 4, &dock) + 40

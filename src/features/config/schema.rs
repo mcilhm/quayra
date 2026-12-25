@@ -92,6 +92,31 @@ impl IndicatorStyle {
     pub const ALL: [Self; 3] = [Self::Dash, Self::Dot, Self::Tile];
 }
 
+/// How icons are drawn, in the Dock and in the top bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum IconStyle {
+    #[default]
+    Original,
+    /// On a plate with round corners.
+    Rounded,
+    Circle,
+    /// Without colors.
+    Monochrome,
+    /// In shades of the accent color.
+    Accent,
+}
+
+impl IconStyle {
+    pub const ALL: [Self; 5] = [
+        Self::Original,
+        Self::Rounded,
+        Self::Circle,
+        Self::Monochrome,
+        Self::Accent,
+    ];
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum BarStyle {
@@ -180,6 +205,7 @@ impl PinConfig {
 #[serde(default)]
 pub struct DockConfig {
     pub style: DockStyle,
+    pub icon_style: IconStyle,
     pub indicator: IndicatorStyle,
     /// An icon jumps while its app starts.
     pub launch_bounce: bool,
@@ -193,7 +219,7 @@ pub struct DockConfig {
     /// Slide away while the active window covers the Dock.
     pub auto_hide: bool,
     pub window_previews: bool,
-    /// A button for the Windows Start menu.
+    /// The Windows logo. `launcher.start_button` decides what it opens.
     pub show_start: bool,
     pub show_downloads: bool,
     pub show_recycle_bin: bool,
@@ -205,6 +231,7 @@ pub struct DockConfig {
 pub struct TopBarConfig {
     pub enabled: bool,
     pub style: BarStyle,
+    pub icon_style: IconStyle,
     pub height_px: u32,
     pub clock_24h: bool,
     pub clock_date: bool,
@@ -228,6 +255,7 @@ impl Default for TopBarConfig {
         Self {
             enabled: true,
             style: BarStyle::Full,
+            icon_style: IconStyle::Original,
             height_px: 32,
             clock_24h: true,
             clock_date: true,
@@ -367,6 +395,7 @@ impl Default for DockConfig {
     fn default() -> Self {
         Self {
             style: DockStyle::Floating,
+            icon_style: IconStyle::Original,
             indicator: IndicatorStyle::Dash,
             launch_bounce: true,
             icon_size_px: 44,
@@ -403,7 +432,9 @@ pub struct LauncherConfig {
     pub max_results: usize,
     /// Tapping the Windows key opens Quayra instead of the Start menu.
     pub windows_key: bool,
-    /// The Quayra button and the Windows key show all apps on the whole screen. The shortcut
+    /// The Start button in the Dock does the same.
+    pub start_button: bool,
+    /// The Start button and the Windows key show all apps on the whole screen. The shortcut
     /// always opens the small search window.
     pub full_screen_start: bool,
 }
@@ -413,6 +444,7 @@ impl Default for LauncherConfig {
         Self {
             max_results: 8,
             windows_key: false,
+            start_button: true,
             full_screen_start: true,
         }
     }

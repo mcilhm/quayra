@@ -29,6 +29,7 @@ component BarItem inherits Rectangle {
     in property <BarItemKind> open-item;
     in property <bool> has-open-item;
     in property <bool> is-round;
+    in property <int> icon-style;
     // Passes the item's center in window coordinates.
     callback action(BarItemKind, length);
 
@@ -58,18 +59,24 @@ component BarItem inherits Rectangle {
         : root.kind == BarItemKind.weather ? root.weather
         : root.kind == BarItemKind.status ? root.battery : "";
 
+    private property <bool> plated: (root.icon-style == 1 || root.icon-style == 2) && (root.kind == BarItemKind.system || root.glyph != "");
+    // One symbol gets a square plate or a circle, more of them a longer one.
+    private property <bool> compact: root.plated && root.text == "" && root.kind != BarItemKind.status && root.kind != BarItemKind.sensors;
+
     visible: !root.empty;
-    width: root.empty ? 0px : max(30px, content.preferred-width);
-    border-radius: root.is-round ? self.height / 2 : ThemeTokens.radius-control;
+    width: root.empty ? 0px : root.compact ? self.height : max(30px, content.preferred-width);
+    border-radius: root.plated && root.icon-style == 1 ? ThemeTokens.radius-card
+        : root.plated || root.is-round ? self.height / 2 : ThemeTokens.radius-control;
     background: area.pressed ? ThemeTokens.pressed
-        : root.open ? ThemeTokens.selected
-        : root.interactive && area.has-hover ? ThemeTokens.hover
+        : root.open ? (root.plated ? ThemeTokens.track : ThemeTokens.selected)
+        : root.interactive && area.has-hover ? (root.plated ? ThemeTokens.selected : ThemeTokens.hover)
+        : root.plated ? ThemeTokens.hover
         : root.kind == BarItemKind.activity ? ThemeTokens.card : transparent;
     animate background { duration: ThemeTokens.quick; }
 
     content := HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 8px;
+        padding-left: root.compact ? 0px : 8px;
+        padding-right: self.padding-left;
         spacing: 6px;
         alignment: center;
 
@@ -81,7 +88,7 @@ component BarItem inherits Rectangle {
             text: root.glyph;
             font-size: root.kind == BarItemKind.tray ? 10px : 14px;
             letter-spacing: root.kind == BarItemKind.status || root.kind == BarItemKind.sensors ? 7px : 0px;
-            color: root.kind == BarItemKind.sensors ? ThemeTokens.accent : ThemeTokens.text-primary;
+            color: root.kind == BarItemKind.sensors || root.icon-style == 4 ? ThemeTokens.accent : ThemeTokens.text-primary;
         }
         if root.text != "" : Label {
             text: root.text;
@@ -156,6 +163,8 @@ export component TopBarWindow inherits Window {
     // Between the bar and the edges of the screen.
     in property <length> gap;
     in property <BarShape> shape;
+    // In the order of `IconStyle` in `schema.rs`.
+    in property <int> icon-style;
     // Slid out at the top; only the edge of the screen still takes the pointer.
     in property <bool> tucked;
     callback action(BarItemKind, length);
@@ -205,11 +214,12 @@ export component TopBarWindow inherits Window {
                     height: parent.height - 6px;
                     padding-left: root.shape == BarShape.islands ? 6px : 0px;
                     padding-right: self.padding-left;
-                    spacing: 2px;
+                    spacing: root.icon-style == 1 || root.icon-style == 2 ? 4px : 2px;
 
                     for item-kind in group.items : BarItem {
                         kind: item-kind;
                         is-round: root.shape == BarShape.islands;
+                        icon-style: root.icon-style;
                         brand-icon: root.brand-icon;
                         app-icon: root.app-icon;
                         has-app-icon: root.has-app-icon;

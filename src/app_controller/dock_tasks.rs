@@ -1,9 +1,9 @@
 use std::path::Path;
 use std::rc::Rc;
 
-use slint::{Model, ModelRc, SharedString};
+use slint::{ComponentHandle, Model, ModelRc, SharedString};
 
-use crate::features::config::schema::PinConfig;
+use crate::features::config::schema::{IconStyle, PinConfig};
 use crate::features::dock::{ungroup, ResolvedPin};
 use crate::features::launcher::LauncherState;
 use crate::os::traits::PlatformServices;
@@ -12,9 +12,9 @@ use crate::os::windows::window_ops::empty_recycle_bin;
 use crate::os::windows::window_tasks::{list_window_tasks, program_description};
 use crate::ui_bridge::dock_vm::{dock_extras, dock_icon_sizes, sync_dock_items};
 use crate::ui_bridge::{
-    extract_initial_glyph, icon_model, physical_size, rgba_icon_to_slint_image,
+    extract_initial_glyph, icon_look, icon_model, physical_size, rgba_icon_to_slint_image,
 };
-use crate::{DockAction, DockItemData};
+use crate::{DockAction, DockItemData, ThemeTokens};
 
 use super::{AppController, WindowTask, WindowTaskId};
 
@@ -32,17 +32,25 @@ impl AppController {
         }
     }
 
-    fn window_icons(&self, task: &WindowTask, sizes: &[u32]) -> ModelRc<slint::Image> {
-        let icons: Vec<_> = task
-            .icon()
-            .map(|icon| sizes.iter().map(|size| icon.resized(*size)).collect())
-            .unwrap_or_default();
+    fn window_icons(
+        &self,
+        task: &WindowTask,
+        sizes: &[u32],
+        style: IconStyle,
+    ) -> ModelRc<slint::Image> {
+        let look = icon_look(&self.dock_window.global::<ThemeTokens>(), style);
+        let icons = look.draw(sizes, |sizes| {
+            task.icon()
+                .map(|icon| sizes.iter().map(|size| icon.resized(*size)).collect())
+                .unwrap_or_default()
+        });
         icon_model(&icons)
     }
 
     pub(super) fn refresh_dock_tasks(&self) {
         let mut domain = self.domain.borrow_mut();
         let sizes = dock_icon_sizes(&domain.config.dock, self.scale.get());
+        let style = domain.config.dock.icon_style;
         let tasks = self.window_tasks.borrow();
         let pins = domain.dock_model.pins();
         let mut rows: Vec<_> = self
@@ -82,7 +90,7 @@ impl AppController {
                         .and_then(|index| self.dock_window.get_items().row_data(index))
                         .map(|row| row.icons)
                         .filter(|icons| icons.row_count() > 0);
-                    let icons = cached.unwrap_or_else(|| self.window_icons(task, &sizes));
+                    let icons = cached.unwrap_or_else(|| self.window_icons(task, &sizes, style));
                     let name = self
                         .app_name(task, &domain.launcher_state)
                         .unwrap_or_else(|| task.title.clone());
@@ -114,7 +122,7 @@ impl AppController {
         for (row, group) in rows.iter_mut().zip(&mut groups) {
             if row.icons.row_count() == 0 {
                 if let Some(task) = group.first() {
-                    row.icons = self.window_icons(task, &sizes);
+                    row.icons = self.window_icons(task, &sizes, style);
                 }
             }
             group.sort_by_key(|task| !task.active);
@@ -138,7 +146,8 @@ impl AppController {
         };
         self.top_bar_window.set_foreground_app(shown.into());
         let active = tasks.iter().find(|task| task.active);
-        let icon = active.and_then(|task| self.bar_icon(task));
+        let bar_style = domain.config.top_bar.icon_style;
+        let icon = active.and_then(|task| self.bar_icon(task, bar_style));
         self.top_bar_window.set_has_app_icon(icon.is_some());
         self.top_bar_window.set_app_icon(icon.unwrap_or_default());
         let count_changed = rows.len() != domain.dock_item_count;
@@ -156,7 +165,7 @@ impl AppController {
         }
     }
 
-    fn bar_icon(&self, task: &WindowTask) -> Option<slint::Image> {
+    fn bar_icon(&self, task: &WindowTask, style: IconStyle) -> Option<slint::Image> {
         let key = task
             .launch_target()
             .unwrap_or_else(|| task.id.process_id().to_string());
@@ -164,7 +173,8 @@ impl AppController {
             return Some(icon.clone());
         }
         let size = physical_size(BAR_ICON_SIZE, self.scale.get());
-        let icon = rgba_icon_to_slint_image(&task.icon()?.resized(size));
+        let look = icon_look(&self.top_bar_window.global::<ThemeTokens>(), style);
+        let icon = rgba_icon_to_slint_image(&look.toned(task.icon()?.resized(size)));
         self.bar_icons.borrow_mut().insert(key, icon.clone());
         Some(icon)
     }

@@ -4,12 +4,13 @@ use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, Model, ModelRc, SharedString};
 
 use crate::features::config::schema::{
-    Accent, AppConfig, BarItem, BarStyle, CornerAction, DockStyle, IndicatorStyle, LocationConfig,
-    ThemeMode,
+    Accent, AppConfig, BarItem, BarStyle, CornerAction, DockStyle, IconStyle, IndicatorStyle,
+    LocationConfig, ThemeMode,
 };
 use crate::features::config::{load_or_init_config_at, save_config_at};
 use crate::features::launcher::LauncherEffect;
 use crate::features::location::CITIES;
+use crate::os::traits::PlatformServices;
 use crate::os::windows::autostart;
 use crate::os::windows::hotkey::parse_hotkey_str;
 use crate::os::windows::hwnd::extract_hwnd;
@@ -17,10 +18,10 @@ use crate::os::windows::window_ops::{open_task_view, switch_language};
 use crate::os::windows::window_style::{attach_brand_window_icon, use_dark_title_bar};
 use crate::{
     BarItemKind, BarSampleData, DockSampleData, SettingsChoice, SettingsItemData, SettingsSize,
-    SettingsToggle, SettingsToggleData,
+    SettingsToggle, SettingsToggleData, ThemeTokens,
 };
 
-use crate::ui_bridge::update_rows;
+use crate::ui_bridge::{icon_look, icon_model, physical_size, update_rows};
 
 use super::AppController;
 
@@ -176,6 +177,12 @@ impl AppController {
             }
             SettingsChoice::DockIndicator => {
                 config.dock.indicator = IndicatorStyle::ALL[index % IndicatorStyle::ALL.len()];
+            }
+            SettingsChoice::DockIcons => {
+                config.dock.icon_style = IconStyle::ALL[index % IconStyle::ALL.len()];
+            }
+            SettingsChoice::BarIcons => {
+                config.top_bar.icon_style = IconStyle::ALL[index % IconStyle::ALL.len()];
             }
             SettingsChoice::BarStyle => {
                 config.top_bar.style = BarStyle::ALL[index % BarStyle::ALL.len()];
@@ -423,6 +430,8 @@ impl AppController {
         window.set_dock_style(position(&DockStyle::ALL, &config.dock.style));
         window.set_dock_indicator(position(&IndicatorStyle::ALL, &config.dock.indicator));
         window.set_bar_style(position(&BarStyle::ALL, &config.top_bar.style));
+        window.set_dock_icon_style(config.dock.icon_style as i32);
+        window.set_bar_icon_style(config.top_bar.icon_style as i32);
         window.set_bar_height(config.top_bar.height() as i32);
         window.set_result_count(config.launcher.max_results as i32);
         window.set_bar_toggles(toggles(
@@ -460,6 +469,7 @@ impl AppController {
             window.get_launcher_toggles(),
             &[
                 SettingsToggle::FullScreenStart,
+                SettingsToggle::StartButton,
                 SettingsToggle::WindowsKey,
                 SettingsToggle::Clipboard,
                 SettingsToggle::Files,
@@ -546,6 +556,25 @@ impl AppController {
             .collect();
         self.settings_window
             .set_dock_samples(ModelRc::from(samples.as_slice()));
+
+        // One icon in every style.
+        let mut domain = self.domain.borrow_mut();
+        let pins = domain.dock_model.pins();
+        let Some(target) = pins.iter().find(|pin| pin.items.is_empty()) else {
+            return;
+        };
+        let target = target.target.clone();
+        let size = physical_size(36.0, self.scale.get());
+        let theme = self.settings_window.global::<ThemeTokens>();
+        let icons: Vec<_> = IconStyle::ALL
+            .into_iter()
+            .flat_map(|style| {
+                let look = icon_look(&theme, style);
+                look.draw(&[size], |sizes| domain.platform.load_icon(&target, sizes))
+            })
+            .collect();
+        self.settings_window
+            .set_dock_icon_samples(icon_model(&icons));
     }
 
     pub(super) fn show_feedback(&self, result: Result<String, String>) {
@@ -665,8 +694,16 @@ impl AppController {
                 if old.top_bar != new.top_bar {
                     self.refresh_top_bar_clock();
                 }
-                if old.dock.style != new.dock.style || old.top_bar.style != new.top_bar.style {
+                let has_new_bar_icons = old.top_bar.icon_style != new.top_bar.icon_style;
+                if old.dock.style != new.dock.style
+                    || old.top_bar.style != new.top_bar.style
+                    || has_new_bar_icons
+                {
                     self.style_panels();
+                }
+                if has_new_bar_icons {
+                    self.show_brand_images();
+                    self.refresh_dock_tasks();
                 }
                 self.sync_settings_view();
                 // Loading every icon again takes long enough to notice.
@@ -704,14 +741,18 @@ fn toggle_text(toggle: SettingsToggle) -> (&'static str, &'static str) {
         SettingsToggle::ClockDate => ("Show the date", ""),
         SettingsToggle::FullScreenStart => (
             "Open Start on the whole screen",
-            "The Quayra button in the Dock shows all apps. If this is off, it opens the search.",
+            "Shows all apps. If this is off, the small search window opens instead.",
         ),
         SettingsToggle::LaunchBounce => ("Bounce icons while an app starts", ""),
         SettingsToggle::ReplaceTaskbar => (
             "Hide the Windows taskbar",
             "It comes back when you quit Quayra.",
         ),
-        SettingsToggle::ShowStart => ("Windows Start button", ""),
+        SettingsToggle::ShowStart => ("Start button", ""),
+        SettingsToggle::StartButton => (
+            "Open Quayra with the Start button",
+            "The Windows logo in the Dock. If this is off, it opens the Start menu of Windows.",
+        ),
         SettingsToggle::WindowsKey => (
             "Open Quayra with the Windows key",
             "Replaces the Start menu. Shortcuts such as Win+E still work.",
@@ -781,6 +822,7 @@ fn config_toggle(config: &mut AppConfig, toggle: SettingsToggle) -> Option<&mut 
         SettingsToggle::Agenda => &mut config.calendar.agenda,
         SettingsToggle::ScreenTime => &mut config.screen_time.enabled,
         SettingsToggle::ShowStart => &mut config.dock.show_start,
+        SettingsToggle::StartButton => &mut config.launcher.start_button,
         SettingsToggle::WindowsKey => &mut config.launcher.windows_key,
         SettingsToggle::ReplaceTaskbar => &mut config.top_bar.hide_windows_taskbar,
         SettingsToggle::TopBar => &mut config.top_bar.enabled,

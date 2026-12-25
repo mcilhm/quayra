@@ -8,8 +8,9 @@ use slint::winit_030::{winit, WinitWindowAccessor};
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, VecModel};
 use windows::Win32::Foundation::HWND;
 
+use crate::brand_icon::brand_icon;
 use crate::features::clipboard_history::Clip;
-use crate::features::config::schema::{Accent, AppConfig, ThemeMode};
+use crate::features::config::schema::{AppConfig, ThemeMode};
 use crate::features::config::{load_or_init_config_at, resolve_config_path};
 use crate::features::dock::{merge_pins, DockModel};
 use crate::features::files::FileIndex;
@@ -33,12 +34,12 @@ use crate::os::windows::window_style::{
 use crate::os::windows::window_tasks::{WindowTask, WindowTaskId};
 use crate::os::windows::windows_key::WindowsKeyHook;
 use crate::os::windows::WindowsPlatform;
-use crate::ui_bridge::brand_image;
-use crate::ui_bridge::dock_vm::{apply_dock_view_state, sync_brand_icons};
+use crate::ui_bridge::dock_vm::apply_dock_view_state;
 use crate::ui_bridge::launcher_vm::{
     sync_clip_detail, sync_launcher_mode, sync_launcher_rows, LAUNCHER_LOGICAL_HEIGHT,
     LAUNCHER_LOGICAL_WIDTH,
 };
+use crate::ui_bridge::{brand_image, icon_look, physical_size, rgba_icon_to_slint_image};
 use crate::{
     DockWindow, FlyoutWindow, LauncherRowData, LauncherWindow, PreviewWindow, SettingsWindow,
     ThemeTokens, TopBarWindow,
@@ -163,6 +164,10 @@ impl AppController {
         let scale = primary_monitor_metrics().scale_factor;
 
         let dock_window = DockWindow::new()?;
+        // Some icon styles use the colors of the theme.
+        let theme = dock_window.global::<ThemeTokens>();
+        theme.set_dark_mode(dark);
+        theme.set_accent_index(outcome.config.general.accent as i32);
         let top_bar_window = TopBarWindow::new()?;
         let settings_window = SettingsWindow::new()?;
         let preview_window = PreviewWindow::new()?;
@@ -176,7 +181,6 @@ impl AppController {
             &dock_window,
             &dock_model,
             &outcome.config.dock,
-            dark,
             scale,
             &mut platform,
         );
@@ -347,7 +351,16 @@ impl AppController {
             }
         });
 
-        self.dock_window.on_start_activated(open_start_menu);
+        let weak = Rc::downgrade(self);
+        self.dock_window.on_start_activated(move || {
+            if let Some(ctrl) = weak.upgrade() {
+                if ctrl.domain.borrow().config.launcher.start_button {
+                    ctrl.toggle_start();
+                } else {
+                    open_start_menu();
+                }
+            }
+        });
         let weak = Rc::downgrade(self);
         self.dock_window.on_folder_opened(move |index, center| {
             if let Some(ctrl) = weak.upgrade() {
@@ -429,13 +442,6 @@ impl AppController {
                     }
                 }
             });
-
-        let weak_toggle = Rc::downgrade(self);
-        self.dock_window.on_toggle_launcher(move || {
-            if let Some(ctrl) = weak_toggle.upgrade() {
-                ctrl.toggle_start();
-            }
-        });
     }
 
     fn wire_launcher_callbacks(self: &Rc<Self>) {
@@ -768,25 +774,26 @@ impl AppController {
 
     /// After the theme, the accent, or animations changed, here or in Windows settings.
     fn refresh_appearance(&self) {
+        let dock_look = || {
+            let style = self.domain.borrow().config.dock.icon_style;
+            icon_look(&self.dock_window.global::<ThemeTokens>(), style)
+        };
+        let old = dock_look();
         self.apply_theme();
         self.show_brand_images();
-        sync_brand_icons(
-            &self.dock_window,
-            &self.domain.borrow().config.dock,
-            self.is_dark(),
-            self.scale.get(),
-        );
+        if dock_look() == old {
+            self.refresh_dock_tasks();
+        } else {
+            self.rebuild_dock();
+        }
     }
 
     fn apply_theme(&self) {
         let dark = self.is_dark();
         let (accent, motion) = {
             let general = &self.domain.borrow().config.general;
-            let accent = Accent::ALL
-                .iter()
-                .position(|accent| *accent == general.accent);
             (
-                accent.unwrap_or(0) as i32,
+                general.accent as i32,
                 general.animations && windows_animates(),
             )
         };
@@ -828,10 +835,14 @@ impl AppController {
         let image = |logical| brand_image(dark, logical, self.scale.get());
         // The scale may have changed, and with it the size of every icon in the bar.
         self.bar_icons.borrow_mut().clear();
-        self.top_bar_window.set_brand_icon(image(18.0));
+        let size = physical_size(18.0, self.scale.get());
+        let style = self.domain.borrow().config.top_bar.icon_style;
+        let look = icon_look(&self.top_bar_window.global::<ThemeTokens>(), style);
+        let bar_mark = rgba_icon_to_slint_image(&look.toned(brand_icon(dark, size)));
+        self.top_bar_window.set_brand_icon(bar_mark.clone());
         self.launcher_window.set_brand_icon(image(18.0));
         self.settings_window.set_brand_icon(image(28.0));
-        self.settings_window.set_bar_logo(image(18.0));
+        self.settings_window.set_bar_logo(bar_mark);
     }
 
     fn sync_windows_key(&self) {
