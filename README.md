@@ -6,6 +6,13 @@ the agenda.
 
 ## Install
 
+Download `Quayra-Setup-<version>.exe` from the releases on GitHub and run it. It needs no administrator
+rights and installs over an older version. Windows may warn about an unknown publisher, because the
+file is not signed: choose **More info**, then **Run anyway**. Remove Quayra in Windows settings under
+Apps. Your settings in `%APPDATA%\Quayra` are kept.
+
+### From source
+
 You need [Rust](https://rustup.rs) and the Visual Studio Build Tools with the C++ workload.
 
 ```powershell
@@ -13,14 +20,17 @@ You need [Rust](https://rustup.rs) and the Visual Studio Build Tools with the C+
 ```
 
 The script builds Quayra, installs it in `%LOCALAPPDATA%\Programs\Quayra`, and adds a Start menu
-shortcut. Run it with `-Uninstall` to remove Quayra.
+shortcut. Run it with `-Uninstall` to remove Quayra. [installer.iss](scripts/installer.iss) makes the setup
+file with [Inno Setup](https://jrsoftware.org/isinfo.php).
+
+If the build stops with `STATUS_STACK_BUFFER_OVERRUN`, the computer ran out of memory. Close a few
+large apps and run the script again.
+
+### Before the first start
 
 Close Muelle, Raycast, or PowerToys Run first. They use the same taskbar or the same `Alt+Space`
 shortcut. To start Quayra with Windows, turn on **Start with Windows** on the first page of Quayra
 settings. The switch also shows when Task Manager has turned the startup entry off.
-
-If the build stops with `STATUS_STACK_BUFFER_OVERRUN`, the computer ran out of memory. Close a few
-large apps and run the script again.
 
 ## Appearance
 
@@ -29,14 +39,18 @@ Quayra settings has pages for the look of everything:
 | Page | Choices |
 | --- | --- |
 | Appearance | Light, dark, or like Windows; eight accent colors; animations on or off |
-| Wallpaper | 16 photos, changed by hand or by Windows every 30 minutes, hour, or day |
-| Dock | Floating, Glass, Solid, Capsule, Panel, or Icons only; five icon styles; three ways to mark running apps |
-| Top bar | Full width, Glass, Solid, Floating, or Islands; five icon styles; its height; the clock |
+| Wallpaper | 16 photos in 4K, changed by hand or by Windows every 30 minutes, hour, or day |
+| Dock | Floating, Glass, Solid, Capsule, Panel, or Icons only; six icon styles; three ways to mark running apps |
+| Top bar | Full width, Glass, Solid, Floating, or Islands; six icon styles; its height; the clock |
 
-The icon styles are Original, Rounded and Circle (on a plate), Monochrome, and Accent color. The Dock
-and the top bar each have their own.
+The icon styles are Original, Color tiles, Color circles, Glass, Monochrome, and Accent color. A color
+tile takes a color that suits its icon. The Dock and the top bar each have their own style, and Start
+follows the Dock.
 
-The photos are under CC0, so anyone may use and share them.
+Windows 11 keeps a wallpaper for each virtual desktop. A photo you choose in Quayra appears on the
+others as soon as you go there. If you then choose another one for a desktop in Windows settings, it stays.
+
+The photos are under CC0 or in the public domain, so anyone may use and share them.
 [assets/wallpapers/CREDITS.md](assets/wallpapers/CREDITS.md) names the photographers and sources. Put
 your own pictures into the same folder with **Open folder** on the Wallpaper page.
 
@@ -44,16 +58,19 @@ Glass lets more of the background through. Its icons and main text stay readable
 
 ## Start
 
-The Windows logo in the Dock opens Start: all apps on the whole screen, over a blurred copy of your
-wallpaper. The Windows key and a hot corner can open it too.
+The Windows logo in the Dock opens Start on the whole screen, over a blurred copy of your wallpaper.
+The Windows key and a hot corner can open it too. The left panel has the time, the weather, the next
+prayer or event, your folders, and the power options. The right one has the search, your favorites,
+and all apps. Favorites are the apps you open most, followed by the ones in the Dock.
 
 | Action | Result |
 | --- | --- |
 | Type | Searches like the launcher |
 | Arrow keys, then `Enter` | Chooses and opens an app |
+| `Tab` | Goes to the folders and buttons on the left |
 | Mouse wheel, `Page Up`, `Page Down` | Turns the page |
 | Right-click an app | Pins it to the Dock or removes it |
-| `Esc`, or a click next to the apps | Closes Start |
+| `Esc`, or a click next to the panels | Closes Start |
 
 To open the small search window instead, turn off **Open Start on the whole screen** on the Start and
 search page.
@@ -70,6 +87,17 @@ search page.
 | Network, volume, battery | Wi-Fi, Bluetooth, volume, brightness, media, dark mode, CPU and memory load, battery of Bluetooth devices |
 | Weather or clock | Calendar, prayer times, and agenda |
 | Bell | Notifications, grouped by app. Older ones are folded away under the newest |
+
+In the controls, click **Wi-Fi**, **Bluetooth**, or the arrow next to the volume for a list:
+
+| List | What it shows and does |
+| --- | --- |
+| Wi-Fi | Networks nearby. Click a saved one to connect. For a new one, the list of Windows opens and asks for the password |
+| Bluetooth | Paired devices, whether they are connected, and their battery. Connect and pair them in Bluetooth settings |
+| Sound output | Speakers and headphones. Click one to use it |
+
+The round symbol of Wi-Fi and Bluetooth turns them on and off. Windows 11 only shows networks to apps
+while location access is on.
 
 A microphone or camera icon appears while an app uses one. The keyboard language appears if you
 have more than one. Choose the place of each item in Quayra settings, on the Top bar page.
@@ -88,6 +116,10 @@ Their icons appear after you restart those apps, or if Quayra starts before them
 On the Start and search page of Quayra settings you choose which Start the Windows logo and the
 Windows key open. The logo opens Quayra's unless you change it, the key the one of Windows. Shortcuts
 such as Win+E still work. The Dock page can hide the logo.
+
+While a program that runs as administrator is active, Windows does not tell Quayra about the Windows
+key. Its own Start then shows for a moment before Quayra's takes its place. This needs the setting that
+hides the Windows taskbar.
 
 ## Dock
 
