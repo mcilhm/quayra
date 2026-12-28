@@ -1,27 +1,28 @@
 # Wallpapers
 
-All photos are under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/): anyone may copy,
-change, and share them for any purpose without asking. They come from Unsplash, which used CC0 until
-June 2017, through Wikimedia Commons. The page of each photo states the license, checked on
-2026-12-25. The files here are scaled to 2560 pixels, and some are cropped.
+Anyone may copy, change, and share these photos for any purpose without asking. 14 of them are under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). They come from Unsplash, which used CC0
+until June 2017. The other two are works of the United States government and in the public domain. All
+were downloaded from Wikimedia Commons. The page of each photo states the license, checked on
+2026-12-28. The files here are 3840 pixels wide, and most are cropped to 16:10.
 
-CC0 does not ask for credit. Here it is anyway.
+Neither license asks for credit. Here it is anyway.
 
-| File | Photographer | Source |
-| --- | --- | --- |
-| `autumn-aurora.jpg` | Alan Labisch | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Colorful_aurora_borealis_(Unsplash).jpg) |
-| `black-sea-swell.jpg` | Tobias van Schneider | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Monochrome_icelandic_waves_(Unsplash).jpg) |
-| `blue-dusk.jpg` | Fré Sonneveld | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Hazy_mountaintops_at_dusk_(Unsplash).jpg) |
-| `desert-night.jpg` | Jared Evans | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Clear_Desert_Night_Sky_(Unsplash).jpg) |
-| `dusk-dunes.jpg` | Joe Mania | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Desert_Dunes_(Unsplash).jpg) |
-| `fog-peak.jpg` | Slawek K | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Fog-shrouded_mountain_peak_(Unsplash).jpg) |
-| `granite-autumn.jpg` | Ales Krivec | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Impressive_granite_mountain_(Unsplash).jpg) |
-| `kirkjufell.jpg` | Ivars Krutainis | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Kirkjufell_mountain_(Unsplash).jpg) |
-| `lapland-frost.jpg` | Vincent Guth | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Aurora_borealis_over_Lapland_(Unsplash).jpg) |
-| `last-light.jpg` | Kaidi Guo | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Burning_Mountain_(Unsplash).jpg) |
-| `night-lake.jpg` | Blake Richard Verdoorn | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Blake_Richard_Verdoorn_2015-07-15_(Unsplash).jpg) |
-| `northern-lights.jpg` | Johannes Groll | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Lofoten,_Norway_(Unsplash).jpg) |
-| `ocean-foam.jpg` | Jeremy Bishop | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Ocean_Foam_(Unsplash).jpg) |
-| `red-dunes.jpg` | Fabian Struwe | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Sandscape_(Unsplash).jpg) |
-| `shoreline.jpg` | Matthew Kane | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Drone_view_of_ocean_waves_1_(Unsplash).jpg) |
-| `white-dunes.jpg` | S B | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Sandy_Designs_(Unsplash).jpg) |
+| File | Photographer | License | Source |
+| --- | --- | --- | --- |
+| `above-the-clouds.jpg` | Liane Metzler | CC0 | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Summer_above_the_clouds_(Unsplash).jpg) |
+| `blue-haze.jpg` | Alexandre Godreau | CC0 | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Clouds_sea_(Unsplash).jpg) |
+| `cliff-sunset.jpg` | Arthur Poulin | CC0 | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Arthur_Poulin_2016-05-23_(Unsplash).jpg) |
+| `cosmic-cliffs.jpg` | NASA, ESA, CSA, and STScI | Public domain | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:NASA%E2%80%99s_Webb_Reveals_Cosmic_Cliffs,_Glittering_Landscape_of_Star_Birth.jpg) |
+| `crimson-hills.jpg` | MontyLov | CC0 | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Pink_sunset_over_a_river_town_(Unsplash).jpg) |
+| `forest-shore.jpg` | Wil Stewart | CC0 | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Red_path_along_blue_lake_(Unsplash).jpg) |
+| `green-ridges.jpg` | Jorge Illich-Gejo | CC0 | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:The_forest_at_sunset_(Unsplash).jpg) |
+| `half-dome.jpg` | Tommy Lisbin | CC0 | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Sunset_Half_Dome_Falls_(Unsplash).jpg) |
+| `lake-ridges.jpg` | Robert Magnusson | CC0 | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Large_mountain_lake_(Unsplash).jpg) |
+| `matterhorn.jpg` | Sam Ferrara | CC0 | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Matterhorn_sunset_2016_(Unsplash).jpg) |
+| `milky-way.jpg` | Jeremy Thomas | CC0 | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Stars_Galaxy_Rocky_Mountain_(Unsplash).jpg) |
+| `moraine-snow.jpg` | Andreea Chidu | CC0 | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Moraine_Lake_(Unsplash).jpg) |
+| `rose-dunes.jpg` | Bob Wick, Bureau of Land Management | Public domain | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Utah_Dunes_Landscape_-_West_Desert_District.jpg) |
+| `still-water.jpg` | Anubhav Saxena | CC0 | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Lake_Wenatchee_(Unsplash).jpg) |
+| `teal-lake.jpg` | Greg Shield | CC0 | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Three-pronged_lake_(Unsplash).jpg) |
+| `treetops.jpg` | Ozark Drones | CC0 | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Aerial_view_of_a_forest_(Unsplash).jpg) |

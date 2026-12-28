@@ -50,6 +50,16 @@ Stop-Quayra
 New-Item -ItemType Directory -Force $installDir | Out-Null
 Copy-Item $built $installed -Force
 New-Item -ItemType Directory -Force $wallpapers | Out-Null
+# Pictures of an older version. Only the ones it lists as its own; the folder may hold others.
+$credits = Join-Path $wallpapers 'CREDITS.md'
+if (Test-Path $credits) {
+    [regex]::Matches((Get-Content $credits -Raw), '(?m)^\| `([\w-]+\.jpg)`') | ForEach-Object {
+        $old = $_.Groups[1].Value
+        if (-not (Test-Path (Join-Path $pictures $old))) {
+            Remove-Item (Join-Path $wallpapers $old) -ErrorAction SilentlyContinue
+        }
+    }
+}
 Copy-Item (Join-Path $pictures '*') $wallpapers -Force
 
 $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
