@@ -6,9 +6,9 @@ use std::rc::Rc;
 
 use quayra::ui_bridge::update_rows;
 use quayra::{
-    FlyoutPage, FlyoutWindow, LauncherWindow, NotificationData, QuickData, SettingsItemData,
-    SettingsToggle, SettingsToggleData, SettingsWindow, ShortcutData, StartAppData, ThemeTokens,
-    TrayItemData, WallpaperData,
+    FlyoutPage, FlyoutWindow, LauncherWindow, ListedData, NotificationData, PlaceData, QuickData,
+    SettingsItemData, SettingsToggle, SettingsToggleData, SettingsWindow, ShortcutData,
+    StartAppData, ThemeTokens, TrayItemData, WallpaperData,
 };
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Key, Platform, PlatformError, WindowAdapter, WindowEvent};
@@ -135,8 +135,8 @@ fn settings(log: &Rc<RefCell<Vec<String>>>) {
     }
     let styles: Vec<String> = (0..6).map(|style| format!("DockStyle {style}")).collect();
     assert_eq!(walk(window, log, Key::Return, 6), styles);
-    let icons: Vec<String> = (0..5).map(|style| format!("DockIcons {style}")).collect();
-    assert_eq!(walk(window, log, Key::Return, 5), icons);
+    let icons: Vec<String> = (0..6).map(|style| format!("DockIcons {style}")).collect();
+    assert_eq!(walk(window, log, Key::Return, 6), icons);
     let sizes = walk(window, log, Key::RightArrow, 3);
     assert_eq!(sizes, ["Icon 45", "MagnifiedIcon 61", "DockMargin 12"]);
 
@@ -150,8 +150,8 @@ fn settings(log: &Rc<RefCell<Vec<String>>>) {
     }
     let styles: Vec<String> = (0..5).map(|style| format!("BarStyle {style}")).collect();
     assert_eq!(walk(window, log, Key::Return, 5), styles);
-    let icons: Vec<String> = (0..5).map(|style| format!("BarIcons {style}")).collect();
-    assert_eq!(walk(window, log, Key::Return, 5), icons);
+    let icons: Vec<String> = (0..6).map(|style| format!("BarIcons {style}")).collect();
+    assert_eq!(walk(window, log, Key::Return, 6), icons);
     settings.set_bar_height(32);
     assert_eq!(walk(window, log, Key::RightArrow, 1), ["BarHeight 33"]);
     press(window, Key::Tab);
@@ -217,22 +217,51 @@ fn flyouts(log: &Rc<RefCell<Vec<String>>>) {
     flyout.set_quick(QuickData {
         has_wifi: true,
         has_bluetooth: true,
+        has_volume: true,
+        wifi: true,
         has_media: true,
         ..Default::default()
     });
     open(FlyoutPage::Controls);
     let expected = [
+        "WifiList",
         "Wifi",
+        "BluetoothList",
         "Bluetooth",
         "DarkMode",
         "Screenshot",
+        "Mute",
+        "SoundList",
         "Previous",
         "PlayPause",
         "Next",
         "Settings",
         "Power",
     ];
-    assert_eq!(walk(window, log, Key::Space, 9), expected);
+    // The slider for the volume does not listen to the space bar.
+    assert_eq!(walk(window, log, Key::Space, 14), expected);
+
+    let network = |active, can_choose| ListedData {
+        active,
+        can_choose,
+        ..Default::default()
+    };
+    flyout.set_listed(list(vec![
+        network(true, false),
+        network(false, true),
+        network(false, false),
+    ]));
+    flyout.on_listed_back(record!(log, "back"));
+    flyout.on_listed_chosen(record!(log, "choose {}", index));
+    flyout.on_listed_left(record!(log, "leave"));
+    flyout.on_listed_settings_opened(record!(log, "settings"));
+    open(FlyoutPage::Wifi);
+    let expected = ["back", "Wifi", "leave", "choose 1", "settings"];
+    assert_eq!(walk(window, log, Key::Return, 5), expected);
+    // Bluetooth is off, so only what is around the list stays.
+    open(FlyoutPage::Bluetooth);
+    let expected = ["back", "Bluetooth", "settings"];
+    assert_eq!(walk(window, log, Key::Return, 3), expected);
 
     open(FlyoutPage::Calendar);
     assert_eq!(walk(window, log, Key::Return, 2), ["month -1", "month 1"]);
@@ -292,6 +321,7 @@ fn start(log: &Rc<RefCell<Vec<String>>>) {
     start.set_screen_width(1280.0);
     start.set_screen_height(720.0);
     let app = |index| StartAppData {
+        index,
         name: slint::format!("App {index}"),
         ..Default::default()
     };
@@ -307,7 +337,7 @@ fn start(log: &Rc<RefCell<Vec<String>>>) {
     // Without a choice, Enter must not open an app the user cannot see.
     press(window, Key::Return);
     assert!(log.borrow().is_empty());
-    // 8 columns and 4 rows fit here, so a page has 32 apps.
+    // 6 columns and 4 rows fit here, so a page has 24 apps.
     for key in [
         Key::RightArrow,
         Key::RightArrow,
@@ -320,9 +350,43 @@ fn start(log: &Rc<RefCell<Vec<String>>>) {
     }
     assert_eq!(
         *log.borrow(),
-        ["app 0", "app 1", "app 9", "app 32", "app 31"]
+        ["app 0", "app 1", "app 7", "app 24", "app 23"]
     );
     log.borrow_mut().clear();
+
+    // Favorites are a row above the first one, and leave room for 2 rows of apps.
+    start.set_favorites(list(vec![app(40), app(50), app(60)]));
+    start.invoke_reset_grid();
+    for key in [
+        Key::DownArrow,
+        Key::RightArrow,
+        Key::DownArrow,
+        Key::RightArrow,
+        Key::UpArrow,
+        Key::RightArrow,
+    ] {
+        press(window, key);
+        press(window, Key::Return);
+    }
+    assert_eq!(
+        *log.borrow(),
+        ["app 40", "app 50", "app 1", "app 2", "app 60", "app 0"]
+    );
+    log.borrow_mut().clear();
+
+    // Tab leaves the search for the places on the left, and Esc still closes Start from there.
+    start.set_places(list(vec![PlaceData::default(); 2]));
+    start.on_place_opened(record!(log, "place {}", index));
+    start.on_settings_requested(record!(log, "settings"));
+    start.on_lock_requested(record!(log, "lock"));
+    start.on_power_requested(record!(log, "power"));
+    let expected = ["place 0", "place 1", "settings", "lock", "power"];
+    assert_eq!(walk(window, log, Key::Return, 5), expected);
+    log.borrow_mut().clear();
+    press(window, Key::Escape);
+    assert_eq!(*log.borrow(), ["escape"]);
+    log.borrow_mut().clear();
+    start.invoke_focus_search();
 
     press(window, "n");
     start.set_browses(false);

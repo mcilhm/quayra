@@ -1,11 +1,12 @@
 import { ThemeTokens } from "../theme/tokens.slint";
-import { Glyph, Label } from "controls.slint";
+import { IconTile, Label } from "controls.slint";
 
 export component ResultItem inherits Rectangle {
     in property <string> title;
     in property <string> subtitle;
     in property <string> category;
     in property <string> glyph;
+    in property <int> hue;
     in property <image> icon;
     in property <bool> has-icon;
     in property <bool> selected;
@@ -14,7 +15,7 @@ export component ResultItem inherits Rectangle {
     callback clicked();
 
     height: 48px;
-    border-radius: ThemeTokens.radius-card;
+    border-radius: ThemeTokens.radius-panel;
     background: root.selected ? ThemeTokens.selected : area.has-hover ? ThemeTokens.hover : transparent;
     animate background { duration: ThemeTokens.quick; }
 
@@ -30,15 +31,7 @@ export component ResultItem inherits Rectangle {
                 height: self.width;
                 source: root.icon;
             }
-            if !root.has-icon : Rectangle {
-                width: 28px;
-                height: 28px;
-                border-radius: ThemeTokens.radius-card;
-                background: ThemeTokens.card;
-                border-width: 1px;
-                border-color: ThemeTokens.border;
-                Glyph { text: root.glyph; font-size: 14px; }
-            }
+            if !root.has-icon : IconTile { glyph: root.glyph; hue: root.hue; size: 28px; }
         }
 
         VerticalLayout {

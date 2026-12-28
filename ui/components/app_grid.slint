@@ -1,7 +1,9 @@
 import { ThemeTokens } from "../theme/tokens.slint";
-import { FocusRing, Label } from "controls.slint";
+import { FocusRing, Heading, Label } from "controls.slint";
 
 export struct StartAppData {
+    // Position in the list of all apps.
+    index: int,
     name: string,
     initial: string,
     icon: image,
@@ -9,31 +11,106 @@ export struct StartAppData {
     pinned: bool,
 }
 
-// All apps in pages. The keyboard focus stays in the search field, which calls the functions.
+component AppTile inherits Rectangle {
+    in property <StartAppData> app;
+    in property <bool> selected;
+    callback activated(int);
+    callback pin-toggled(int);
+
+    tile := Rectangle {
+        width: parent.width - 10px;
+        height: 104px;
+        border-radius: ThemeTokens.radius-large;
+        background: area.pressed ? ThemeTokens.pressed : root.selected ? ThemeTokens.selected : area.has-hover ? ThemeTokens.hover : transparent;
+        animate background { duration: ThemeTokens.quick; }
+        if root.selected : FocusRing { radius: ThemeTokens.radius-large; }
+
+        // The icon rises under the pointer and goes down with a click.
+        private property <length> lift: area.pressed ? 2px : area.has-hover ? -3px : 0px;
+        animate lift { duration: ThemeTokens.enter; easing: ease-out-back; }
+        // Whole pixels, so the icon is copied instead of resampled.
+        if root.app.has-icon : Image {
+            width: round(52px / 1phx) * 1phx;
+            height: self.width;
+            y: round((12px + tile.lift) / 1phx) * 1phx;
+            source: root.app.icon;
+        }
+        if !root.app.has-icon : Rectangle {
+            y: 14px + tile.lift;
+            width: 48px;
+            height: 48px;
+            border-radius: ThemeTokens.radius-large;
+            background: ThemeTokens.card;
+            border-width: 1px;
+            border-color: ThemeTokens.border;
+            Label { text: root.app.initial; font-size: 18px; font-weight: 600; horizontal-alignment: center; }
+        }
+        Label {
+            x: 6px;
+            y: 72px;
+            width: parent.width - 12px;
+            height: 22px;
+            text: root.app.name;
+            font-size: 12.5px;
+            horizontal-alignment: center;
+        }
+    }
+    ContextMenuArea {
+        width: tile.width;
+        height: tile.height;
+        area := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            accessible-role: button;
+            accessible-label: root.app.name;
+            accessible-action-default => { root.activated(root.app.index); }
+            clicked => { root.activated(root.app.index); }
+        }
+        Menu {
+            MenuItem { title: "Open"; activated => { root.activated(root.app.index); } }
+            MenuItem {
+                title: root.app.pinned ? "Unpin from Dock" : "Pin to Dock";
+                activated => { root.pin-toggled(root.app.index); }
+            }
+        }
+    }
+}
+
+component GridTitle inherits Heading {
+    x: 6px;
+    height: 36px;
+    font-size: 15px;
+}
+
+// One row of favorites, and all apps in pages below it. The keyboard focus stays in the search
+// field, which calls the functions.
 export component AppGrid inherits Rectangle {
     in property <[StartAppData]> apps;
+    // The best first. Only as many as fit in one row are shown.
+    in property <[StartAppData]> favorites;
     callback activated(int);
     callback pin-toggled(int);
     callback dismissed();
 
     // Below the grid, for the page dots.
-    private property <length> dots-height: 44px;
-    private property <int> columns: clamp(floor((root.width - 160px) / 140px), 3, 8);
-    private property <int> rows: clamp(floor((root.height - root.dots-height) / 132px), 1, 6);
-    private property <length> cell-width: clamp((root.width - 160px) / root.columns, 100px, 172px);
-    private property <length> cell-height: clamp((root.height - root.dots-height) / root.rows, 116px, 156px);
-    private property <length> margin: (root.width - root.columns * root.cell-width) / 2;
-    private property <length> top: (root.height - root.dots-height - root.rows * root.cell-height) / 2;
+    private property <length> dots-height: 36px;
+    private property <int> columns: clamp(floor(root.width / 128px), 3, 9);
+    private property <length> cell-width: root.width / root.columns;
+    private property <int> favorite-count: min(root.favorites.length, root.columns);
+    private property <length> list-top: 36px + (root.favorite-count > 0 ? 112px + 12px + 36px : 0px);
+    private property <length> list-height: root.height - root.list-top - root.dots-height;
+    private property <int> rows: clamp(floor(root.list-height / 108px), 1, 6);
+    private property <length> cell-height: clamp(root.list-height / root.rows, 108px, 128px);
     private property <int> page-size: root.columns * root.rows;
     private property <int> pages: max(1, ceil(root.apps.length / root.page-size));
     private property <int> page;
-    // Chosen with the arrow keys, or -1.
+    // Chosen with the arrow keys, or -1. Only one of the two is in use.
     private property <int> selected: -1;
+    private property <int> favorite: -1;
     // Follows `page`. The new page glides the last bit into place instead of crossing the screen
     // with the old one, which would draw twice as much in every step.
     private property <float> position: root.page;
     animate position { duration: ThemeTokens.turn; easing: ease-out-quint; }
-    private property <length> glide: clamp(root.page - root.position, -1, 1) * 140px;
+    private property <length> glide: clamp(root.page - root.position, -1, 1) * 120px;
     // Adds up the small steps of a touchpad. One gesture turns one page.
     private property <length> scrolled;
 
@@ -41,6 +118,7 @@ export component AppGrid inherits Rectangle {
 
     public function reset() {
         root.selected = -1;
+        root.favorite = -1;
         root.page = 0;
     }
     public function turn(direction: int) {
@@ -49,15 +127,27 @@ export component AppGrid inherits Rectangle {
     }
     public function move(columns: int, rows: int) {
         if root.apps.length == 0 { return; }
-        if root.selected < 0 {
-            root.selected = root.page * root.page-size;
+        if root.selected < 0 && root.favorite < 0 {
+            if root.favorite-count > 0 { root.favorite = 0; }
+            else { root.selected = root.page * root.page-size; }
+        } else if root.favorite >= 0 {
+            if rows > 0 || root.favorite + columns >= root.favorite-count {
+                root.selected = min(root.page * root.page-size + (rows > 0 ? root.favorite : 0), root.apps.length - 1);
+                root.favorite = -1;
+            } else {
+                root.favorite = max(0, root.favorite + columns);
+            }
+        } else if rows < 0 && root.favorite-count > 0 && mod(root.selected, root.page-size) < root.columns {
+            root.favorite = min(mod(root.selected, root.columns), root.favorite-count - 1);
+            root.selected = -1;
         } else {
             root.selected = clamp(root.selected + columns + rows * root.columns, 0, root.apps.length - 1);
         }
-        root.page = floor(root.selected / root.page-size);
+        if root.selected >= 0 { root.page = floor(root.selected / root.page-size); }
     }
     public function activate-selected() {
-        if root.selected >= 0 { root.activated(root.selected); }
+        if root.favorite >= 0 { root.activated(root.favorites[root.favorite].index); }
+        else if root.selected >= 0 { root.activated(root.selected); }
     }
 
     clip: true;
@@ -75,67 +165,32 @@ export component AppGrid inherits Rectangle {
             return EventResult.accept;
         }
 
-        for app[index] in root.apps : Rectangle {
+        if root.favorite-count > 0 : GridTitle { y: 0px; text: "Favorites"; }
+        for app[index] in root.favorites : AppTile {
+            x: round(index * root.cell-width / 1phx) * 1phx;
+            y: 36px;
+            width: root.cell-width;
+            height: 112px;
+            visible: index < root.favorite-count;
+            app: app;
+            selected: root.favorite == index;
+            activated(app) => { root.activated(app); }
+            pin-toggled(app) => { root.pin-toggled(app); }
+        }
+
+        GridTitle { y: root.list-top - 36px; text: "All apps"; }
+        for app[index] in root.apps : AppTile {
             private property <int> place: mod(index, root.page-size);
             // On whole pixels also while gliding, so the icons can be copied instead of resampled.
-            x: round((root.margin + root.glide + mod(self.place, root.columns) * root.cell-width) / 1phx) * 1phx;
-            y: round((root.top + floor(self.place / root.columns) * root.cell-height) / 1phx) * 1phx;
+            x: round((root.glide + mod(self.place, root.columns) * root.cell-width) / 1phx) * 1phx;
+            y: round((root.list-top + floor(self.place / root.columns) * root.cell-height) / 1phx) * 1phx;
             width: root.cell-width;
             height: root.cell-height;
             visible: floor(index / root.page-size) == root.page;
-
-            tile := Rectangle {
-                width: parent.width - 12px;
-                height: 108px;
-                border-radius: ThemeTokens.radius-panel;
-                background: area.pressed ? ThemeTokens.pressed : area.has-hover || root.selected == index ? ThemeTokens.selected : transparent;
-                animate background { duration: ThemeTokens.quick; }
-                if root.selected == index : FocusRing { radius: ThemeTokens.radius-panel; }
-
-                VerticalLayout {
-                    padding: 12px;
-                    padding-bottom: 8px;
-                    spacing: 6px;
-                    Rectangle {
-                        height: 56px;
-                        // Whole pixels, so the icon is not resampled.
-                        if app.has-icon : Image {
-                            width: round(52px / 1phx) * 1phx;
-                            height: self.width;
-                            y: round((parent.height - self.height) / 2 / 1phx) * 1phx + (area.pressed ? 2px : 0px);
-                            source: app.icon;
-                        }
-                        if !app.has-icon : Rectangle {
-                            width: 48px;
-                            height: 48px;
-                            border-radius: ThemeTokens.radius-panel;
-                            background: ThemeTokens.card;
-                            border-width: 1px;
-                            border-color: ThemeTokens.border;
-                            Label { text: app.initial; font-size: 18px; font-weight: 600; horizontal-alignment: center; }
-                        }
-                    }
-                    Label { text: app.name; font-size: 12.5px; horizontal-alignment: center; }
-                }
-            }
-            ContextMenuArea {
-                width: tile.width;
-                height: tile.height;
-                area := TouchArea {
-                    mouse-cursor: MouseCursor.pointer;
-                    accessible-role: button;
-                    accessible-label: app.name;
-                    accessible-action-default => { root.activated(index); }
-                    clicked => { root.activated(index); }
-                }
-                Menu {
-                    MenuItem { title: "Open"; activated => { root.activated(index); } }
-                    MenuItem {
-                        title: app.pinned ? "Unpin from Dock" : "Pin to Dock";
-                        activated => { root.pin-toggled(index); }
-                    }
-                }
-            }
+            app: app;
+            selected: root.selected == index;
+            activated(app) => { root.activated(app); }
+            pin-toggled(app) => { root.pin-toggled(app); }
         }
     }
     rest := Timer {
@@ -158,11 +213,11 @@ export component AppGrid inherits Rectangle {
         for index in root.pages : Rectangle {
             width: 28px;
             Rectangle {
-                width: root.page == index ? 18px : 8px;
+                width: root.page == index ? 22px : 8px;
                 height: 8px;
                 border-radius: 4px;
-                background: root.page == index ? ThemeTokens.text-primary : dot.has-hover ? ThemeTokens.text-secondary : ThemeTokens.track;
-                animate width, background { duration: ThemeTokens.quick; }
+                background: root.page == index ? ThemeTokens.accent : dot.has-hover ? ThemeTokens.text-secondary : ThemeTokens.track;
+                animate width, background { duration: ThemeTokens.enter; easing: ease-out; }
             }
             dot := TouchArea {
                 mouse-cursor: MouseCursor.pointer;

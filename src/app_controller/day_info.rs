@@ -349,6 +349,15 @@ impl AppController {
         Some((event.title.clone(), (event.start - now) as i32))
     }
 
+    /// "Planning in 40 min". Empty without an event today or tomorrow.
+    pub(super) fn next_event_label(&self) -> String {
+        let is_on = self.domain.borrow().config.calendar.agenda;
+        let event = is_on.then(|| self.next_event()).flatten();
+        event.map_or(String::new(), |(title, left)| {
+            format!("{title} {}", left_label(left))
+        })
+    }
+
     /// Music while it plays, otherwise what comes up soon.
     pub(super) fn refresh_activity(&self) {
         let playing = self.now_playing().map(|media| {

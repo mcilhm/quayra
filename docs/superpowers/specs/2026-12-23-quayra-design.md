@@ -90,20 +90,27 @@ magnification.
   top bar have no other text, and no panel uses Glass.
 - The Dock has six styles and the top bar five. Windows rounds blurred windows by 8 px or not at all,
   so styles with other shapes (Capsule, Islands, Solid) are drawn by Slint without blur.
-- Icons have five styles. `icon_look.rs` redraws the pictures once when they are loaded, so a style
-  costs nothing while the Dock moves. The top bar draws its plates in Slint, because its symbols are
-  text. Symbols in the accent color need the darker tint, so the Glass bar uses it with that style.
+- Icons have six styles. `icon_look.rs` redraws the pictures once when they are loaded, so a style
+  costs nothing while the Dock moves. A tile takes the most common strong color of its picture: light
+  under most pictures, dark under a white one. A picture that is a tile already only gets the new
+  outline. The top bar draws its plates in Slint (`bar_look.slint`), because its symbols are text.
+  Symbols in the accent color need the darker tint, so the Glass bar uses it with that style.
+- Pages of the settings, folders in Start, and items of the bar have a symbol on a colored tile. The
+  colors are `tiles` in `tokens.slint`. The weather, the calendar, and other items have the same
+  color in the bar, in Start, and in the settings. The accent still marks only what is active or chosen.
 - Every control in the flyouts and in Quayra settings works with Tab, Enter, Space, and the arrow
   keys. `PressArea` in `controls.slint` provides this, and `tests/keyboard.rs` drives the real windows
   to check it. The Dock and the top bar never take the focus from an app, so the launcher has commands
   that open their panels. Lists change in place (`update_rows`), because a new model would drop the
   focus.
 - Quayra settings starts its pages with a miniature of what they change: the screen in both themes,
-  the Dock with its real icons and sizes, and the top bar with its items. The parts are in
-  `miniatures.slint`.
-- Motion answers the user and never loops. Its lengths are in `tokens.slint`: 120 ms under the
-  pointer, 170 ms for a panel that arrives, 100 ms for one that leaves, 240 ms for a page of Start. All
-  are zero if the user or Windows turned animations off.
+  the Dock with its real icons and sizes, and the top bar with its items, all over the wallpaper in
+  use. The parts are in `miniatures.slint`. The wallpaper is read in two sizes when the window opens
+  and freed when it closes.
+- Motion answers the user and never loops. Its lengths are in `tokens.slint`: 140 ms under the
+  pointer, 220 ms for a panel that arrives, 120 ms for one that leaves, 260 ms for the Dock and the bar,
+  340 ms for a page. What arrives starts fast and settles slowly. All are zero if the user or Windows
+  turned animations off.
 - Panels fade as whole windows (`appearance::set_opacity`). The compositor does that without drawing
   the panel again, which would cost much more on the CPU.
 - The interface is in English, in sentence case, and uses the Windows name where one exists, such
@@ -142,6 +149,11 @@ It compares keys and records none. It is off by default.
   an unassigned key just before the release. Sent with the press, it would arrive first and do nothing.
 - `winit` registers raw input, and Windows does not call the keyboard hook of a program with raw input
   while that program is active. Quayra removes it, or the second tap would open the Windows Start.
+- Windows calls no hook while a program with more rights is active, and goes on without a hook that
+  answers late. So the thread of the hook has the highest priority, and `IAppVisibility` reports when the
+  Windows Start opened anyway. Quayra then sends the key once more, which closes it, installs the hook
+  again, and opens its own Start 70 ms later. As long as the Windows Start is open, it keeps the focus.
+- Quayra leaves the Windows Start alone if the Dock opened it or if the Windows taskbar is visible.
 
 ## 7. Dock
 
@@ -153,9 +165,12 @@ It compares keys and records none. It is off by default.
   about 2 ms, three times as long as drawing the Dock. So the width of the strip depends only on
   whether the Dock is hovered, not on the icons. For the same reason, opening a window applies the
   blur to that window only.
-- `winit` writes its own window styles again whenever a window is hidden or shown. `keep_dock_style`
-  corrects them on the way in. Otherwise the Dock would take the focus after a full screen app, and
-  Windows could draw its old light blue frame around it.
+- `winit` writes its own window styles again whenever a window is hidden or shown. `keep_frameless`
+  corrects them on the way in, for the Dock, the bar, and all panels. Otherwise the Dock would take the
+  focus after a full screen app.
+- `winit` hides the title bar by answering `WM_NCCALCSIZE` itself. Windows then still believes that the
+  window has one, even without `WS_CAPTION`, and at times paints its old light blue title bar with a
+  close button over the content. So `keep_frameless` hands this message to Windows.
 - A folder is a pin with `items`. A folder with one app left becomes a normal pin again.
 - The Dock has one Start button and no icon of Quayra. Quayra settings and Quit are in its menu, in the
   menu of the top bar, and in the launcher.
@@ -179,9 +194,12 @@ It compares keys and records none. It is off by default.
 - Start is the launcher window with the size of the screen, so search, keys, and results are the same.
   It has its own list of apps, and shows it while nothing is typed.
 - The background is the wallpaper, reduced to 96 by 54 pixels and blurred when the wallpaper changes.
-  Opening Start only enlarges that. The large picture is freed when Start closes.
-- Icons are read ahead in a thread with the lowest priority and kept in the size of the grid, about
-  20 KB each. Turning Start off frees them.
+  Opening Start only enlarges that. The two panels of glass are drawn into the same picture, with less
+  of the wallpaper, so nothing has to be blended while Start moves. Secondary text keeps 4.5:1 on them
+  over any wallpaper. The large picture is freed when Start closes.
+- Favorites are the apps with the highest bonus in the search, then those pinned to the Dock.
+- Icons are read ahead in a thread with the lowest priority and kept in the size of the grid and the
+  icon style of the Dock, about 20 KB each. Turning Start off frees them.
 - Explorer reports a full screen app when Start opens. Quayra ignores that, or its own Dock would step
   aside.
 - Pinning an app resolves its shortcut, because the Dock recognizes windows by their program.
@@ -207,6 +225,10 @@ It compares keys and records none. It is off by default.
 - Wallpapers are files in the folder `wallpapers` next to `quayra.exe`, not part of the program. They
   take no memory, and the user can add more. Windows itself changes them on a schedule
   (`IDesktopWallpaper::SetSlideshow`), so Quayra needs no timer.
+- `SetWallpaper` only changes the virtual desktop in front. Writing the registry entries of the others
+  has no effect until Explorer restarts, and the interface that could change them is undocumented and
+  differs between builds. So `wallpaper.toml` holds the picture and the desktops that have it, and a
+  desktop gets it once, on the first visit. The slideshow covers all desktops by itself.
 - Only photos under CC0 or in the public domain are included. `CREDITS.md` has the source of each, and
   a test fails if one is missing there.
 
@@ -230,4 +252,13 @@ It compares keys and records none. It is off by default.
 - The shelf holds file paths in memory. Dragging a file out uses the drag and drop of Windows, so
   the receiving app decides whether to copy or move it.
 - Each corner with an action has a small invisible window that waits for the pointer.
+
+### Lists in the quick controls
+
+- `device_lists.rs` reads networks (`wlanapi`), paired Bluetooth devices, and speakers. An open list is
+  read every two seconds. Quayra looks for new networks once, when the list opens.
+- Quayra never handles a Wi-Fi password. It connects with saved profiles only, and for a new network it
+  opens the list of Windows (`ms-availablenetworks:`).
+- Windows has no public way to choose the speakers, so this uses `IPolicyConfig`, unchanged since
+  Windows 7. It has none to connect a Bluetooth device either, so the list only shows them.
 - Sleep, restart, shut down, and sign out in the system menu need a confirmation.

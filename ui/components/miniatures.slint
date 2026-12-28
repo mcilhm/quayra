@@ -1,4 +1,5 @@
 import { ThemeTokens } from "../theme/tokens.slint";
+import { BarItemKind, BarLook, BarPlate } from "bar_look.slint";
 import { Glyph, Label } from "controls.slint";
 
 export struct DockSampleData {
@@ -7,49 +8,66 @@ export struct DockSampleData {
 }
 
 export struct BarSampleData {
+    kind: BarItemKind,
     glyph: string,
     text: string,
-    // Quayra's mark or the active application.
-    is-logo: bool,
-    is-strong: bool,
+}
+
+// The wallpaper in the two sizes the miniatures need, so that nothing is resampled.
+export global Desktop {
+    in property <image> wide;
+    in property <image> small;
+}
+
+// A part of the desktop with its wallpaper.
+component DesktopPicture inherits Rectangle {
+    // Which part of the picture shows if there is not enough room: 0 the top, 1 the bottom.
+    in property <float> part: 0.5;
+    private property <bool> is-small: Desktop.small.width * 1phx >= root.width && Desktop.small.height * 1phx >= root.height;
+    background: ThemeTokens.wallpaper;
+    border-radius: ThemeTokens.radius-card;
+    clip: true;
+    picture := Image {
+        source: root.is-small ? Desktop.small : Desktop.wide;
+        width: max(1, self.source.width) * 1phx;
+        height: max(1, self.source.height) * 1phx;
+        x: round((parent.width - self.width) / 2 / 1phx) * 1phx;
+        y: round((parent.height - self.height) * root.part / 1phx) * 1phx;
+    }
 }
 
 // The bottom of a screen with the Dock in one of its styles, in the order of `DockStyle`.
-export component DockStyleSample inherits Rectangle {
+export component DockStyleSample inherits DesktopPicture {
     in property <int> style;
     private property <bool> is-panel: root.style == 4;
-    background: ThemeTokens.wallpaper;
-    border-radius: ThemeTokens.radius-control;
-    clip: true;
+    part: 1;
     Rectangle {
         y: parent.height - self.height - (root.is-panel ? 0px : 7px);
-        width: root.is-panel ? parent.width : 92px;
-        height: root.is-panel ? 24px : 22px;
-        border-radius: root.is-panel ? 0px : root.style == 3 ? self.height / 2 : root.style == 2 ? 7px : 4px;
+        width: root.is-panel ? parent.width : 98px;
+        height: 24px;
+        border-radius: root.is-panel ? 0px : root.style == 3 ? self.height / 2 : root.style == 2 ? 8px : 5px;
         background: root.style == 5 ? transparent
             : root.style == 1 ? ThemeTokens.surface.with-alpha(0.55)
             : root.style == 2 ? ThemeTokens.surface : ThemeTokens.surface.with-alpha(0.88);
         border-width: root.style == 2 ? 1px : 0px;
         border-color: ThemeTokens.border;
-        for index in 5 : Rectangle {
-            x: (parent.width - 76px) / 2 + index * 16px;
+        for hue[index] in [4, 0, 2, 5, 6] : Rectangle {
+            x: (parent.width - 80px) / 2 + index * 17px;
             width: 12px;
             height: 12px;
-            border-radius: 3px;
-            background: index == 1 ? ThemeTokens.accent : ThemeTokens.data-muted;
+            border-radius: 3.5px;
+            background: ThemeTokens.tiles[hue].top;
         }
     }
 }
 
 // The top of a screen with the bar in one of its styles, in the order of `BarStyle`.
-export component BarStyleSample inherits Rectangle {
+export component BarStyleSample inherits DesktopPicture {
     in property <int> style;
     private property <bool> is-apart: root.style >= 3;
     private property <color> plate: root.style == 1 ? ThemeTokens.surface.with-alpha(0.55)
         : root.style == 2 ? ThemeTokens.surface : ThemeTokens.surface.with-alpha(0.88);
-    background: ThemeTokens.wallpaper;
-    border-radius: ThemeTokens.radius-control;
-    clip: true;
+    part: 0;
     Rectangle {
         x: root.is-apart ? 6px : 0px;
         y: root.is-apart ? 6px : 0px;
@@ -73,44 +91,58 @@ export component BarStyleSample inherits Rectangle {
     }
 }
 
-// The active app and two symbols of the top bar, in the order of `IconStyle`.
-export component BarIconSample inherits Rectangle {
+// Real icons in one style.
+export component DockIconSample inherits DesktopPicture {
+    // One style after the other, each with the same number of icons.
+    in property <[image]> samples;
     in property <int> style;
-    background: ThemeTokens.wallpaper;
-    border-radius: ThemeTokens.radius-control;
-    clip: true;
+    private property <int> count: root.samples.length / 6;
+    part: 1;
     Rectangle {
-        width: 112px;
+        width: root.count * 42px + 12px;
+        height: 50px;
+        border-radius: ThemeTokens.radius-large;
+        background: ThemeTokens.surface.with-alpha(0.72);
+    }
+    for index in root.count : Image {
+        x: round((parent.width / 2 + (index - root.count / 2) * 42px + 3px) / 1phx) * 1phx;
+        width: round(36px / 1phx) * 1phx;
+        height: self.width;
+        source: root.samples[root.style * root.count + index];
+    }
+}
+
+// The active app and three symbols of the top bar, in the order of `IconStyle`.
+export component BarIconSample inherits DesktopPicture {
+    in property <int> style;
+    in property <image> app-icon;
+    part: 0;
+    Rectangle {
+        width: 136px;
         height: 34px;
-        border-radius: ThemeTokens.radius-card;
+        border-radius: 17px;
         background: ThemeTokens.surface;
-        for glyph[index] in ["", "\u{e701}", "\u{ea8f}"] : Rectangle {
-            x: 11px + index * 32px;
-            width: 26px;
-            height: 26px;
-            border-radius: root.style == 2 ? 13px : ThemeTokens.radius-card;
-            background: root.style == 1 || root.style == 2 ? ThemeTokens.hover : transparent;
-            if index == 0 : Rectangle {
-                width: 16px;
-                height: 16px;
-                border-radius: ThemeTokens.radius-control;
-                background: root.style == 3 ? ThemeTokens.data-muted : root.style == 4 ? ThemeTokens.accent : #2E8DE6;
+        Image { x: 12px; width: round(20px / 1phx) * 1phx; height: self.width; source: root.app-icon; }
+        for kind[index] in [BarItemKind.launcher, BarItemKind.status, BarItemKind.notifications] : Rectangle {
+            x: 42px + index * 29px;
+            width: 24px;
+            height: 24px;
+            BarPlate { style: root.style; hue: BarLook.hue(kind); }
+            Glyph {
+                text: index == 0 ? "\u{e721}" : index == 1 ? "\u{e701}" : "\u{ea8f}";
+                font-size: 13px;
+                color: BarLook.symbol-color(root.style);
             }
-            Glyph { text: glyph; font-size: 14px; color: root.style == 4 ? ThemeTokens.accent : ThemeTokens.text-primary; }
         }
     }
 }
 
 // The screen with Quayra on it, in the colors of one theme whichever is in use.
-export component MiniScreen inherits Rectangle {
+export component MiniScreen inherits DesktopPicture {
     in property <bool> dark: ThemeTokens.dark-mode;
     private property <color> surface: root.dark ? #1C1D20 : #F6F5F3;
     private property <color> ink: root.dark ? #FFFFFF3D : #00000033;
     private property <color> accent: root.dark ? ThemeTokens.accents[ThemeTokens.accent-index].dark : ThemeTokens.accents[ThemeTokens.accent-index].light;
-
-    border-radius: ThemeTokens.radius-control;
-    background: root.dark ? #3B3C42 : #D6D1C8;
-    clip: true;
 
     Rectangle {
         y: 0px;
@@ -124,10 +156,11 @@ export component MiniScreen inherits Rectangle {
         y: 8px + (parent.height - 34px) * 0.18;
         width: parent.width * 0.52;
         height: (parent.height - 34px) * 0.68;
-        border-radius: 3px;
+        border-radius: 4px;
         background: root.surface;
-        Rectangle { x: 6px; y: 6px; width: parent.width * 0.4; height: 3px; background: root.ink; }
+        Rectangle { x: 6px; y: 6px; width: parent.width * 0.4; height: 3px; border-radius: 1.5px; background: root.accent; }
         Rectangle { x: 6px; y: 14px; width: parent.width - 12px; height: 2px; background: root.ink; }
+        Rectangle { x: 6px; y: 20px; width: parent.width * 0.6; height: 2px; background: root.ink; }
     }
     Rectangle {
         y: parent.height - self.height - 5px;
@@ -135,18 +168,18 @@ export component MiniScreen inherits Rectangle {
         height: 13px;
         border-radius: 4px;
         background: root.surface;
-        for index in 5 : Rectangle {
+        for hue[index] in [4, 0, 2, 5, 6] : Rectangle {
             x: 4px + index * 10px;
             width: 8px;
             height: 8px;
-            border-radius: 2px;
-            background: index == 0 ? root.accent : root.ink;
+            border-radius: 2.5px;
+            background: ThemeTokens.tiles[hue].top;
         }
     }
 }
 
 // The real icons of the Dock at their real size, above the bottom edge of the screen.
-export component DockPreview inherits Rectangle {
+export component DockPreview inherits DesktopPicture {
     in property <[DockSampleData]> samples;
     in property <length> icon-size;
     in property <length> magnified-size;
@@ -162,17 +195,18 @@ export component DockPreview inherits Rectangle {
         return pow(cos(min(1, abs(index - floor(root.samples.length / 2)) / 2.5) * 90deg), 2);
     }
 
-    height: clamp(root.margin + root.magnified-size + 52px, 150px, 208px);
-    border-radius: ThemeTokens.radius-card;
-    background: ThemeTokens.wallpaper;
-    clip: true;
+    height: clamp(root.margin + root.magnified-size + 64px, 164px, 220px);
+    border-radius: ThemeTokens.radius-large;
+    part: 1;
 
     strip := Rectangle {
-        y: parent.height - self.height - (root.is-panel ? 0px : root.margin);
+        y: parent.height - self.height - (root.is-panel ? 0px : root.margin + 8px);
         width: root.is-panel ? parent.width : row.preferred-width;
         height: root.icon-size + 14px;
         border-radius: root.is-panel ? 0px : root.style == 3 ? self.height / 2 : root.style == 2 ? 16px : ThemeTokens.radius-panel;
-        background: root.style == 5 ? transparent : root.style == 1 ? ThemeTokens.surface.with-alpha(0.6) : ThemeTokens.surface;
+        background: root.style == 5 ? transparent
+            : ThemeTokens.surface.with-alpha(root.style == 1 ? 0.55 : root.style == 2 ? 1 : 0.88);
+        animate border-radius { duration: ThemeTokens.enter; easing: ease-out; }
         row := HorizontalLayout {
             alignment: center;
             y: parent.height - self.height;
@@ -195,7 +229,7 @@ export component DockPreview inherits Rectangle {
 }
 
 // The top bar with every item in its place.
-export component BarPreview inherits Rectangle {
+export component BarPreview inherits DesktopPicture {
     in property <[BarSampleData]> left-items;
     in property <[BarSampleData]> center-items;
     in property <[BarSampleData]> right-items;
@@ -206,14 +240,13 @@ export component BarPreview inherits Rectangle {
     in property <int> style;
     // In the order of `IconStyle`.
     in property <int> icon-style;
-    private property <bool> has-plates: root.icon-style == 1 || root.icon-style == 2;
     private property <bool> is-islands: root.style == 4;
     private property <length> gap: root.style >= 3 ? 8px : 0px;
+    private property <color> plate: ThemeTokens.surface.with-alpha(root.style == 1 ? 0.55 : root.style == 2 ? 1 : 0.88);
 
-    height: 104px;
-    border-radius: ThemeTokens.radius-card;
-    background: ThemeTokens.wallpaper;
-    clip: true;
+    height: 116px;
+    border-radius: ThemeTokens.radius-large;
+    part: 0;
 
     if root.shown : Rectangle {
         x: root.gap;
@@ -221,7 +254,7 @@ export component BarPreview inherits Rectangle {
         width: parent.width - 2 * root.gap;
         height: root.bar-height;
         border-radius: root.style == 3 ? ThemeTokens.radius-panel : 0px;
-        background: root.is-islands ? transparent : root.style == 1 ? ThemeTokens.surface.with-alpha(0.6) : ThemeTokens.surface;
+        background: root.is-islands ? transparent : root.plate;
         for group in [
             { items: root.left-items, place: 0 },
             { items: root.center-items, place: 1 },
@@ -230,35 +263,35 @@ export component BarPreview inherits Rectangle {
             x: group.place == 0 ? 0px : group.place == 1 ? (parent.width - self.width) / 2 : parent.width - self.width;
             width: row.preferred-width;
             border-radius: root.is-islands ? self.height / 2 : 0px;
-            background: root.is-islands && group.items.length > 0 ? ThemeTokens.surface : transparent;
+            background: root.is-islands && group.items.length > 0 ? root.plate : transparent;
             row := HorizontalLayout {
-                padding-left: 10px;
-                padding-right: 10px;
-                spacing: root.has-plates ? 4px : 9px;
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: root.icon-style > 0 ? 5px : 9px;
                 for item in group.items : Rectangle {
-                    private property <bool> plated: root.has-plates && (item.is-logo || item.glyph != "");
-                    width: max(content.preferred-width, self.plated ? 24px : 0px);
-                    Rectangle {
-                        height: 24px;
-                        border-radius: root.icon-style == 2 ? 12px : ThemeTokens.radius-card;
-                        background: parent.plated ? ThemeTokens.hover : transparent;
+                    private property <bool> plated: root.icon-style > 0 && item.glyph != "";
+                    width: max(content.preferred-width, self.plated ? 22px : 0px);
+                    if self.plated : BarPlate {
+                        height: 22px;
+                        style: root.icon-style;
+                        hue: BarLook.hue(item.kind);
                     }
                     content := HorizontalLayout {
-                        padding-left: parent.plated && !item.is-logo ? 5px : 0px;
+                        padding-left: parent.plated ? 5px : 0px;
                         padding-right: self.padding-left;
                         alignment: center;
                         spacing: 6px;
-                        if item.is-logo : VerticalLayout {
+                        if item.kind == BarItemKind.system : VerticalLayout {
                             alignment: center;
-                            Image { width: round(18px / 1phx) * 1phx; height: self.width; source: root.logo; }
+                            Image { width: round(20px / 1phx) * 1phx; height: self.width; source: root.logo; }
                         }
                         if item.glyph != "" : Glyph {
                             text: item.glyph;
-                            font-size: 13px;
-                            letter-spacing: 4px;
-                            color: root.icon-style == 4 ? ThemeTokens.accent : ThemeTokens.text-primary;
+                            font-size: 12px;
+                            letter-spacing: item.kind == BarItemKind.status ? 4px : 0px;
+                            color: BarLook.symbol-color(root.icon-style);
                         }
-                        if item.text != "" : Label { text: item.text; font-size: 12px; font-weight: item.is-strong ? 600 : 400; }
+                        if item.text != "" : Label { text: item.text; font-size: 12px; font-weight: item.kind == BarItemKind.foreground ? 600 : 400; }
                     }
                 }
             }

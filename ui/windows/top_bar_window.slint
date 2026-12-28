@@ -1,9 +1,6 @@
 import { ThemeTokens } from "../theme/tokens.slint";
+import { BarItemKind, BarLook, BarPlate } from "../components/bar_look.slint";
 import { Glyph, Label } from "../components/controls.slint";
-
-export enum BarItemKind {
-    system, foreground, activity, launcher, task-view, tray, shelf, sensors, language, status, weather, notifications, settings, clock,
-}
 
 // How the bar is drawn. Blurring and its strength are up to Windows, so `band` covers several styles.
 export enum BarShape { band, floating, islands }
@@ -59,20 +56,28 @@ component BarItem inherits Rectangle {
         : root.kind == BarItemKind.weather ? root.weather
         : root.kind == BarItemKind.status ? root.battery : "";
 
-    private property <bool> plated: (root.icon-style == 1 || root.icon-style == 2) && (root.kind == BarItemKind.system || root.glyph != "");
+    // The app icon comes with a tile of its own.
+    private property <bool> plated: root.icon-style > 0 && root.glyph != "";
     // One symbol gets a square plate or a circle, more of them a longer one.
     private property <bool> compact: root.plated && root.text == "" && root.kind != BarItemKind.status && root.kind != BarItemKind.sensors;
 
     visible: !root.empty;
     width: root.empty ? 0px : root.compact ? self.height : max(30px, content.preferred-width);
-    border-radius: root.plated && root.icon-style == 1 ? ThemeTokens.radius-card
-        : root.plated || root.is-round ? self.height / 2 : ThemeTokens.radius-control;
-    background: area.pressed ? ThemeTokens.pressed
-        : root.open ? (root.plated ? ThemeTokens.track : ThemeTokens.selected)
-        : root.interactive && area.has-hover ? (root.plated ? ThemeTokens.selected : ThemeTokens.hover)
-        : root.plated ? ThemeTokens.hover
-        : root.kind == BarItemKind.activity ? ThemeTokens.card : transparent;
-    animate background { duration: ThemeTokens.quick; }
+    if root.plated : BarPlate {
+        style: root.icon-style;
+        hue: BarLook.hue(root.kind);
+        has-text: root.text != "";
+    }
+    // The answer to the pointer, over the plate.
+    Rectangle {
+        border-radius: root.plated && root.icon-style != 2 ? min(self.height * 0.3, 8px)
+            : root.plated || root.is-round ? self.height / 2 : ThemeTokens.radius-control;
+        background: area.pressed ? ThemeTokens.pressed
+            : root.open ? ThemeTokens.track
+            : root.interactive && area.has-hover ? (root.plated ? ThemeTokens.selected : ThemeTokens.hover)
+            : root.kind == BarItemKind.activity && !root.plated ? ThemeTokens.card : transparent;
+        animate background { duration: ThemeTokens.quick; }
+    }
 
     content := HorizontalLayout {
         padding-left: root.compact ? 0px : 8px;
@@ -82,30 +87,33 @@ component BarItem inherits Rectangle {
 
         if root.kind == BarItemKind.system : VerticalLayout {
             alignment: center;
-            Image { width: round(18px / 1phx) * 1phx; height: self.width; source: root.has-app-icon ? root.app-icon : root.brand-icon; }
+            Image { width: round(20px / 1phx) * 1phx; height: self.width; source: root.has-app-icon ? root.app-icon : root.brand-icon; }
         }
         if root.glyph != "" : Glyph {
             text: root.glyph;
-            font-size: root.kind == BarItemKind.tray ? 10px : 14px;
+            font-size: root.kind == BarItemKind.tray ? 10px : root.plated ? 13px : 14px;
             letter-spacing: root.kind == BarItemKind.status || root.kind == BarItemKind.sensors ? 7px : 0px;
-            color: root.kind == BarItemKind.sensors || root.icon-style == 4 ? ThemeTokens.accent : ThemeTokens.text-primary;
+            color: root.kind == BarItemKind.sensors && !root.plated ? ThemeTokens.accent : BarLook.symbol-color(root.icon-style);
         }
         if root.text != "" : Label {
             text: root.text;
             font-size: 12.5px;
             font-weight: root.kind == BarItemKind.foreground ? 600 : 400;
+            color: root.plated && root.icon-style < 3 ? ThemeTokens.on-tile : ThemeTokens.text-primary;
             max-width: root.kind == BarItemKind.activity ? 320px : 240px;
         }
     }
 
     // Something arrived since the panel was last open.
     if root.kind == BarItemKind.notifications && root.has-news : Rectangle {
-        x: parent.width / 2 + 3px;
-        y: 5px;
-        width: 7px;
-        height: 7px;
-        border-radius: 3.5px;
+        x: root.plated ? parent.width - 8px : parent.width / 2 + 3px;
+        y: root.plated ? 0px : 5px;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
         background: ThemeTokens.accent;
+        border-width: root.plated ? 1px : 0px;
+        border-color: ThemeTokens.surface;
     }
 
     area := TouchArea {
@@ -173,7 +181,7 @@ export component TopBarWindow inherits Window {
     callback slide-changed(length);
 
     private property <length> slide: root.tucked ? root.height : 0px;
-    animate slide { duration: ThemeTokens.slide; easing: ease-in-out; }
+    animate slide { duration: ThemeTokens.slide; easing: root.tucked ? ease-in : ease-out-quint; }
     changed slide => { root.slide-changed(root.slide); }
 
     width: root.panel-width;
@@ -214,7 +222,7 @@ export component TopBarWindow inherits Window {
                     height: parent.height - 6px;
                     padding-left: root.shape == BarShape.islands ? 6px : 0px;
                     padding-right: self.padding-left;
-                    spacing: root.icon-style == 1 || root.icon-style == 2 ? 4px : 2px;
+                    spacing: root.icon-style > 0 ? 5px : 2px;
 
                     for item-kind in group.items : BarItem {
                         kind: item-kind;

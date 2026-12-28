@@ -98,9 +98,12 @@ impl IndicatorStyle {
 pub enum IconStyle {
     #[default]
     Original,
-    /// On a plate with round corners.
+    /// On a tile with round corners, in a color that suits the icon.
     Rounded,
+    /// The same as a circle.
     Circle,
+    /// On a clear tile with light edges.
+    Glass,
     /// Without colors.
     Monochrome,
     /// In shades of the accent color.
@@ -108,10 +111,11 @@ pub enum IconStyle {
 }
 
 impl IconStyle {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Original,
         Self::Rounded,
         Self::Circle,
+        Self::Glass,
         Self::Monochrome,
         Self::Accent,
     ];

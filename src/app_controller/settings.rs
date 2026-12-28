@@ -273,6 +273,7 @@ impl AppController {
         window.window().on_close_requested(move || {
             if let Some(ctrl) = weak.upgrade() {
                 ctrl.forget_wallpapers();
+                ctrl.forget_desktop_picture();
             }
             slint::CloseRequestResponse::HideWindow
         });
@@ -386,6 +387,7 @@ impl AppController {
         let rows: Vec<_> = ITEMS
             .iter()
             .map(|(item, label, glyph)| SettingsItemData {
+                kind: item_kind(*item),
                 label: (*label).into(),
                 glyph: (*glyph).into(),
                 position: groups
@@ -400,11 +402,17 @@ impl AppController {
         let toggles = |current, ids: &[SettingsToggle]| -> ModelRc<SettingsToggleData> {
             let rows = ids
                 .iter()
-                .map(|id| SettingsToggleData {
-                    id: *id,
-                    label: toggle_text(*id).0.into(),
-                    hint: toggle_text(*id).1.into(),
-                    checked: toggle_value(&domain.config, *id),
+                .map(|id| {
+                    let (label, hint) = toggle_text(*id);
+                    let (glyph, hue) = toggle_symbol(*id);
+                    SettingsToggleData {
+                        id: *id,
+                        label: label.into(),
+                        hint: hint.into(),
+                        glyph: glyph.into(),
+                        hue,
+                        checked: toggle_value(&domain.config, *id),
+                    }
                 })
                 .collect();
             update_rows(current, rows)
@@ -538,10 +546,9 @@ impl AppController {
             _ => (glyph, SharedString::default()),
         };
         BarSampleData {
+            kind: item_kind(item),
             glyph: glyph.into(),
             text,
-            is_logo: item == BarItem::System,
-            is_strong: item == BarItem::Foreground,
         }
     }
 
@@ -556,25 +563,51 @@ impl AppController {
             .collect();
         self.settings_window
             .set_dock_samples(ModelRc::from(samples.as_slice()));
+        if self.settings_window.window().is_visible() {
+            self.show_icon_styles();
+        }
+    }
 
-        // One icon in every style.
+    /// A few icons in every style. The view needs the same number of them for each.
+    fn show_icon_styles(&self) {
         let mut domain = self.domain.borrow_mut();
-        let pins = domain.dock_model.pins();
-        let Some(target) = pins.iter().find(|pin| pin.items.is_empty()) else {
-            return;
-        };
-        let target = target.target.clone();
-        let size = physical_size(36.0, self.scale.get());
-        let theme = self.settings_window.global::<ThemeTokens>();
-        let icons: Vec<_> = IconStyle::ALL
-            .into_iter()
-            .flat_map(|style| {
-                let look = icon_look(&theme, style);
-                look.draw(&[size], |sizes| domain.platform.load_icon(&target, sizes))
-            })
+        let pins = domain.dock_model.pins().iter();
+        let targets: Vec<String> = pins
+            .filter(|pin| pin.items.is_empty())
+            .map(|pin| pin.target.clone())
             .collect();
-        self.settings_window
-            .set_dock_icon_samples(icon_model(&icons));
+        let theme = self.settings_window.global::<ThemeTokens>();
+        let looks = IconStyle::ALL.map(|style| icon_look(&theme, style));
+        let scale = self.scale.get();
+        // Most settings change none of this.
+        let drawn_for = (targets.clone(), looks.to_vec(), scale);
+        if *self.icon_styles_shown.borrow() == drawn_for {
+            return;
+        }
+        *self.icon_styles_shown.borrow_mut() = drawn_for;
+        let mut samples = |size: f64, count: usize| {
+            let size = physical_size(size, scale);
+            let sources = targets.iter().map(|target| {
+                let platform = &mut domain.platform;
+                looks.map(|look| {
+                    look.draw(&[size], |sizes| platform.load_icon(target, sizes))
+                        .pop()
+                })
+            });
+            let complete: Vec<_> = sources
+                .filter(|icons| icons.iter().all(Option::is_some))
+                .take(count)
+                .collect();
+            let by_style = (0..IconStyle::ALL.len()).flat_map(|style| {
+                complete
+                    .iter()
+                    .filter_map(move |icons| icons[style].clone())
+            });
+            icon_model(&by_style.collect::<Vec<_>>())
+        };
+        let window = &self.settings_window;
+        window.set_dock_icon_samples(samples(36.0, 4));
+        window.set_bar_icon_samples(samples(20.0, 1));
     }
 
     pub(super) fn show_feedback(&self, result: Result<String, String>) {
@@ -585,6 +618,8 @@ impl AppController {
 
     pub(super) fn show_settings(self: &Rc<Self>) {
         self.sync_settings_view();
+        self.show_icon_styles();
+        self.show_desktop_picture();
         if self.settings_window.get_page() == WALLPAPER_PAGE {
             self.show_wallpapers();
         }
@@ -708,6 +743,10 @@ impl AppController {
                 self.sync_settings_view();
                 // Loading every icon again takes long enough to notice.
                 if old.dock != new.dock {
+                    if old.dock.icon_style != new.dock.icon_style {
+                        self.forget_start_icons();
+                        self.load_start_icons();
+                    }
                     self.rebuild_dock();
                 } else {
                     self.reposition_dock();
@@ -795,6 +834,36 @@ fn toggle_text(toggle: SettingsToggle) -> (&'static str, &'static str) {
             "Search personal folders",
             "Desktop, Documents, Downloads, Pictures, Music, and Videos.",
         ),
+    }
+}
+
+/// A symbol and the color of its tile, an index into `tiles` in `tokens.slint`.
+fn toggle_symbol(toggle: SettingsToggle) -> (&'static str, i32) {
+    match toggle {
+        SettingsToggle::Autostart => ("\u{e7e8}", 2),
+        SettingsToggle::ReplaceTaskbar => ("\u{e8fc}", 4),
+        SettingsToggle::HideOnFullscreen => ("\u{e740}", 5),
+        SettingsToggle::Animations => ("\u{e768}", 6),
+        SettingsToggle::Clock24h => ("\u{e823}", 4),
+        SettingsToggle::ClockDate => ("\u{e787}", 1),
+        SettingsToggle::FullScreenStart => ("\u{e740}", 0),
+        SettingsToggle::StartButton | SettingsToggle::ShowStart => ("\u{e71d}", 4),
+        SettingsToggle::WindowsKey => ("\u{e765}", 7),
+        SettingsToggle::Clipboard => ("\u{e77f}", 3),
+        SettingsToggle::Files => ("\u{e8b7}", 1),
+        SettingsToggle::TopBar => ("\u{e90e}", 3),
+        SettingsToggle::TopBarAutoHide => ("\u{e74a}", 5),
+        SettingsToggle::AutoHide => ("\u{e74b}", 5),
+        SettingsToggle::Magnification => ("\u{e8a3}", 4),
+        SettingsToggle::LaunchBounce => ("\u{e74a}", 6),
+        SettingsToggle::Previews => ("\u{e7c4}", 3),
+        SettingsToggle::Indicators => ("\u{e7c1}", 0),
+        SettingsToggle::Downloads => ("\u{e896}", 2),
+        SettingsToggle::RecycleBin => ("\u{e74d}", 7),
+        SettingsToggle::PrayerTimes => ("\u{e823}", 2),
+        SettingsToggle::Weather => ("\u{e753}", 3),
+        SettingsToggle::Agenda => ("\u{e787}", 1),
+        SettingsToggle::ScreenTime => ("\u{e916}", 2),
     }
 }
 

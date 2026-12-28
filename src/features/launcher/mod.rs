@@ -167,6 +167,21 @@ impl LauncherState {
         self.engine.apps()
     }
 
+    /// Positions in `apps` of the ones the user opens most, the best first.
+    pub fn often_used(&self) -> Vec<usize> {
+        let now = unix_now();
+        let bonus = |app: &IndexedApp| self.engine.usage.bonus(&app.launch_path, now);
+        let mut used: Vec<(u32, usize)> = self
+            .apps()
+            .iter()
+            .enumerate()
+            .map(|(index, app)| (bonus(app), index))
+            .filter(|(bonus, _)| *bonus > 0)
+            .collect();
+        used.sort_by_key(|(bonus, index)| (std::cmp::Reverse(*bonus), *index));
+        used.into_iter().map(|(_, index)| index).collect()
+    }
+
     /// Nothing is typed and nothing has to be said, so Start can show its apps.
     pub fn is_idle(&self) -> bool {
         self.mode == LauncherMode::Everything && self.query.is_empty() && self.banner.is_none()
@@ -722,6 +737,7 @@ mod tests {
         );
         assert!(state.take_changed_usage().is_some());
         assert!(state.take_changed_usage().is_none());
+        assert_eq!(state.often_used(), [0]);
         state.on_query_changed("");
         assert_eq!(state.rows()[0].title, "Notepad");
 

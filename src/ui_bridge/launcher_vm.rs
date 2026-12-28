@@ -69,12 +69,25 @@ fn glyph(row: &LauncherRow) -> &'static str {
     }
 }
 
+/// An index into `tiles` in `tokens.slint`.
+fn hue(category: RowCategory) -> i32 {
+    match category {
+        RowCategory::Calculator | RowCategory::File => 1,
+        RowCategory::System => 5,
+        RowCategory::App => 7,
+        RowCategory::Link => 4,
+        RowCategory::Text => 3,
+        RowCategory::Image => 6,
+    }
+}
+
 pub fn map_row_to_ui(row: &LauncherRow, icon: Option<Image>) -> LauncherRowData {
     LauncherRowData {
         title: row.title.as_str().into(),
         subtitle: row.subtitle.as_str().into(),
         category: category_label(row.category).into(),
         glyph: glyph(row).into(),
+        hue: hue(row.category),
         has_icon: icon.is_some(),
         icon: icon.unwrap_or_default(),
         pending_confirm: row.pending_confirm,

@@ -2,20 +2,26 @@
 
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use windows::core::{Interface, Result, HSTRING, PCWSTR};
+use serde::{Deserialize, Serialize};
+
+use windows::core::{w, Interface, Result, HSTRING, PCWSTR};
 use windows::Win32::Foundation::GENERIC_READ;
 use windows::Win32::Graphics::Imaging::{
     IWICBitmapSource, WICBitmapInterpolationModeFant, WICDecodeMetadataCacheOnDemand,
 };
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL};
+use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_BINARY};
 use windows::Win32::UI::Shell::{
     DesktopWallpaper, IDesktopWallpaper, IShellItem, IShellItemArray, SHCreateItemFromParsingName,
     SHCreateShellItemArrayFromShellItem, DSO_SHUFFLEIMAGES, DSS_SLIDESHOW, DWPOS_FILL,
 };
 
 use super::images::{factory, pixels};
+use super::privacy::watch_key;
 use super::shortcuts::ComGuard;
+use crate::features::config::replace_file;
 use crate::os::traits::RgbaIcon;
 
 /// Size of the copy that gets blurred. The blur hides everything finer.
@@ -30,9 +36,22 @@ const DITHER: [[i32; 4]; 4] = [
     [48, 176, 16, 144],
     [240, 112, 208, 80],
 ];
-/// How much of the picture stays visible under the color of the theme. Text on top keeps
-/// 4.5:1 over a white and over a black picture.
-const PICTURE_SHARE: i32 = 34;
+/// How much of the picture stays visible under the color of the theme, in percent.
+const PICTURE_SHARE: i32 = 78;
+/// The same on glass. Text on top keeps 4.5:1 over a white and over a black picture.
+const GLASS_SHARE: i32 = 21;
+/// How much the edge of the glass is lighter, in 256ths.
+const EDGE_LIGHT: f32 = 44.0;
+
+/// A panel with round corners, in pixels.
+#[derive(Clone, Copy, Debug)]
+pub struct Glass {
+    pub left: usize,
+    pub top: usize,
+    pub width: usize,
+    pub height: usize,
+    pub radius: f32,
+}
 
 /// The folder next to `quayra.exe`. Pictures the user puts there show up as well.
 pub fn folder() -> Option<PathBuf> {
@@ -96,8 +115,99 @@ pub fn current() -> Option<PathBuf> {
     })
 }
 
-/// Takes a moment; call from a worker thread. Ends an automatic change.
-pub fn set(path: &Path) -> std::result::Result<(), String> {
+/// Where Windows keeps its virtual desktops. Only Windows 11 has a wallpaper for each of them.
+const VIRTUAL_DESKTOPS: &str =
+    "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VirtualDesktops";
+/// Until the desktops have slid past each other.
+const SWITCH_TIME: Duration = Duration::from_millis(400);
+
+/// Windows changes the wallpaper of the desktop in front only. This remembers the picture for
+/// the others, which get it when the user goes there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Choice {
+    picture: PathBuf,
+    /// Desktops that have it. They get it once, so a picture chosen later in Windows stays.
+    desktops: Vec<String>,
+}
+
+impl Choice {
+    fn read(file: &Path) -> Option<Self> {
+        toml::from_str(&std::fs::read_to_string(file).ok()?).ok()
+    }
+
+    fn save(&self, file: &Path) {
+        // Without the file, the other desktops keep their own wallpaper.
+        if let Ok(text) = toml::to_string(self) {
+            let _ = replace_file(file, text.as_bytes());
+        }
+    }
+
+    /// Whether this desktop still has to get the picture. Counts it as done.
+    fn is_new_on(&mut self, desktop: &str) -> bool {
+        let is_new = !self.desktops.iter().any(|known| known == desktop);
+        if is_new {
+            self.desktops.push(desktop.to_string());
+        }
+        is_new
+    }
+}
+
+/// Identifies the virtual desktop in front.
+fn current_desktop() -> Option<String> {
+    let mut id = [0u8; 16];
+    let mut size = id.len() as u32;
+    unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(VIRTUAL_DESKTOPS),
+            w!("CurrentVirtualDesktop"),
+            RRF_RT_REG_BINARY,
+            None,
+            Some(id.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+    }
+    .is_ok()
+    .then(|| id.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// Brings the chosen picture to every virtual desktop the user goes to.
+pub fn follow_desktops(file: PathBuf) {
+    let missing = move || {
+        let mut choice = Choice::read(&file)?;
+        let is_missing = choice.is_new_on(&current_desktop()?);
+        is_missing.then_some((choice, file.clone()))
+    };
+    let follow = move || {
+        if missing().is_none() {
+            return;
+        }
+        std::thread::sleep(SWITCH_TIME);
+        // In the meantime the user may have gone on or chosen another picture.
+        if let Some((choice, file)) = missing() {
+            if show(&choice.picture).is_ok() {
+                choice.save(&file);
+            }
+        }
+    };
+    // Windows may have started on a desktop that does not have it yet.
+    follow();
+    watch_key(VIRTUAL_DESKTOPS, follow);
+}
+
+/// Takes a moment; call from a worker thread. Ends an automatic change. `file` remembers the
+/// picture for the other virtual desktops.
+pub fn set(path: &Path, file: &Path) -> std::result::Result<(), String> {
+    show(path)?;
+    let choice = Choice {
+        picture: path.to_path_buf(),
+        desktops: current_desktop().into_iter().collect(),
+    };
+    choice.save(file);
+    Ok(())
+}
+
+fn show(path: &Path) -> std::result::Result<(), String> {
     let _com = ComGuard::init();
     (|| unsafe {
         let desktop = desktop()?;
@@ -121,8 +231,10 @@ pub fn rotation() -> Option<u32> {
     }
 }
 
-/// Lets Windows go through all pictures in the folder. Quayra does not have to run for it.
-pub fn rotate(minutes: u32) -> std::result::Result<(), String> {
+/// Lets Windows go through all pictures in the folder, on all virtual desktops. Quayra does not
+/// have to run for it.
+pub fn rotate(minutes: u32, file: &Path) -> std::result::Result<(), String> {
+    let _ = std::fs::remove_file(file);
     let folder = folder().ok_or("The folder with the wallpapers is missing.")?;
     let _com = ComGuard::init();
     (|| unsafe {
@@ -253,28 +365,78 @@ impl Blurred {
         Some(Self(blur(small.collect(), SMALL.0)))
     }
 
-    /// A picture of this size as rows of RGB, mixed with the color of the theme.
-    pub fn draw(&self, base: [u8; 3], width: usize, height: usize, target: &mut [u8]) {
+    /// A picture of this size as rows of RGB, mixed with the color of the theme. The panels on it
+    /// are drawn once here, so that nothing on top of them has to be blended with them.
+    pub fn draw(
+        &self,
+        base: [u8; 3],
+        width: usize,
+        height: usize,
+        panels: &[Glass],
+        target: &mut [u8],
+    ) {
         let base = base.map(|channel| i32::from(channel) * 256);
-        let mixed: Vec<Fine> = self
-            .0
-            .iter()
-            .map(|pixel| between(&base, pixel, PICTURE_SHARE * 256 / 100))
-            .collect();
+        let [mixed, glass] = [PICTURE_SHARE, GLASS_SHARE].map(|share| -> Vec<Fine> {
+            let small = self.0.iter();
+            small
+                .map(|pixel| between(&base, pixel, share * 256 / 100))
+                .collect()
+        });
         let columns: Vec<(usize, i32)> = steps(SMALL.0, width).collect();
         let rows: Vec<(usize, i32)> = steps(SMALL.1, height).collect();
         // The user waits for this, so it uses several processors for a few milliseconds.
         let lines = height.div_ceil(DRAW_THREADS);
         std::thread::scope(|scope| {
-            for (part, rows) in target.chunks_mut(lines * width * 3).zip(rows.chunks(lines)) {
-                let (mixed, columns) = (&mixed, &columns);
+            let parts = target.chunks_mut(lines * width * 3).zip(rows.chunks(lines));
+            for (index, (part, rows)) in parts.enumerate() {
+                let (mixed, glass, columns) = (&mixed, &glass, &columns);
                 scope.spawn(move || {
+                    let mut on_glass = vec![0; width * 3];
                     for (y, (line, row)) in part.chunks_exact_mut(width * 3).zip(rows).enumerate() {
-                        draw_line(mixed, *row, columns, &DITHER[y % 4], line);
+                        let dither = &DITHER[y % 4];
+                        draw_line(mixed, *row, columns, dither, line);
+                        let y = index * lines + y;
+                        let mut panels = panels
+                            .iter()
+                            .filter(|panel| (panel.top..panel.top + panel.height).contains(&y))
+                            .peekable();
+                        if panels.peek().is_some() {
+                            draw_line(glass, *row, columns, dither, &mut on_glass);
+                        }
+                        for panel in panels {
+                            panel.draw_line(y, &on_glass, line);
+                        }
                     }
                 });
             }
         });
+    }
+}
+
+impl Glass {
+    /// Copies this panel's part of a line, with soft round corners and a light edge.
+    fn draw_line(&self, y: usize, glass: &[u8], line: &mut [u8]) {
+        let end = (self.left + self.width).min(line.len() / 3);
+        // From the nearest edge inward.
+        let from_edge = |at: usize, length: usize| at.min(length - 1 - at) as f32 + 0.5;
+        let down = from_edge(y - self.top, self.height);
+        for x in self.left..end {
+            let across = from_edge(x - self.left, self.width);
+            let (to_x, to_y) = (self.radius - across, self.radius - down);
+            let depth = if to_x > 0.0 && to_y > 0.0 {
+                self.radius - to_x.hypot(to_y)
+            } else {
+                across.min(down)
+            };
+            let covered = (depth + 0.5).clamp(0.0, 1.0);
+            let light = (2.0 - depth).clamp(0.0, 1.0) * EDGE_LIGHT / 256.0;
+            for (shown, glass) in line[x * 3..x * 3 + 3].iter_mut().zip(&glass[x * 3..]) {
+                let glass = f32::from(*glass);
+                let glass = glass + (255.0 - glass) * light;
+                let below = f32::from(*shown);
+                *shown = (below + (glass - below) * covered) as u8;
+            }
+        }
     }
 }
 
@@ -329,6 +491,23 @@ mod tests {
     }
 
     #[test]
+    fn every_virtual_desktop_gets_the_picture_once() {
+        let file = std::env::temp_dir().join(format!("quayra-choice-{}.toml", std::process::id()));
+        let mut choice = Choice {
+            picture: PathBuf::from("C:\\Bilder\\Äpfel \"1\".jpg"),
+            desktops: vec!["a".to_string()],
+        };
+        assert!(!choice.is_new_on("a"));
+        assert!(choice.is_new_on("b"));
+        choice.save(&file);
+        let mut saved = Choice::read(&file).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(saved, choice);
+        assert!(!saved.is_new_on("b"));
+        assert!(Choice::read(&file).is_none());
+    }
+
+    #[test]
     fn the_blur_keeps_plain_areas_and_softens_edges() {
         let plain = vec![[2560, 51200, 7680]; SMALL.0 * SMALL.1];
         assert_eq!(blur(plain.clone(), SMALL.0), plain);
@@ -347,11 +526,12 @@ mod tests {
             .windows(2)
             .all(|pair| (0..40 * 256).contains(&(pair[1][0] - pair[0][0]))));
 
-        // Enlarged, neighbors differ by one step at most, which nobody can see.
+        // Enlarged and dithered, neighbors differ by two steps at most, even at this edge from
+        // almost black to almost white. Nobody can see that.
         let mut drawn = vec![0; 2560 * 10 * 3];
-        Blurred(soft).draw([28, 29, 32], 2560, 10, &mut drawn);
+        Blurred(soft).draw([28, 29, 32], 2560, 10, &[], &mut drawn);
         let red: Vec<u8> = drawn[..2560 * 3].iter().step_by(3).copied().collect();
-        assert!(red.windows(2).all(|pair| pair[0].abs_diff(pair[1]) <= 1));
+        assert!(red.windows(2).all(|pair| pair[0].abs_diff(pair[1]) <= 2));
         assert!(red[0] < red[2559]);
     }
 
@@ -369,12 +549,24 @@ mod tests {
             let (a, b) = (light(a), light(b));
             (a.max(b) + 0.05) / (a.min(b) + 0.05)
         };
-        // Surface and primary text of both themes, and the worst picture behind each.
-        for (surface, text, picture) in [(0x1c, 0xf4, 255), (0xf6, 0x1a, 0)] {
+        let panel = Glass {
+            left: 0,
+            top: 0,
+            width: 64,
+            height: 36,
+            radius: 8.0,
+        };
+        // Surface and secondary text of both themes, and the worst picture behind each.
+        for (surface, text, picture) in [(0x1c, 0xc6, 255), (0xf6, 0x4e, 0)] {
             let small = Blurred(vec![[picture * 256; 3]; SMALL.0 * SMALL.1]);
-            let mut drawn = vec![0; 16 * 9 * 3];
-            small.draw([surface; 3], 16, 9, &mut drawn);
-            assert!(drawn.iter().all(|shown| contrast(*shown, text) >= 4.5));
+            let mut drawn = vec![0; 64 * 36 * 3];
+            small.draw([surface; 3], 64, 36, &[panel], &mut drawn);
+            let row = &drawn[64 * 3 * 18..][..64 * 3];
+            // Everything but the light edge.
+            let inside = &row[3 * 3..61 * 3];
+            assert!(inside.iter().all(|shown| contrast(*shown, text) >= 4.5));
+            // The picture shows through the corners.
+            assert!(drawn[0].abs_diff(row[32 * 3]) > 60);
         }
     }
 }

@@ -6,7 +6,8 @@ export component SearchInput inherits Rectangle {
     in property <string> placeholder;
     in property <string> glyph;
     in property <length> text-size: 18px;
-    // Left, right, and the page keys move through a grid instead of the empty text.
+    in property <color> glyph-color: ThemeTokens.text-secondary;
+    // The arrows and the page keys move through a grid instead of the empty text.
     in property <bool> moves-in-grid;
 
     callback query-edited(string);
@@ -29,7 +30,7 @@ export component SearchInput inherits Rectangle {
         width: 20px;
         text: root.glyph;
         font-size: root.text-size;
-        color: ThemeTokens.text-secondary;
+        color: root.glyph-color;
     }
 
     Rectangle {
@@ -69,8 +70,8 @@ export component SearchInput inherits Rectangle {
                 if root.moves-in-grid {
                     if event.text == Key.UpArrow { root.move-in-grid(0, -1); return EventResult.accept; }
                     if event.text == Key.DownArrow { root.move-in-grid(0, 1); return EventResult.accept; }
-                    if event.text == Key.LeftArrow || event.text == Key.Backtab { root.move-in-grid(-1, 0); return EventResult.accept; }
-                    if event.text == Key.RightArrow || event.text == Key.Tab { root.move-in-grid(1, 0); return EventResult.accept; }
+                    if event.text == Key.LeftArrow { root.move-in-grid(-1, 0); return EventResult.accept; }
+                    if event.text == Key.RightArrow { root.move-in-grid(1, 0); return EventResult.accept; }
                     if event.text == Key.PageUp { root.page-turned(-1); return EventResult.accept; }
                     if event.text == Key.PageDown { root.page-turned(1); return EventResult.accept; }
                 }

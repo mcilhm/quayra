@@ -105,8 +105,13 @@ pub fn read() -> SensorUse {
 
 /// Calls `changed` from a waiting thread for as long as Quayra runs.
 pub fn watch(changed: fn()) {
+    watch_key(CONSENT_STORE, changed);
+}
+
+/// The same for any key of the current user and everything below it.
+pub(super) fn watch_key(path: &'static str, changed: impl Fn() + Send + 'static) {
     std::thread::spawn(move || {
-        let Some(key) = Key::open(CONSENT_STORE, KEY_NOTIFY) else {
+        let Some(key) = Key::open(path, KEY_NOTIFY) else {
             return;
         };
         while unsafe {

@@ -1,6 +1,8 @@
-// One neutral base, one accent. The accent marks what is active or chosen, nothing else.
+// One neutral base, one accent. The accent marks what is active or chosen, nothing else. Small
+// tiles with a symbol have colors of their own, so that a page or a place is found at a glance.
 
 struct AccentColors { light: color, dark: color }
+export struct TileColors { top: color, bottom: color }
 
 export global ThemeTokens {
     in property <bool> dark-mode: false;
@@ -26,6 +28,20 @@ export global ThemeTokens {
         { light: #B8316A, dark: #F07BA6 },
         { light: #4A4B50, dark: #C9C8C5 },
     ];
+
+    // In the order of `accents`. White is at least 4.5:1 on `bottom`, and 3:1 in the middle, where
+    // the symbol is.
+    out property <[TileColors]> tiles: [
+        { top: #F0703C, bottom: #C9441A },
+        { top: #CC860F, bottom: #966200 },
+        { top: #3DA356, bottom: #1E7E38 },
+        { top: #1AA0A4, bottom: #0B7478 },
+        { top: #4C8DF6, bottom: #1F63D9 },
+        { top: #9678F2, bottom: #6A45D6 },
+        { top: #EE5F93, bottom: #C62C64 },
+        { top: #868C98, bottom: #555B66 },
+    ];
+    out property <color> on-tile: #FFFFFF;
 
     out property <color> surface: root.dark-mode ? #1C1D20 : #F6F5F3;
     // The page of a window with a sidebar, between the surface and the cards on it.
@@ -59,13 +75,17 @@ export global ThemeTokens {
     out property <length> radius-panel: 8px;
     out property <length> radius-card: 6px;
     out property <length> radius-control: 4px;
+    // Cards and tiles inside a large window.
+    out property <length> radius-large: 12px;
+    // The two panels of Start. `RADIUS` in `start.rs` draws them.
+    out property <length> radius-start: 20px;
 
     // Feedback under the pointer.
-    out property <duration> quick: root.motion ? 120ms : 0ms;
+    out property <duration> quick: root.motion ? 140ms : 0ms;
     // The Dock and the top bar sliding in and out. `SLIDE_ANIMATION` in `panels.rs` waits for it.
-    out property <duration> slide: root.motion ? 180ms : 0ms;
+    out property <duration> slide: root.motion ? 260ms : 0ms;
     // Panels and pages. Leaving is faster than arriving.
-    out property <duration> enter: root.motion ? 170ms : 0ms;
-    out property <duration> leave: root.motion ? 100ms : 0ms;
-    out property <duration> turn: root.motion ? 240ms : 0ms;
+    out property <duration> enter: root.motion ? 220ms : 0ms;
+    out property <duration> leave: root.motion ? 120ms : 0ms;
+    out property <duration> turn: root.motion ? 340ms : 0ms;
 }

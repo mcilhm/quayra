@@ -3,16 +3,18 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use slint::ModelRc;
+use slint::{ComponentHandle, Image, ModelRc};
 
 use crate::os::windows::wallpaper;
 use crate::ui_bridge::{physical_size, rgba_icon_to_slint_image, update_rows};
-use crate::WallpaperData;
+use crate::{Desktop, WallpaperData};
 
 use super::{on_ui_thread, AppController};
 
 /// Matches the pictures in `settings_window.slint`.
 const PICTURE_SIZE: (f64, f64) = (216.0, 122.0);
+/// As wide as a page, and as wide as one of three tiles on it.
+const DESKTOP_SIZES: [(f64, f64); 2] = [(760.0, 428.0), (240.0, 135.0)];
 /// The choices after "Never", in minutes.
 const CHANGE_EVERY: [u32; 3] = [30, 60, 24 * 60];
 
@@ -31,7 +33,8 @@ impl AppController {
             let Some(ctrl) = weak.upgrade() else { return };
             let path = ctrl.wallpapers.borrow().get(index as usize).cloned();
             if let Some(path) = path {
-                ctrl.change_wallpaper(move || wallpaper::set(&path));
+                let file = ctrl.wallpaper_file();
+                ctrl.change_wallpaper(move || wallpaper::set(&path, &file));
             }
         });
         let weak = Rc::downgrade(self);
@@ -40,6 +43,43 @@ impl AppController {
                 ctrl.open_from_flyout(&folder.to_string_lossy(), "");
             }
         });
+    }
+
+    fn wallpaper_file(&self) -> PathBuf {
+        self.data_file("wallpaper.toml")
+    }
+
+    pub(super) fn follow_desktops(&self) {
+        let file = self.wallpaper_file();
+        std::thread::spawn(move || wallpaper::follow_desktops(file));
+    }
+
+    /// The wallpaper behind the miniatures in the settings. Only kept while they are open.
+    pub(super) fn show_desktop_picture(&self) {
+        let scale = self.scale.get();
+        std::thread::spawn(move || {
+            let path = wallpaper::current();
+            let pictures = DESKTOP_SIZES.map(|(width, height)| {
+                let size = (physical_size(width, scale), physical_size(height, scale));
+                path.as_deref()
+                    .and_then(|path| wallpaper::thumbnail(path, size.0, size.1))
+            });
+            on_ui_thread(move |ctrl| {
+                let [wide, small] = pictures.map(|picture| {
+                    let image = picture.as_ref().map(rgba_icon_to_slint_image);
+                    image.unwrap_or_default()
+                });
+                let desktop = ctrl.settings_window.global::<Desktop>();
+                desktop.set_wide(wide);
+                desktop.set_small(small);
+            });
+        });
+    }
+
+    pub(super) fn forget_desktop_picture(&self) {
+        let desktop = self.settings_window.global::<Desktop>();
+        desktop.set_wide(Image::default());
+        desktop.set_small(Image::default());
     }
 
     /// Reads the pictures in a thread. They only take memory while the page is open.
@@ -94,12 +134,13 @@ impl AppController {
         let minutes = choice
             .checked_sub(1)
             .and_then(|index| CHANGE_EVERY.get(index).copied());
+        let file = self.wallpaper_file();
         self.change_wallpaper(move || match minutes {
-            Some(minutes) => wallpaper::rotate(minutes),
+            Some(minutes) => wallpaper::rotate(minutes, &file),
             // A fixed picture ends the automatic change.
             None => wallpaper::current()
                 .or_else(|| wallpaper::list().into_iter().next())
-                .map_or(Ok(()), |path: PathBuf| wallpaper::set(&path)),
+                .map_or(Ok(()), |path: PathBuf| wallpaper::set(&path, &file)),
         });
     }
 
@@ -112,6 +153,7 @@ impl AppController {
             let result = change();
             on_ui_thread(move |ctrl| {
                 ctrl.show_wallpapers();
+                ctrl.show_desktop_picture();
                 ctrl.read_wallpaper();
                 ctrl.show_feedback(result.map(|()| "Wallpaper changed".to_string()));
             });

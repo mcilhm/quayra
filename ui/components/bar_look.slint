@@ -1,0 +1,42 @@
+import { ThemeTokens } from "../theme/tokens.slint";
+
+export enum BarItemKind {
+    system, foreground, activity, launcher, task-view, tray, shelf, sensors, language, status, weather, notifications, settings, clock,
+}
+
+// How symbols of the top bar are drawn, in the order of `IconStyle` in `schema.rs`: bare, on a
+// colored tile, on a colored circle, on glass, on a gray tile, and in the accent color.
+export global BarLook {
+    // An index into `tiles`, the same in the bar and in the settings.
+    public pure function hue(kind: BarItemKind) -> int {
+        return kind == BarItemKind.launcher ? 4
+            : kind == BarItemKind.task-view ? 5
+            : kind == BarItemKind.shelf ? 1
+            : kind == BarItemKind.sensors ? 0
+            : kind == BarItemKind.activity ? 6
+            : kind == BarItemKind.status ? 2
+            : kind == BarItemKind.weather ? 3
+            : kind == BarItemKind.notifications ? 6
+            : kind == BarItemKind.clock ? 4
+            : kind == BarItemKind.system ? 0 : 7;
+    }
+    public pure function symbol-color(style: int) -> color {
+        return style == 1 || style == 2 ? ThemeTokens.on-tile : style == 5 ? ThemeTokens.accent : ThemeTokens.text-primary;
+    }
+}
+
+export component BarPlate inherits Rectangle {
+    in property <int> style;
+    in property <int> hue;
+    // Words need more contrast than symbols, so they get the darker color everywhere.
+    in property <bool> has-text;
+    private property <color> top: root.has-text ? ThemeTokens.tiles[root.hue].bottom : ThemeTokens.tiles[root.hue].top;
+
+    border-radius: root.style == 2 ? self.height / 2 : min(self.height * 0.3, 8px);
+    background: root.style == 1 || root.style == 2 ? @linear-gradient(170deg, root.top, ThemeTokens.tiles[root.hue].bottom)
+        : root.style == 3 ? (ThemeTokens.dark-mode ? @linear-gradient(180deg, #FFFFFF47, #FFFFFF14) : @linear-gradient(180deg, #FFFFFF, #FFFFFF8C))
+        : root.style == 4 ? ThemeTokens.selected
+        : root.style == 5 ? ThemeTokens.accent.with-alpha(0.18) : transparent;
+    border-width: root.style == 3 ? 1px : 0px;
+    border-color: ThemeTokens.dark-mode ? #FFFFFF38 : #0000001F;
+}

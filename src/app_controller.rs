@@ -15,6 +15,7 @@ use crate::features::config::{load_or_init_config_at, resolve_config_path};
 use crate::features::dock::{merge_pins, DockModel};
 use crate::features::files::FileIndex;
 use crate::features::launcher::{LauncherEffect, LauncherMode, LauncherState};
+use crate::icon_look::IconLook;
 use crate::os::traits::{IndexedApp, PlatformServices};
 use crate::os::windows::appearance::{set_opacity, windows_animates, windows_is_dark};
 use crate::os::windows::backdrop::Backdrop;
@@ -62,6 +63,9 @@ use previews::PreviewState;
 use screen_time::ScreenTimeState;
 use start::StartState;
 
+/// The Windows Start needs about 35 ms to give the focus back.
+const START_LEAVES: Duration = Duration::from_millis(70);
+
 struct RuntimeDomain {
     config: AppConfig,
     config_path: PathBuf,
@@ -97,6 +101,8 @@ pub struct AppController {
     explorer_taskbar: Cell<Option<HWND>>,
     tray_host: RefCell<Option<TrayHost>>,
     windows_key: RefCell<Option<WindowsKeyHook>>,
+    /// The button in the Dock opens the Windows Start, so it may stay.
+    windows_start_wanted: Cell<bool>,
     dock_backdrop: RefCell<Option<Backdrop>>,
     /// The glass strip in logical window coordinates: x, y, width, height.
     dock_strip: Cell<[f32; 4]>,
@@ -139,6 +145,9 @@ pub struct AppController {
     start: StartState,
     /// Pictures on the Wallpaper page.
     wallpapers: RefCell<Vec<PathBuf>>,
+    /// What the samples of the icon styles in the settings were drawn for: programs, colors of
+    /// the styles, and scale.
+    icon_styles_shown: RefCell<(Vec<String>, Vec<IconLook>, f64)>,
     fullscreen_active: Cell<bool>,
 }
 
@@ -216,6 +225,7 @@ impl AppController {
             explorer_taskbar: Cell::new(taskbar_host::main_taskbar()),
             tray_host: RefCell::default(),
             windows_key: RefCell::default(),
+            windows_start_wanted: Cell::default(),
             dock_backdrop: RefCell::default(),
             dock_strip: Cell::default(),
             scale: Cell::new(scale),
@@ -249,6 +259,7 @@ impl AppController {
             launcher_styled: Cell::new(false),
             start: StartState::default(),
             wallpapers: RefCell::default(),
+            icon_styles_shown: RefCell::default(),
             fullscreen_active: Cell::new(false),
         });
 
@@ -267,6 +278,7 @@ impl AppController {
         controller.wire_launcher_callbacks();
         controller.wire_start_callbacks();
         controller.wire_wallpaper_callbacks();
+        controller.follow_desktops();
         controller.read_wallpaper();
         controller.wire_preview_callbacks();
         controller.wire_flyout_callbacks();
@@ -357,6 +369,7 @@ impl AppController {
                 if ctrl.domain.borrow().config.launcher.start_button {
                     ctrl.toggle_start();
                 } else {
+                    ctrl.windows_start_wanted.set(true);
                     open_start_menu();
                 }
             }
@@ -773,7 +786,7 @@ impl AppController {
     }
 
     /// After the theme, the accent, or animations changed, here or in Windows settings.
-    fn refresh_appearance(&self) {
+    fn refresh_appearance(self: &Rc<Self>) {
         let dock_look = || {
             let style = self.domain.borrow().config.dock.icon_style;
             icon_look(&self.dock_window.global::<ThemeTokens>(), style)
@@ -785,6 +798,8 @@ impl AppController {
             self.refresh_dock_tasks();
         } else {
             self.rebuild_dock();
+            self.forget_start_icons();
+            self.load_start_icons();
         }
     }
 
@@ -835,13 +850,16 @@ impl AppController {
         let image = |logical| brand_image(dark, logical, self.scale.get());
         // The scale may have changed, and with it the size of every icon in the bar.
         self.bar_icons.borrow_mut().clear();
-        let size = physical_size(18.0, self.scale.get());
+        let size = physical_size(dock_tasks::BAR_ICON_SIZE, self.scale.get());
         let style = self.domain.borrow().config.top_bar.icon_style;
         let look = icon_look(&self.top_bar_window.global::<ThemeTokens>(), style);
-        let bar_mark = rgba_icon_to_slint_image(&look.toned(brand_icon(dark, size)));
+        let mark = |sizes: &[u32]| sizes.iter().map(|size| brand_icon(dark, *size)).collect();
+        let bar_mark = look.draw(&[size], mark).pop();
+        let bar_mark = bar_mark.as_ref().map(rgba_icon_to_slint_image);
+        let bar_mark = bar_mark.unwrap_or_default();
         self.top_bar_window.set_brand_icon(bar_mark.clone());
         self.launcher_window.set_brand_icon(image(18.0));
-        self.settings_window.set_brand_icon(image(28.0));
+        self.settings_window.set_brand_icon(image(34.0));
         self.settings_window.set_bar_logo(bar_mark);
     }
 
@@ -851,8 +869,32 @@ impl AppController {
         if !enabled {
             *hook = None;
         } else if hook.is_none() {
-            *hook = WindowsKeyHook::start(|| on_ui_thread(|ctrl| ctrl.toggle_start()));
+            *hook = WindowsKeyHook::start(
+                || on_ui_thread(|ctrl| ctrl.toggle_start()),
+                || on_ui_thread(|ctrl| ctrl.replace_windows_start()),
+            );
         }
+    }
+
+    /// The Windows Start opened although the key belongs to Quayra.
+    fn replace_windows_start(self: &Rc<Self>) {
+        let wanted = self.windows_start_wanted.take();
+        // A visible Windows taskbar has a button for it.
+        if wanted || !self.replaces_taskbar() || self.taskbar_peeking.get() {
+            return;
+        }
+        // The same key closes it. As long as it is open, no other window can get the focus.
+        open_start_menu();
+        // Windows removes a hook for good when it was late too often.
+        *self.windows_key.borrow_mut() = None;
+        self.sync_windows_key();
+        // By then the window below is active again, and Quayra can return to it later.
+        let weak = Rc::downgrade(self);
+        Timer::single_shot(START_LEAVES, move || {
+            if let Some(ctrl) = weak.upgrade() {
+                ctrl.toggle_start();
+            }
+        });
     }
 
     fn reload_configuration(self: &Rc<Self>) {
@@ -869,6 +911,7 @@ impl AppController {
 
         self.apply_theme();
         self.read_wallpaper();
+        self.forget_start_icons();
         self.load_start_icons();
         self.sync_settings_view();
         self.rebuild_dock();

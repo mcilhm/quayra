@@ -25,7 +25,8 @@ export component Heading inherits Text {
 }
 
 export component Divider inherits Rectangle {
-    height: 1px;
+    // Whole pixels, so that all lines are equally thick.
+    height: max(1, round(1px / 1phx)) * 1phx;
     background: ThemeTokens.border;
 }
 
@@ -98,6 +99,18 @@ export component IconButton inherits Rectangle {
     }
 }
 
+// A symbol on a small colored tile. The color is an index into `tiles`.
+export component IconTile inherits Rectangle {
+    in property <string> glyph;
+    in property <int> hue;
+    in property <length> size: 30px;
+    width: root.size;
+    height: root.size;
+    border-radius: root.size * 0.28;
+    background: @linear-gradient(170deg, ThemeTokens.tiles[root.hue].top, ThemeTokens.tiles[root.hue].bottom);
+    Glyph { text: root.glyph; font-size: root.size * 0.5; color: ThemeTokens.on-tile; }
+}
+
 // A quiet button with a word on it.
 export component TextButton inherits Rectangle {
     in property <string> text;
@@ -125,21 +138,23 @@ export component Switch inherits Rectangle {
     in property <string> label;
     callback toggled(bool);
 
-    width: 40px;
-    height: 20px;
-    border-radius: 10px;
+    width: 44px;
+    height: 24px;
+    border-radius: 12px;
     border-width: root.checked ? 0px : 1px;
     border-color: ThemeTokens.text-secondary;
     background: root.checked ? ThemeTokens.accent : area.has-hover ? ThemeTokens.hover : transparent;
     animate background { duration: ThemeTokens.quick; }
 
     Rectangle {
+        // Wider while it is pressed, so the click is felt before anything changes.
         x: root.checked ? parent.width - self.width - 4px : 4px;
-        width: 12px;
-        height: 12px;
-        border-radius: 6px;
+        width: area.pressed ? 20px : 16px;
+        height: 16px;
+        border-radius: 8px;
         background: root.checked ? ThemeTokens.on-accent : ThemeTokens.text-secondary;
-        animate x { duration: ThemeTokens.quick; easing: ease-out; }
+        animate x { duration: ThemeTokens.enter; easing: ease-out-back; }
+        animate width { duration: ThemeTokens.quick; easing: ease-out; }
     }
     area := PressArea {
         ring-gap: 3px;
@@ -171,7 +186,7 @@ export component LevelSlider inherits Rectangle {
     }
 
     pure function at-pointer() -> float {
-        return round(root.minimum + clamp((area.mouse-x - 8px) / (root.width - 16px), 0, 1) * (root.maximum - root.minimum));
+        return round(root.minimum + clamp((area.mouse-x - 9px) / (root.width - 18px), 0, 1) * (root.maximum - root.minimum));
     }
 
     height: 32px;
@@ -179,27 +194,27 @@ export component LevelSlider inherits Rectangle {
 
     Rectangle {
         x: 0px;
-        height: 4px;
-        border-radius: 2px;
+        height: 6px;
+        border-radius: 3px;
         background: ThemeTokens.track;
     }
     Rectangle {
         x: 0px;
         width: thumb.x + thumb.width / 2;
-        height: 4px;
-        border-radius: 2px;
+        height: 6px;
+        border-radius: 3px;
         background: ThemeTokens.accent;
     }
     thumb := Rectangle {
         x: root.fraction * (parent.width - self.width);
-        width: 16px;
-        height: 16px;
-        border-radius: 8px;
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
         background: ThemeTokens.surface-raised;
         border-width: 1px;
         border-color: ThemeTokens.border;
         Rectangle {
-            width: area.pressed ? 7px : area.has-hover ? 11px : 9px;
+            width: area.pressed ? 8px : area.has-hover ? 12px : 10px;
             height: self.width;
             border-radius: self.width / 2;
             background: ThemeTokens.accent;

@@ -1,8 +1,8 @@
 import { ScrollView, Palette } from "std-widgets.slint";
 import { ThemeTokens } from "../theme/tokens.slint";
-import { Divider, Glyph, Heading, IconButton, Label, LevelSlider, MenuRow, PressArea, TextButton } from "../components/controls.slint";
+import { Divider, Glyph, Heading, IconButton, Label, LevelSlider, MenuRow, PressArea, Switch, TextButton } from "../components/controls.slint";
 
-export enum FlyoutPage { none, system, tray, controls, notifications, calendar, shelf, folder }
+export enum FlyoutPage { none, system, tray, controls, wifi, bluetooth, sound, notifications, calendar, shelf, folder }
 
 export enum SystemAction {
     none, about, windows-settings, quayra-settings, task-manager, show-taskbar,
@@ -35,6 +35,15 @@ export struct ShortcutData { name: string, icon: image, has-icon: bool, running:
 
 export struct DeviceData { name: string, battery: string }
 
+// A Wi-Fi network, a Bluetooth device, or speakers.
+export struct ListedData {
+    name: string,
+    detail: string,
+    glyph: string,
+    active: bool,
+    can-choose: bool,
+}
+
 export struct LoadData {
     cpu: int,
     memory: int,
@@ -61,7 +70,10 @@ export struct QuickData {
     battery-glyph: string,
 }
 
-export enum QuickAction { wifi, bluetooth, dark-mode, screenshot, mute, previous, play-pause, next, settings, power }
+export enum QuickAction {
+    wifi, wifi-list, bluetooth, bluetooth-list, sound-list, dark-mode, screenshot, mute,
+    previous, play-pause, next, settings, power,
+}
 
 component SystemPage inherits VerticalLayout {
     in property <SystemAction> pending;
@@ -177,40 +189,169 @@ component QuickTile inherits Rectangle {
     in property <string> text;
     in property <string> state;
     in property <bool> on;
+    // A click opens a list, and only the symbol switches it on and off.
+    in property <bool> has-list;
     callback clicked();
+    callback list-requested();
 
     height: 56px;
     horizontal-stretch: 1;
     border-radius: ThemeTokens.radius-card;
-    background: root.on ? ThemeTokens.accent : area.has-hover ? ThemeTokens.card-hover : ThemeTokens.card;
-    border-width: root.on ? 0px : 1px;
+    background: area.pressed ? ThemeTokens.pressed : area.has-hover ? ThemeTokens.card-hover : ThemeTokens.card;
+    border-width: 1px;
     border-color: ThemeTokens.border;
     animate background { duration: ThemeTokens.quick; }
 
+    area := PressArea {
+        ring-radius: root.border-radius;
+        accessible-role: button;
+        accessible-label: root.text + ", " + root.state;
+        accessible-action-default => { self.clicked(); }
+        clicked => { if root.has-list { root.list-requested(); } else { root.clicked(); } }
+    }
     HorizontalLayout {
-        padding-left: 14px;
+        padding-left: 10px;
         padding-right: 10px;
-        spacing: 12px;
-        Glyph {
-            width: 18px;
-            text: root.glyph;
-            font-size: 18px;
-            color: root.on ? ThemeTokens.on-accent : ThemeTokens.text-primary;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                border-radius: 18px;
+                background: root.on ? ThemeTokens.accent : ThemeTokens.selected;
+                animate background { duration: ThemeTokens.quick; }
+                Glyph { text: root.glyph; color: root.on ? ThemeTokens.on-accent : ThemeTokens.text-primary; }
+                if root.has-list : Rectangle {
+                    border-radius: 18px;
+                    background: switch-area.pressed ? ThemeTokens.pressed : switch-area.has-hover ? ThemeTokens.hover : transparent;
+                    switch-area := PressArea {
+                        ring-gap: 2px;
+                        ring-radius: 18px;
+                        accessible-role: AccessibleRole.switch;
+                        accessible-label: root.text;
+                        accessible-checkable: true;
+                        accessible-checked: root.on;
+                        accessible-action-default => { root.clicked(); }
+                        clicked => { root.clicked(); }
+                    }
+                }
+            }
         }
         VerticalLayout {
             alignment: center;
             horizontal-stretch: 1;
-            Label { text: root.text; font-weight: 600; color: root.on ? ThemeTokens.on-accent : ThemeTokens.text-primary; }
-            Label { text: root.state; font-size: 11.5px; color: root.on ? ThemeTokens.on-accent : ThemeTokens.text-secondary; }
+            Label { text: root.text; font-weight: 600; }
+            Label { text: root.state; font-size: 11.5px; color: ThemeTokens.text-secondary; }
+        }
+        if root.has-list : Glyph { width: 10px; text: "\u{e76c}"; font-size: 10px; color: ThemeTokens.text-secondary; }
+    }
+}
+
+component ListedRow inherits Rectangle {
+    in property <ListedData> item;
+    // What the button on the entry in use says; without a word there is none.
+    in property <string> leave-text;
+    callback chosen();
+    callback left();
+
+    height: 48px;
+    border-radius: ThemeTokens.radius-control;
+    background: area.pressed ? ThemeTokens.pressed : area.has-hover ? ThemeTokens.hover : transparent;
+    animate background { duration: ThemeTokens.quick; }
+
+    area := PressArea {
+        enabled: root.item.can-choose;
+        accessible-role: button;
+        accessible-label: root.item.detail == "" ? root.item.name : root.item.name + ", " + root.item.detail;
+        accessible-action-default => { root.chosen(); }
+        clicked => { root.chosen(); }
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 8px;
+        spacing: 12px;
+        Glyph { width: 18px; text: root.item.glyph; color: root.item.active ? ThemeTokens.accent : ThemeTokens.text-primary; }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Label { text: root.item.name; font-weight: root.item.active ? 600 : 400; }
+            if root.item.detail != "" : Label { text: root.item.detail; font-size: 11.5px; color: ThemeTokens.text-secondary; }
+        }
+        if root.item.active && root.leave-text != "" : VerticalLayout {
+            alignment: center;
+            TextButton { text: root.leave-text; label: root.leave-text + " " + root.item.name; clicked => { root.left(); } }
+        }
+        if root.item.active && root.leave-text == "" : Glyph { width: 18px; text: "\u{e73e}"; font-size: 12px; color: ThemeTokens.accent; }
+    }
+}
+
+// The networks, Bluetooth devices, or speakers behind a tile of the quick controls.
+component ListPage inherits VerticalLayout {
+    in property <FlyoutPage> page;
+    in property <QuickData> quick;
+    in property <[ListedData]> items;
+    // Why there are none.
+    in property <string> empty-title;
+    in property <string> empty-hint;
+    in property <string> settings-text;
+    in property <length> list-limit;
+    callback back();
+    callback switched();
+    callback chosen(int);
+    callback left();
+    callback settings();
+    private property <bool> on: root.page == FlyoutPage.wifi ? root.quick.wifi : root.page == FlyoutPage.bluetooth ? root.quick.bluetooth : true;
+    private property <string> title: root.page == FlyoutPage.wifi ? "Wi-Fi" : root.page == FlyoutPage.bluetooth ? "Bluetooth" : "Sound output";
+    alignment: start;
+
+    HorizontalLayout {
+        height: 52px;
+        padding-left: 8px;
+        padding-right: 16px;
+        spacing: 6px;
+        VerticalLayout { alignment: center; IconButton { glyph: "\u{e76b}"; glyph-size: 12px; label: "Back to the quick controls"; clicked => { root.back(); } } }
+        Heading { text: root.title; font-size: 17px; horizontal-stretch: 1; }
+        if root.page != FlyoutPage.sound : VerticalLayout {
+            alignment: center;
+            Switch { label: root.title; checked: root.on; toggled => { root.switched(); } }
         }
     }
-    area := PressArea {
-        ring-radius: root.border-radius;
-        ring-color: root.on ? ThemeTokens.on-accent : ThemeTokens.text-primary;
-        accessible-role: button;
-        accessible-label: root.text + ", " + root.state;
-        accessible-action-default => { root.clicked(); }
-        clicked => { root.clicked(); }
+    if !root.on || root.items.length == 0 : VerticalLayout {
+        height: 104px;
+        padding-left: 32px;
+        padding-right: 32px;
+        padding-bottom: 16px;
+        alignment: center;
+        spacing: 4px;
+        Label { text: root.on ? root.empty-title : root.title + " is off"; font-weight: 600; horizontal-alignment: center; }
+        if root.on && root.empty-hint != "" : Label {
+            text: root.empty-hint;
+            font-size: 12px;
+            color: ThemeTokens.text-secondary;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+    if root.on && root.items.length > 0 : ScrollView {
+        height: min(rows.preferred-height, root.list-limit);
+        rows := VerticalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            padding-bottom: 8px;
+            alignment: start;
+            for item[index] in root.items : ListedRow {
+                item: item;
+                leave-text: root.page == FlyoutPage.wifi ? "Disconnect" : "";
+                chosen => { root.chosen(index); }
+                left => { root.left(); }
+            }
+        }
+    }
+    Divider { }
+    VerticalLayout {
+        padding: 6px;
+        MenuRow { glyph: "\u{e713}"; text: root.settings-text; clicked => { root.settings(); } }
     }
 }
 
@@ -241,6 +382,8 @@ component ControlsPage inherits VerticalLayout {
     in property <QuickData> quick;
     in property <LoadData> system-load;
     in property <[DeviceData]> devices;
+    // Name of the Wi-Fi network in use.
+    in property <string> network;
     callback action(QuickAction);
     callback volume-changed(int);
     callback brightness-changed(int);
@@ -255,8 +398,10 @@ component ControlsPage inherits VerticalLayout {
             glyph: "\u{e701}";
             text: "Wi-Fi";
             on: root.quick.wifi;
-            state: self.on ? "On" : "Off";
+            state: !self.on ? "Off" : root.network != "" ? root.network : "On";
+            has-list: true;
             clicked => { root.action(QuickAction.wifi); }
+            list-requested => { root.action(QuickAction.wifi-list); }
         }
         if root.quick.has-bluetooth : QuickTile {
             width: root.quick.has-wifi ? 154px : 316px;
@@ -264,7 +409,9 @@ component ControlsPage inherits VerticalLayout {
             text: "Bluetooth";
             on: root.quick.bluetooth;
             state: self.on ? "On" : "Off";
+            has-list: true;
             clicked => { root.action(QuickAction.bluetooth); }
+            list-requested => { root.action(QuickAction.bluetooth-list); }
         }
     }
     HorizontalLayout {
@@ -292,7 +439,7 @@ component ControlsPage inherits VerticalLayout {
         border-color: ThemeTokens.border;
         VerticalLayout {
             padding-left: 8px;
-            padding-right: 16px;
+            padding-right: 8px;
             padding-top: 6px;
             padding-bottom: 6px;
             if root.quick.has-volume : HorizontalLayout {
@@ -309,6 +456,7 @@ component ControlsPage inherits VerticalLayout {
                     changed(value) => { root.volume-changed(value); }
                     released(value) => { root.volume-changed(value); }
                 }
+                IconButton { glyph: "\u{e76c}"; glyph-size: 10px; label: "Choose the speakers"; clicked => { root.action(QuickAction.sound-list); } }
             }
             if root.quick.has-brightness : HorizontalLayout {
                 spacing: 8px;
@@ -320,6 +468,8 @@ component ControlsPage inherits VerticalLayout {
                     changed(value) => { root.brightness-changed(value); }
                     released(value) => { root.brightness-changed(value); }
                 }
+                // As long as the slider above it.
+                Rectangle { width: 32px; }
             }
         }
     }
@@ -763,6 +913,11 @@ export component FlyoutWindow inherits Window {
     in property <bool> notifications-readable: true;
     in property <LoadData> system-load;
     in property <[DeviceData]> devices;
+    in property <string> network;
+    in property <[ListedData]> listed;
+    in property <string> listed-title;
+    in property <string> listed-hint;
+    in property <string> listed-settings;
     in property <string> weather;
     in property <string> weather-glyph;
     // Why there is no weather or agenda, or only an old one.
@@ -784,14 +939,16 @@ export component FlyoutWindow inherits Window {
     animate reveal { duration: root.shown ? ThemeTokens.enter : ThemeTokens.leave; easing: ease-out; }
     changed reveal => { root.reveal-changed(root.reveal); }
 
+    private property <bool> is-list: root.page == FlyoutPage.wifi || root.page == FlyoutPage.bluetooth || root.page == FlyoutPage.sound;
     out property <length> panel-width: root.page == FlyoutPage.system ? 264px
         : root.page == FlyoutPage.tray ? tray.preferred-width
-        : root.page == FlyoutPage.controls ? 340px
+        : root.page == FlyoutPage.controls || root.is-list ? 340px
         : root.page == FlyoutPage.shelf ? 320px
         : root.page == FlyoutPage.folder ? 260px : 368px;
     out property <length> panel-height: root.page == FlyoutPage.system ? system.preferred-height
         : root.page == FlyoutPage.tray ? tray.preferred-height
         : root.page == FlyoutPage.controls ? controls.preferred-height
+        : root.is-list ? list-page.preferred-height
         : root.page == FlyoutPage.shelf ? shelf-page.preferred-height
         : root.page == FlyoutPage.folder ? folder-page.preferred-height
         : root.page == FlyoutPage.calendar ? calendar.preferred-height : notices.preferred-height;
@@ -807,6 +964,10 @@ export component FlyoutWindow inherits Window {
     callback quick-chosen(QuickAction);
     callback volume-changed(int);
     callback brightness-changed(int);
+    callback listed-back();
+    callback listed-chosen(int);
+    callback listed-left();
+    callback listed-settings-opened();
     callback month-moved(int);
     callback notification-opened(int);
     callback notification-dismissed(int);
@@ -853,9 +1014,26 @@ export component FlyoutWindow inherits Window {
             quick: root.quick;
             system-load: root.system-load;
             devices: root.devices;
+            network: root.network;
             action(action) => { root.quick-chosen(action); }
             volume-changed(value) => { root.volume-changed(value); }
             brightness-changed(value) => { root.brightness-changed(value); }
+        }
+        list-page := ListPage {
+            visible: root.is-list;
+            page: root.page;
+            quick: root.quick;
+            items: root.listed;
+            empty-title: root.listed-title;
+            empty-hint: root.listed-hint;
+            settings-text: root.listed-settings;
+            // The rows between the heading and the settings.
+            list-limit: clamp(root.available-height - 100px, 120px, 440px);
+            back => { root.listed-back(); }
+            switched => { root.quick-chosen(root.page == FlyoutPage.wifi ? QuickAction.wifi : QuickAction.bluetooth); }
+            chosen(index) => { root.listed-chosen(index); }
+            left => { root.listed-left(); }
+            settings => { root.listed-settings-opened(); }
         }
         notices := NotificationsPage {
             visible: root.page == FlyoutPage.notifications;

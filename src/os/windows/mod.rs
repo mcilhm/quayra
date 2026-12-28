@@ -4,6 +4,7 @@ pub mod backdrop;
 pub mod bluetooth;
 pub mod clip_images;
 pub mod clipboard;
+pub mod device_lists;
 pub mod drag_drop;
 pub mod hot_corners;
 pub mod hotkey;

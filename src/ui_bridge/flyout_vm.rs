@@ -2,13 +2,14 @@ use std::collections::HashSet;
 
 use crate::features::calendar::relative_time;
 use crate::os::traits::{RgbaIcon, SystemStatus};
+use crate::os::windows::device_lists::{ListKind, ListedDevice, Target};
 use crate::os::windows::notifications::AppNotification;
 use crate::os::windows::privacy::SensorUse;
 use crate::os::windows::quick_controls::QuickState;
 use crate::os::windows::tray_host::TrayIconView;
 use crate::ui_bridge::status_vm::battery_icon;
 use crate::ui_bridge::{physical_size, rgba_icon_to_slint_image};
-use crate::{NotificationData, QuickData, TrayItemData};
+use crate::{ListedData, NotificationData, QuickData, TrayItemData};
 
 /// Many tray icons are plain white, made for a dark taskbar. Turns those dark on a light panel
 /// and the other way around; icons with any color stay as they are.
@@ -146,6 +147,42 @@ pub fn quick_data(state: &QuickState, status: Option<&SystemStatus>) -> QuickDat
             .map(String::from)
             .unwrap_or_default()
             .into(),
+    }
+}
+
+pub fn listed_items(devices: &[ListedDevice]) -> Vec<ListedData> {
+    devices
+        .iter()
+        .map(|device| ListedData {
+            name: device.name.as_str().into(),
+            detail: device.detail.as_str().into(),
+            glyph: String::from(device.glyph).into(),
+            active: device.active,
+            can_choose: !device.active && device.target != Target::Nothing,
+        })
+        .collect()
+}
+
+/// Title and hint for a list without entries.
+pub fn empty_list_note(kind: ListKind, may_read: bool) -> (&'static str, &'static str) {
+    match kind {
+        ListKind::Wifi if !may_read => (
+            "Windows hides the networks",
+            "Turn on location access in Windows to see them.",
+        ),
+        ListKind::Wifi => ("Looking for networks", ""),
+        ListKind::Bluetooth => ("No paired devices", "Pair one in Bluetooth settings."),
+        ListKind::Sound => ("No speakers connected", ""),
+    }
+}
+
+/// Name and target of the Windows settings below a list.
+pub fn list_settings(kind: ListKind, may_read: bool) -> (&'static str, &'static str) {
+    match kind {
+        ListKind::Wifi if !may_read => ("Location settings", "ms-settings:privacy-location"),
+        ListKind::Wifi => ("Wi-Fi settings", "ms-settings:network-wifi"),
+        ListKind::Bluetooth => ("Bluetooth settings", "ms-settings:bluetooth"),
+        ListKind::Sound => ("Sound settings", "ms-settings:sound"),
     }
 }
 

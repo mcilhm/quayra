@@ -54,19 +54,19 @@ pub fn physical_size(logical: f64, scale: f64) -> u32 {
 
 /// The style with the colors of the theme. Two equal looks draw the same icons.
 pub fn icon_look(theme: &ThemeTokens, style: IconStyle) -> IconLook {
-    match style {
-        IconStyle::Original | IconStyle::Monochrome => IconLook {
-            style,
-            ..Default::default()
+    let has_theme = matches!(
+        style,
+        IconStyle::Glass | IconStyle::Monochrome | IconStyle::Accent
+    );
+    let accent = theme.get_accent();
+    IconLook {
+        style,
+        dark: has_theme && theme.get_dark_mode(),
+        accent: if style == IconStyle::Accent {
+            [accent.red(), accent.green(), accent.blue()]
+        } else {
+            Default::default()
         },
-        IconStyle::Rounded | IconStyle::Circle | IconStyle::Accent => {
-            let accent = theme.get_accent();
-            IconLook {
-                style,
-                dark: theme.get_dark_mode(),
-                accent: [accent.red(), accent.green(), accent.blue()],
-            }
-        }
     }
 }
 

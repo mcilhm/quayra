@@ -1,5 +1,5 @@
 import { ThemeTokens } from "../theme/tokens.slint";
-import { Divider, IconButton, Label } from "../components/controls.slint";
+import { Divider, IconButton, IconTile, Label, PressArea } from "../components/controls.slint";
 import { SearchInput } from "../components/search_input.slint";
 import { ResultItem } from "../components/result_item.slint";
 import { AppGrid, StartAppData } from "../components/app_grid.slint";
@@ -9,12 +9,41 @@ export struct LauncherRowData {
     subtitle: string,
     category: string,
     glyph: string,
+    // An index into `tiles`.
+    hue: int,
     icon: image,
     has-icon: bool,
     pending-confirm: bool,
 }
 
 export struct KeyHint { keys: string, action: string }
+export struct PlaceData { name: string, glyph: string, hue: int }
+// What the day brings: the weather, the next prayer, the next event.
+export struct StartNoteData { glyph: string, hue: int, text: string }
+export struct GlassData { x: length, y: length, width: length, height: length }
+
+component PlaceRow inherits Rectangle {
+    in property <PlaceData> place;
+    callback clicked();
+    height: 42px;
+    border-radius: ThemeTokens.radius-panel;
+    background: area.pressed ? ThemeTokens.pressed : area.has-hover ? ThemeTokens.hover : transparent;
+    animate background { duration: ThemeTokens.quick; }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 12px;
+        VerticalLayout { alignment: center; IconTile { glyph: root.place.glyph; hue: root.place.hue; size: 28px; } }
+        Label { text: root.place.name; horizontal-stretch: 1; }
+    }
+    area := PressArea {
+        ring-radius: root.border-radius;
+        accessible-role: button;
+        accessible-label: root.place.name;
+        accessible-action-default => { root.clicked(); }
+        clicked => { root.clicked(); }
+    }
+}
 
 export component LauncherWindow inherits Window {
     no-frame: true;
@@ -38,19 +67,31 @@ export component LauncherWindow inherits Window {
     in property <string> detail-text;
     in property <image> detail-image;
 
-    // Start: all apps on the whole screen, with the search on top.
+    // Start fills the screen with two panels of glass: the day and places on the left, the search
+    // and all apps on the right. The glass itself is part of the backdrop.
     in property <bool> is-start;
     in property <length> screen-width: 1280px;
     in property <length> screen-height: 720px;
-    // The blurred wallpaper in the exact size of the screen.
+    // The blurred wallpaper with the panels, in the exact size of the screen.
     in property <image> backdrop;
+    out property <[GlassData]> glass: [
+        { x: side.x, y: side.y, width: side.width, height: side.height },
+        { x: side.x + side.width + 16px, y: side.y, width: root.frame-width - side.width - 16px, height: side.height },
+    ];
     in property <[StartAppData]> apps;
+    in property <[StartAppData]> favorites;
+    in property <string> clock;
+    in property <string> today;
+    in property <[StartNoteData]> notes;
+    in property <[PlaceData]> places;
     // Nothing is typed, so there are no results to show.
     in property <bool> browses;
     callback app-activated(int);
     callback app-pin-toggled(int);
     callback settings-requested();
     callback power-requested();
+    callback lock-requested();
+    callback place-opened(int);
     // A click next to everything.
     callback dismissed();
 
@@ -62,6 +103,11 @@ export component LauncherWindow inherits Window {
     changed reveal => { root.reveal-changed(root.reveal); }
 
     private property <bool> shows-grid: root.is-start && root.browses;
+    private property <length> edge: clamp(root.screen-height * 0.07, 24px, 96px);
+    private property <length> frame-width: min(root.screen-width - 2 * root.edge, 1500px);
+    // The panels rise a little while Start fades in.
+    private property <length> rise: root.shown || !root.is-start ? 0px : 26px;
+    animate rise { duration: root.shown ? ThemeTokens.turn : 0ms; easing: ease-out-quint; }
 
     callback query-edited(string);
     callback move-up();
@@ -99,39 +145,103 @@ export component LauncherWindow inherits Window {
         if root.is-start : TouchArea { clicked => { root.dismissed(); } }
     }
 
-    grid := AppGrid {
-        visible: root.shows-grid;
-        x: 0px;
-        y: search.y + search.height + 24px;
-        width: root.width;
-        height: max(0px, root.height - self.y - 24px);
-        apps: root.apps;
-        activated(index) => { root.app-activated(index); }
-        pin-toggled(index) => { root.app-pin-toggled(index); }
-        dismissed => { root.dismissed(); }
-    }
-    if root.is-start : HorizontalLayout {
-        x: root.width - self.width - 24px;
-        y: root.height - self.height - 20px;
-        width: self.preferred-width;
-        height: 40px;
-        spacing: 4px;
-        IconButton { width: 40px; height: 40px; glyph: "\u{e713}"; glyph-size: 16px; label: "Quayra settings"; clicked => { root.settings-requested(); } }
-        IconButton { width: 40px; height: 40px; glyph: "\u{e7e8}"; glyph-size: 16px; label: "Power options"; clicked => { root.power-requested(); } }
+    side := Rectangle {
+        visible: root.is-start;
+        x: round((root.screen-width - root.frame-width) / 2 / 1phx) * 1phx;
+        y: round((root.screen-height - self.height) / 2 / 1phx) * 1phx;
+        width: root.screen-width < 1400px ? 264px : 312px;
+        height: min(root.screen-height - 2 * root.edge, 940px);
+        // Without a wallpaper there is no glass either.
+        for panel in root.glass : Rectangle {
+            x: panel.x - side.x;
+            y: 0px;
+            width: panel.width;
+            height: panel.height;
+            visible: root.backdrop.width == 0;
+            border-radius: ThemeTokens.radius-start;
+            background: ThemeTokens.surface-raised;
+        }
+        // Clicks here do not close Start.
+        TouchArea { }
+        FocusScope {
+            focus-on-click: false;
+            focus-on-tab-navigation: false;
+            key-pressed(event) => {
+                if event.text == Key.Escape { root.escape-pressed(); return EventResult.accept; }
+                return EventResult.reject;
+            }
+            VerticalLayout {
+                y: round(root.rise / 1phx) * 1phx;
+                height: parent.height;
+                padding: 20px;
+                padding-bottom: 14px;
+                VerticalLayout {
+                    padding-left: 8px;
+                    Text {
+                        height: 62px;
+                        text: root.clock;
+                        font-family: ThemeTokens.display-font;
+                        font-size: side.width < 300px ? 42px : 50px;
+                        font-weight: 600;
+                        color: ThemeTokens.text-primary;
+                        vertical-alignment: center;
+                    }
+                    Label { height: 22px; text: root.today; font-size: 14px; color: ThemeTokens.text-secondary; }
+                }
+                if root.notes.length > 0 : VerticalLayout {
+                    padding-top: 16px;
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    for note in root.notes : HorizontalLayout {
+                        height: 34px;
+                        spacing: 12px;
+                        VerticalLayout { alignment: center; IconTile { glyph: note.glyph; hue: note.hue; size: 24px; } }
+                        Label { text: note.text; horizontal-stretch: 1; }
+                    }
+                }
+                VerticalLayout {
+                    padding-top: 18px;
+                    padding-bottom: 12px;
+                    Divider { }
+                }
+                for place[index] in root.places : PlaceRow {
+                    place: place;
+                    clicked => { root.place-opened(index); }
+                }
+                Rectangle { vertical-stretch: 1; }
+                HorizontalLayout {
+                    height: 44px;
+                    spacing: 4px;
+                    IconButton { width: 44px; height: 44px; glyph: "\u{e713}"; glyph-size: 17px; label: "Quayra settings"; clicked => { root.settings-requested(); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    IconButton { width: 44px; height: 44px; glyph: "\u{e72e}"; glyph-size: 17px; label: "Lock"; clicked => { root.lock-requested(); } }
+                    IconButton { width: 44px; height: 44px; glyph: "\u{e7e8}"; glyph-size: 17px; label: "Power options"; clicked => { root.power-requested(); } }
+                }
+            }
+        }
     }
 
-    // The whole small window, or a sheet for the results below the search field of Start.
-    Rectangle {
-        visible: root.is-start && !root.shows-grid;
-        x: sheet.x;
-        y: sheet.y;
-        width: sheet.width;
-        height: sheet.height;
-        border-radius: ThemeTokens.radius-panel;
-        background: ThemeTokens.surface;
-        border-width: 1px;
-        border-color: ThemeTokens.border;
+    // The right panel.
+    main := Rectangle {
+        visible: root.is-start;
+        x: root.glass[1].x;
+        y: root.glass[1].y;
+        width: root.glass[1].width;
+        height: root.glass[1].height;
+        clip: true;
         TouchArea { }
+        grid := AppGrid {
+            visible: root.shows-grid;
+            x: 24px;
+            y: 92px + round(root.rise / 1phx) * 1phx;
+            width: main.width - 48px;
+            height: max(0px, main.height - 92px - 12px);
+            apps: root.apps;
+            favorites: root.favorites;
+            activated(index) => { root.app-activated(index); }
+            pin-toggled(index) => { root.app-pin-toggled(index); }
+            dismissed => { root.dismissed(); }
+        }
     }
     Rectangle {
         visible: root.is-start;
@@ -139,17 +249,18 @@ export component LauncherWindow inherits Window {
         y: search.y;
         width: search.width;
         height: search.height;
-        border-radius: ThemeTokens.radius-panel;
+        border-radius: ThemeTokens.radius-large;
         background: ThemeTokens.card;
         border-width: 1px;
         border-color: ThemeTokens.track;
     }
     search := SearchInput {
-        x: (root.width - self.width) / 2;
-        y: root.is-start ? max(40px, root.height * 0.07) : 0px;
-        width: root.is-start ? 480px : root.width;
-        height: root.is-start ? 48px : 60px;
-        text-size: root.is-start ? 15px : 18px;
+        x: root.is-start ? main.x + 24px : 0px;
+        y: root.is-start ? main.y + 24px : 0px;
+        width: root.is-start ? main.width - 48px : root.width;
+        height: root.is-start ? 52px : 60px;
+        text-size: root.is-start ? 16px : 18px;
+        glyph-color: ThemeTokens.accent;
         moves-in-grid: root.shows-grid && root.query-text == "";
         query-text <=> root.query-text;
         placeholder: root.placeholder;
@@ -168,12 +279,13 @@ export component LauncherWindow inherits Window {
         escape-pressed => { root.escape-pressed(); }
     }
 
+    // The whole small window, or the results in the right panel of Start.
     sheet := Rectangle {
         visible: !root.shows-grid;
-        x: (root.width - self.width) / 2;
-        y: search.y + search.height + (root.is-start ? 16px : 0px);
-        width: 700px;
-        height: root.is-start ? min(520px, root.height - self.y - 80px) : root.height - self.y;
+        x: root.is-start ? main.x + 24px : 0px;
+        y: search.y + search.height + (root.is-start ? 12px : 0px);
+        width: root.is-start ? main.width - 48px : root.width;
+        height: root.is-start ? main.height - 24px - 52px - 12px - 8px : root.height - self.y;
 
         VerticalLayout {
             if !root.is-start : Divider { }
@@ -249,6 +361,7 @@ export component LauncherWindow inherits Window {
                             subtitle: row.subtitle;
                             category: root.has-detail ? "" : row.category;
                             glyph: row.glyph;
+                            hue: row.hue;
                             icon: row.icon;
                             has-icon: row.has-icon;
                             pending-confirm: row.pending-confirm;

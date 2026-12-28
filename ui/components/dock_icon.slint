@@ -52,7 +52,7 @@ export component DockIcon inherits Rectangle {
     private property <length> icon-size: round((root.size - 8px) / 1phx) * 1phx;
     // Animated on its own: the magnified size has to follow the pointer without delay.
     private property <length> offset: ta.pressed ? 2px : root.magnified-size == root.box-size && ta.has-hover ? -4px : 0px;
-    animate offset { duration: ThemeTokens.quick; easing: ease-out; }
+    animate offset { duration: ThemeTokens.enter; easing: ease-out-back; }
     // Two jumps answer the click until the window appears: up on odd steps, down on even ones.
     private property <int> jump-step;
     private property <length> jump: mod(root.jump-step, 2) == 1 ? -14px : 0px;
@@ -150,7 +150,7 @@ export component DockIcon inherits Rectangle {
         height: root.indicator == DockIndicator.dot ? 4px : 3px;
         border-radius: self.height / 2;
         background: root.active ? ThemeTokens.accent : ThemeTokens.text-secondary;
-        animate width { duration: ThemeTokens.quick; easing: ease-out; }
+        animate width { duration: ThemeTokens.enter; easing: ease-out; }
     }
 
     ContextMenuArea {

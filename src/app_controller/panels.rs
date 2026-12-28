@@ -37,7 +37,7 @@ use crate::{BarItemKind, BarShape, ThemeTokens};
 use super::{on_ui_thread, position_passive_window, AppController};
 
 /// Long enough for `slide` in `tokens.slint`.
-const SLIDE_ANIMATION: Duration = Duration::from_millis(190);
+const SLIDE_ANIMATION: Duration = Duration::from_millis(270);
 /// How long the Dock and the top bar stay after the pointer has left.
 const LEAVE_DELAY: Duration = Duration::from_millis(450);
 /// Browser tabs and window buttons are at the top edge too, so passing it is not enough.
@@ -116,7 +116,7 @@ impl AppController {
         self.show_dock_samples();
     }
 
-    fn replaces_taskbar(&self) -> bool {
+    pub(super) fn replaces_taskbar(&self) -> bool {
         self.domain.borrow().config.top_bar.hide_windows_taskbar
     }
 
@@ -609,6 +609,9 @@ impl AppController {
         };
         let (time, until_next_minute) = clock_until_next_minute(is_24h, with_date);
         self.top_bar_window.set_clock(time.into());
+        if self.start_is_open() {
+            self.show_start_day();
+        }
         if let Some(monitor) = self.status_monitor.borrow_mut().as_mut() {
             monitor.refresh_audio_device();
         }

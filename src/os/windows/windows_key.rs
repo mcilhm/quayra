@@ -4,10 +4,21 @@ use std::mem::size_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::core::Result;
+use windows::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Gdi::HMONITOR;
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
+};
+use windows::Win32::System::Threading::{
+    GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_LWIN, VK_RWIN};
 use windows::Win32::UI::Input::{RegisterRawInputDevices, RAWINPUTDEVICE, RIDEV_REMOVE};
+use windows::Win32::UI::Shell::{
+    AppVisibility, IAppVisibility, IAppVisibilityEvents, IAppVisibilityEvents_Impl,
+    MONITOR_APP_VISIBILITY,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetMessageW, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx,
     HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, WH_KEYBOARD_LL, WM_KEYDOWN, WM_QUIT,
@@ -43,19 +54,74 @@ fn stop_raw_input() {
     }
 }
 
+#[windows_core::implement(IAppVisibilityEvents)]
+struct StartEvents(fn());
+
+impl IAppVisibilityEvents_Impl for StartEvents_Impl {
+    fn AppVisibilityOnMonitorChanged(
+        &self,
+        _monitor: HMONITOR,
+        _previous: MONITOR_APP_VISIBILITY,
+        _current: MONITOR_APP_VISIBILITY,
+    ) -> Result<()> {
+        Ok(())
+    }
+
+    fn LauncherVisibilityChange(&self, visible: BOOL) -> Result<()> {
+        if visible.as_bool() {
+            (self.0)();
+        }
+        Ok(())
+    }
+}
+
+/// Notices the Windows Start, which still opens where no hook hears the key: while a program
+/// that runs as administrator is active, or when the computer was too busy to wait for the hook.
+struct StartWatch {
+    visibility: IAppVisibility,
+    cookie: u32,
+}
+
+impl StartWatch {
+    fn start(opened: fn()) -> Result<Self> {
+        unsafe {
+            // `winit` does the same later, when it creates the first window.
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let visibility: IAppVisibility = CoCreateInstance(&AppVisibility, None, CLSCTX_ALL)?;
+            let events: IAppVisibilityEvents = StartEvents(opened).into();
+            let cookie = visibility.Advise(&events)?;
+            Ok(Self { visibility, cookie })
+        }
+    }
+}
+
+impl Drop for StartWatch {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = self.visibility.Unadvise(self.cookie);
+        }
+    }
+}
+
 /// Active until dropped.
 pub struct WindowsKeyHook {
     thread_id: u32,
+    _start_watch: Option<StartWatch>,
 }
 
 impl WindowsKeyHook {
-    /// Calls `tapped` from the hook's own thread. Keys are only compared, never stored.
-    pub fn start(tapped: fn()) -> Option<Self> {
+    /// Calls `tapped` from the hook's own thread, and `start_opened` when the Windows Start
+    /// opened. Keys are only compared, never stored.
+    pub fn start(tapped: fn(), start_opened: fn()) -> Option<Self> {
         let _ = TAPPED.set(tapped);
         stop_raw_input();
         let (sender, started) = std::sync::mpsc::channel();
         // A separate thread, because every key press on the computer waits for this hook.
         std::thread::spawn(move || {
+            // Windows goes on without a hook that answers too late.
+            unsafe {
+                let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+            }
             let hook = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_key), None, 0) };
             let _ = sender.send(hook.is_ok().then(|| unsafe { GetCurrentThreadId() }));
             let Ok(hook) = hook else { return };
@@ -66,7 +132,10 @@ impl WindowsKeyHook {
             }
         });
         let thread_id = started.recv().ok()??;
-        Some(Self { thread_id })
+        Some(Self {
+            thread_id,
+            _start_watch: StartWatch::start(start_opened).ok(),
+        })
     }
 }
 

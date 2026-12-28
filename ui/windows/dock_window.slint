@@ -66,9 +66,9 @@ export component DockWindow inherits Window {
     private property <bool> hovered: strip.has-hover && abs((strip.mouse-x - root.content-size / 2) / 1px) < (root.rest-width + root.growth) / 2px;
     private property <float> zoom: root.hovered && root.drag-from < 0 ? 1 : 0;
     private property <length> pointer-pos: root.rest-width / 2 + (strip.mouse-x - root.content-size / 2) * (root.rest-width / (root.rest-width + root.growth * root.zoom));
-    animate zoom { duration: ThemeTokens.quick; easing: ease-out; }
+    animate zoom { duration: ThemeTokens.enter; easing: ease-out; }
     private property <length> slide: root.tucked ? root.icon-box-size + 24px + root.bottom-gap : 0px;
-    animate slide { duration: ThemeTokens.slide; easing: ease-in-out; }
+    animate slide { duration: ThemeTokens.slide; easing: root.tucked ? ease-in : ease-out-quint; }
 
     private property <int> drag-from: -1;
     private property <length> drag-offset: strip.mouse-x - root.rest-left - root.rest-center(root.drag-from);

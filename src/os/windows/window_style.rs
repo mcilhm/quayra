@@ -13,10 +13,11 @@ use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn, H
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowLongPtrW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_SHOW, WM_STYLECHANGING, WS_CAPTION,
-    WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    DefWindowProcW, GetWindowLongPtrW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, STYLESTRUCT, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_SHOW, WM_NCCALCSIZE,
+    WM_STYLECHANGING, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_NOACTIVATE,
+    WS_EX_STATICEDGE, WS_EX_TOOLWINDOW, WS_EX_WINDOWEDGE, WS_SYSMENU, WS_THICKFRAME,
 };
 
 use crate::brand_icon::brand_icon;
@@ -35,11 +36,23 @@ pub(super) fn set_corners(hwnd: HWND, pref: DWM_WINDOW_CORNER_PREFERENCE) {
 
 /// For windows that never take the focus.
 pub fn apply_dock_window_style(hwnd: HWND) {
+    apply_frameless_style(hwnd, false);
+}
+
+/// For panels that take the focus while they are open.
+pub fn apply_launcher_window_style(hwnd: HWND) {
+    apply_frameless_style(hwnd, true);
+}
+
+fn apply_frameless_style(hwnd: HWND, takes_focus: bool) {
     unsafe {
-        let _ = SetWindowSubclass(hwnd, Some(keep_dock_style), 1, 0);
+        let _ = SetWindowSubclass(hwnd, Some(keep_frameless), 1, usize::from(takes_focus));
         for index in [GWL_STYLE, GWL_EXSTYLE] {
             SetWindowLongPtrW(hwnd, index, GetWindowLongPtrW(hwnd, index));
         }
+        // Lets Windows measure the frame again.
+        let same = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+        let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, same | SWP_FRAMECHANGED);
     }
     set_corners(hwnd, DWMWCP_DONOTROUND);
 }
@@ -47,37 +60,37 @@ pub fn apply_dock_window_style(hwnd: HWND) {
 /// `winit` writes its own styles again whenever a window is hidden or shown, for example around a
 /// full screen app. So they are corrected each time they are about to change.
 ///
-/// `winit` also keeps the style for a title bar and only hides the bar. For a window with a
-/// region, like the Dock, Windows can then draw its old light blue frame.
-unsafe extern "system" fn keep_dock_style(
+/// `winit` also creates every window with a title bar and hides it by answering `WM_NCCALCSIZE`
+/// itself. Windows then never learns that the title bar is gone, and at times paints its old light
+/// blue one over the content. Asking Windows instead makes it forget the title bar.
+unsafe extern "system" fn keep_frameless(
     hwnd: HWND,
     message: u32,
     wparam: WPARAM,
     lparam: LPARAM,
     _id: usize,
-    _data: usize,
+    takes_focus: usize,
 ) -> LRESULT {
-    if message == WM_STYLECHANGING {
-        // SAFETY: Windows passes a `STYLESTRUCT` with this message and reads it back.
-        let style = unsafe { &mut (*(lparam.0 as *mut STYLESTRUCT)).styleNew };
-        if wparam.0 as i32 == GWL_STYLE.0 {
-            *style &= !WS_CAPTION.0;
-        } else {
-            *style = (*style | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) & !WS_EX_APPWINDOW.0;
+    match message {
+        WM_NCCALCSIZE => return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+        WM_STYLECHANGING => {
+            // SAFETY: Windows passes a `STYLESTRUCT` with this message and reads it back.
+            let style = unsafe { &mut (*(lparam.0 as *mut STYLESTRUCT)).styleNew };
+            if wparam.0 as i32 == GWL_STYLE.0 {
+                *style &= !(WS_CAPTION.0 | WS_SYSMENU.0 | WS_THICKFRAME.0);
+            } else {
+                // Each of these edges would take space from the content.
+                let edges = WS_EX_WINDOWEDGE.0 | WS_EX_CLIENTEDGE.0 | WS_EX_STATICEDGE.0;
+                *style = (*style | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0)
+                    & !(WS_EX_APPWINDOW.0 | edges);
+                if takes_focus != 0 {
+                    *style &= !WS_EX_NOACTIVATE.0;
+                }
+            }
         }
+        _ => {}
     }
     unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
-}
-
-pub fn apply_launcher_window_style(hwnd: HWND) {
-    let ex = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
-    let updated = (ex | (WS_EX_TOOLWINDOW.0 as isize))
-        & !(WS_EX_APPWINDOW.0 as isize)
-        & !(WS_EX_NOACTIVATE.0 as isize);
-    unsafe {
-        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, updated);
-    }
-    set_corners(hwnd, DWMWCP_DONOTROUND);
 }
 
 /// For ordinary windows with a title bar drawn by Windows.
@@ -267,41 +280,51 @@ pub fn attach_brand_window_icon(window: &slint::Window, dark_mode: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::Foundation::RECT;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, WS_OVERLAPPEDWINDOW,
+        CreateWindowExW, DestroyWindow, GetClientRect, GetWindowRect, WS_OVERLAPPEDWINDOW,
     };
 
     #[test]
-    fn a_passive_window_stays_passive_and_without_a_frame() {
-        unsafe {
-            let (caption, listed) = (WS_OVERLAPPEDWINDOW, WS_EX_APPWINDOW);
-            let window = CreateWindowExW(
-                listed,
-                w!("STATIC"),
-                None,
-                caption,
-                0,
-                0,
-                9,
-                9,
-                None,
-                None,
-                None,
-                None,
-            )
-            .unwrap();
-            apply_dock_window_style(window);
-            // As `winit` does when the window is shown again.
-            SetWindowLongPtrW(window, GWL_STYLE, caption.0 as isize);
-            SetWindowLongPtrW(window, GWL_EXSTYLE, listed.0 as isize);
+    fn panels_keep_their_style_and_never_get_a_title_bar() {
+        for takes_focus in [false, true] {
+            unsafe {
+                let (caption, listed) = (WS_OVERLAPPEDWINDOW, WS_EX_APPWINDOW);
+                let window = CreateWindowExW(
+                    listed,
+                    w!("STATIC"),
+                    None,
+                    caption,
+                    0,
+                    0,
+                    300,
+                    200,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap();
+                apply_frameless_style(window, takes_focus);
+                // As `winit` does when the window is shown again.
+                SetWindowLongPtrW(window, GWL_STYLE, caption.0 as isize);
+                SetWindowLongPtrW(window, GWL_EXSTYLE, listed.0 as isize);
 
-            let style = GetWindowLongPtrW(window, GWL_STYLE) as u32;
-            let ex = GetWindowLongPtrW(window, GWL_EXSTYLE) as u32;
-            let _ = DestroyWindow(window);
-            assert_eq!(style & WS_CAPTION.0, 0);
-            assert_eq!(ex & WS_EX_APPWINDOW.0, 0);
-            let passive = WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0;
-            assert_eq!(ex & passive, passive);
+                let (mut content, mut whole) = (RECT::default(), RECT::default());
+                let _ = GetClientRect(window, &mut content);
+                let _ = GetWindowRect(window, &mut whole);
+                let style = GetWindowLongPtrW(window, GWL_STYLE) as u32;
+                let ex = GetWindowLongPtrW(window, GWL_EXSTYLE) as u32;
+                let _ = DestroyWindow(window);
+                assert_eq!(style & (WS_CAPTION.0 | WS_SYSMENU.0), 0);
+                assert_eq!(
+                    ex & (WS_EX_APPWINDOW.0 | WS_EX_TOOLWINDOW.0),
+                    WS_EX_TOOLWINDOW.0
+                );
+                assert_eq!(ex & WS_EX_NOACTIVATE.0 == 0, takes_focus);
+                assert_eq!(content.right, whole.right - whole.left);
+                assert_eq!(content.bottom, whole.bottom - whole.top);
+            }
         }
     }
 }

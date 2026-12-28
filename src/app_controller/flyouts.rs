@@ -9,7 +9,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use slint::winit_030::{winit, WinitWindowAccessor};
-use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode};
+use windows::Win32::Foundation::E_ACCESSDENIED;
 
 use crate::features::calendar::{month_grid, month_label, shifted_month, WEEKDAYS};
 use crate::features::config::schema::BarItem;
@@ -18,6 +19,7 @@ use crate::features::launcher::LauncherEffect;
 use crate::os::traits::{PlatformServices, PowerAction};
 use crate::os::windows::appearance::set_opacity;
 use crate::os::windows::bluetooth;
+use crate::os::windows::device_lists::{self, ListKind, ListedDevice, Target};
 use crate::os::windows::drag_drop::drag_file;
 use crate::os::windows::hwnd::extract_hwnd;
 use crate::os::windows::keyboard::active_language;
@@ -34,7 +36,8 @@ use crate::os::windows::window_style::{
 };
 use crate::os::windows::window_tasks::today;
 use crate::ui_bridge::flyout_vm::{
-    notification_items, quick_data, sensor_icons, speed_label, tray_items,
+    empty_list_note, list_settings, listed_items, notification_items, quick_data, sensor_icons,
+    speed_label, tray_items,
 };
 use crate::ui_bridge::{physical_size, rgba_icon_to_slint_image, update_rows};
 use crate::{
@@ -48,6 +51,7 @@ const SCREEN_MARGIN: f64 = 8.0;
 const REVEAL_DISTANCE: f64 = 10.0;
 const CLICK_TIME: Duration = Duration::from_millis(500);
 const LOAD_INTERVAL: Duration = Duration::from_millis(1_500);
+const LIST_INTERVAL: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 pub(super) struct FlyoutState {
@@ -73,7 +77,11 @@ pub(super) struct FlyoutState {
     controls: RefCell<Option<QuickControls>>,
     quick: RefCell<QuickState>,
     load_meter: RefCell<LoadMeter>,
+    /// Reads again what the open page shows: the load, or a list of devices.
     load_timer: Timer,
+    listed: RefCell<Vec<ListedDevice>>,
+    /// Windows only shows networks to apps that may know the location.
+    may_list: Cell<bool>,
     /// Paths of the files on the shelf.
     shelf: RefCell<Vec<String>>,
     dragging: Cell<bool>,
@@ -107,6 +115,15 @@ fn page_of(kind: BarItemKind) -> FlyoutPage {
     }
 }
 
+fn list_of(page: FlyoutPage) -> Option<ListKind> {
+    match page {
+        FlyoutPage::Wifi => Some(ListKind::Wifi),
+        FlyoutPage::Bluetooth => Some(ListKind::Bluetooth),
+        FlyoutPage::Sound => Some(ListKind::Sound),
+        _ => None,
+    }
+}
+
 fn unix_now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -116,6 +133,7 @@ fn unix_now() -> i64 {
 impl AppController {
     pub(super) fn wire_flyout_callbacks(self: &Rc<Self>) {
         self.wire_shortcuts();
+        self.wire_lists();
         let window = &self.flyout_window;
         let weekdays: Vec<SharedString> = WEEKDAYS.iter().map(|name| (*name).into()).collect();
         window.set_weekdays(ModelRc::from(weekdays.as_slice()));
@@ -360,6 +378,7 @@ impl AppController {
             self.flyout_window.set_notifications(ModelRc::default());
             self.flyout_window.set_shelf(ModelRc::default());
             self.flyout_window.set_folder(ModelRc::default());
+            self.flyout_window.set_listed(ModelRc::default());
             // Once the window behind the panel is active again.
             on_ui_thread(|ctrl| ctrl.update_top_bar_tuck());
         }
@@ -374,6 +393,7 @@ impl AppController {
         self.top_bar_window
             .set_has_open_item(matches!(open.source, Source::Bar(_)));
         self.flyout_window.set_pending_action(SystemAction::None);
+        self.flyouts.load_timer.stop();
         match open.page {
             FlyoutPage::Tray => self.show_tray_icons(),
             FlyoutPage::Shelf => self.show_shelf(),
@@ -382,7 +402,15 @@ impl AppController {
                 self.send_quick_request(QuickRequest::Refresh);
                 self.show_quick_state();
                 self.start_load_meter();
-                self.read_device_batteries();
+                self.read_connections();
+            }
+            FlyoutPage::Wifi | FlyoutPage::Bluetooth | FlyoutPage::Sound => {
+                self.flyout_window.set_listed(ModelRc::default());
+                if let Some(kind) = list_of(open.page) {
+                    // Until the first answer.
+                    self.describe_empty_list(kind, true);
+                }
+                self.read_list(true);
             }
             FlyoutPage::Notifications => self.show_notifications(),
             FlyoutPage::Calendar => {
@@ -731,8 +759,10 @@ impl AppController {
         });
     }
 
-    fn read_device_batteries(&self) {
+    fn read_connections(&self) {
         std::thread::spawn(|| {
+            let network = device_lists::connected_network().unwrap_or_default();
+            on_ui_thread(move |ctrl| ctrl.flyout_window.set_network(network.into()));
             let list = bluetooth::batteries();
             on_ui_thread(move |ctrl| {
                 let rows: Vec<DeviceData> = list
@@ -763,11 +793,15 @@ impl AppController {
         let quick = self.flyouts.quick.borrow().clone();
         match action {
             QuickAction::Wifi => {
+                self.flyout_window.set_network(SharedString::default());
                 self.send_quick_request(QuickRequest::Wifi(quick.wifi != Some(true)));
             }
             QuickAction::Bluetooth => {
                 self.send_quick_request(QuickRequest::Bluetooth(quick.bluetooth != Some(true)));
             }
+            QuickAction::WifiList => self.turn_to(FlyoutPage::Wifi),
+            QuickAction::BluetoothList => self.turn_to(FlyoutPage::Bluetooth),
+            QuickAction::SoundList => self.turn_to(FlyoutPage::Sound),
             QuickAction::DarkMode => self.handle_launcher_effect(LauncherEffect::ToggleTheme),
             QuickAction::Screenshot => {
                 self.close_flyout();
@@ -785,7 +819,6 @@ impl AppController {
             QuickAction::Next => self.send_quick_request(QuickRequest::Next),
             QuickAction::Settings => self.open_from_flyout("ms-settings:", ""),
             QuickAction::Power => {
-                self.flyouts.load_timer.stop();
                 self.open_flyout(Open {
                     source: Source::Bar(BarItemKind::System),
                     page: FlyoutPage::System,
@@ -793,6 +826,143 @@ impl AppController {
                 });
             }
         }
+    }
+
+    // --- Lists behind the quick controls
+
+    /// Shows another page at the place of the open one.
+    fn turn_to(self: &Rc<Self>, page: FlyoutPage) {
+        if let Some(open) = self.flyouts.open.get() {
+            self.open_flyout(Open { page, ..open });
+        }
+    }
+
+    fn open_list(&self) -> Option<ListKind> {
+        list_of(self.flyouts.open.get()?.page)
+    }
+
+    fn read_list(self: &Rc<Self>, search: bool) {
+        let Some(kind) = self.open_list() else { return };
+        std::thread::spawn(move || {
+            let list = device_lists::read(kind, search);
+            on_ui_thread(move |ctrl| {
+                if ctrl.open_list() == Some(kind) {
+                    ctrl.show_list(kind, list);
+                }
+            });
+        });
+    }
+
+    fn describe_empty_list(&self, kind: ListKind, may_read: bool) {
+        let window = &self.flyout_window;
+        let (title, hint) = empty_list_note(kind, may_read);
+        window.set_listed_title(title.into());
+        window.set_listed_hint(hint.into());
+        window.set_listed_settings(list_settings(kind, may_read).0.into());
+        self.flyouts.may_list.set(may_read);
+    }
+
+    /// Reads the list again every two seconds for as long as it is open, because networks and
+    /// devices come and go.
+    fn show_list(self: &Rc<Self>, kind: ListKind, list: windows::core::Result<Vec<ListedDevice>>) {
+        let denied = matches!(&list, Err(error) if error.code() == E_ACCESSDENIED);
+        self.describe_empty_list(kind, !denied);
+        let list = list.unwrap_or_default();
+        let window = &self.flyout_window;
+        window.set_listed(update_rows(window.get_listed(), listed_items(&list)));
+        *self.flyouts.listed.borrow_mut() = list;
+        self.layout_flyout();
+        self.read_list_later();
+    }
+
+    fn read_list_later(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.flyouts
+            .load_timer
+            .start(TimerMode::SingleShot, LIST_INTERVAL, move || {
+                if let Some(ctrl) = weak.upgrade() {
+                    ctrl.read_list(false);
+                }
+            });
+    }
+
+    fn choose_listed(self: &Rc<Self>, index: usize) {
+        let device = self.flyouts.listed.borrow().get(index).cloned();
+        let Some(device) = device else { return };
+        if device.target == Target::NewNetwork {
+            // The list of Windows, which asks for the password and keeps it.
+            self.open_from_flyout("ms-availablenetworks:", "");
+            return;
+        }
+        if matches!(device.target, Target::SavedNetwork(_)) {
+            self.show_progress(index, "Connecting");
+        }
+        self.change_connection(move || device_lists::choose(&device.target));
+    }
+
+    /// Stays until the next list, which knows whether it worked.
+    fn show_progress(&self, index: usize, text: &str) {
+        let rows = self.flyout_window.get_listed();
+        if let Some(mut row) = rows.row_data(index) {
+            row.detail = text.into();
+            rows.set_row_data(index, row);
+        }
+    }
+
+    fn change_connection(
+        self: &Rc<Self>,
+        change: impl FnOnce() -> windows::core::Result<()> + Send + 'static,
+    ) {
+        self.flyouts.load_timer.stop();
+        std::thread::spawn(move || {
+            let _ = change();
+            on_ui_thread(|ctrl| {
+                // The slider belongs to the new speakers from now on.
+                if let Some(monitor) = ctrl.status_monitor.borrow_mut().as_mut() {
+                    monitor.refresh_audio_device();
+                }
+                match ctrl.open_list() {
+                    // Connecting takes a moment, and until then the list looks as before.
+                    Some(ListKind::Wifi) => ctrl.read_list_later(),
+                    _ => ctrl.read_list(false),
+                }
+            });
+        });
+    }
+
+    fn wire_lists(self: &Rc<Self>) {
+        let window = &self.flyout_window;
+        let weak = Rc::downgrade(self);
+        window.on_listed_back(move || {
+            if let Some(ctrl) = weak.upgrade() {
+                ctrl.turn_to(FlyoutPage::Controls);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        window.on_listed_chosen(move |index| {
+            if let Some(ctrl) = weak.upgrade() {
+                ctrl.choose_listed(index as usize);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        window.on_listed_left(move || {
+            if let Some(ctrl) = weak.upgrade() {
+                let place = ctrl.flyouts.listed.borrow().iter().position(|it| it.active);
+                if let Some(index) = place {
+                    ctrl.show_progress(index, "Disconnecting");
+                }
+                ctrl.change_connection(device_lists::disconnect_wifi);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        window.on_listed_settings_opened(move || {
+            if let Some(ctrl) = weak.upgrade() {
+                if let Some(kind) = ctrl.open_list() {
+                    let (_, target) = list_settings(kind, ctrl.flyouts.may_list.get());
+                    ctrl.open_from_flyout(target, "");
+                }
+            }
+        });
     }
 
     // --- System menu

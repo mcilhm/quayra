@@ -1,7 +1,8 @@
 import { ComboBox, LineEdit, ScrollView, Palette } from "std-widgets.slint";
-import { BarIconSample, BarPreview, BarSampleData, BarStyleSample, DockPreview, DockSampleData, DockStyleSample, MiniScreen } from "../components/miniatures.slint";
-import { ThemeTokens } from "../theme/tokens.slint";
-import { Divider, FocusRing, Glyph, Heading, Label, LevelSlider, PressArea, Switch } from "../components/controls.slint";
+import { BarItemKind, BarLook } from "../components/bar_look.slint";
+import { BarIconSample, BarPreview, BarSampleData, BarStyleSample, DockIconSample, DockPreview, DockSampleData, DockStyleSample, MiniScreen } from "../components/miniatures.slint";
+import { ThemeTokens, TileColors } from "../theme/tokens.slint";
+import { Divider, FocusRing, Glyph, Heading, IconTile, Label, LevelSlider, PressArea, Switch } from "../components/controls.slint";
 
 export enum SettingsToggle {
     autostart, replace-taskbar, hide-on-fullscreen,
@@ -18,6 +19,9 @@ export struct SettingsToggleData {
     id: SettingsToggle,
     label: string,
     hint: string,
+    glyph: string,
+    // An index into `tiles`.
+    hue: int,
     checked: bool,
 }
 
@@ -33,6 +37,7 @@ export struct WallpaperData {
 }
 
 export struct SettingsItemData {
+    kind: BarItemKind,
     label: string,
     glyph: string,
     position: int,
@@ -53,8 +58,10 @@ export struct ScreenTimeAppData {
     share: float,
 }
 
+struct PageData { glyph: string, hue: int, title: string, hint: string }
+
 component Card inherits Rectangle {
-    border-radius: ThemeTokens.radius-card;
+    border-radius: ThemeTokens.radius-large;
     background: ThemeTokens.surface-raised;
     border-width: 1px;
     border-color: ThemeTokens.border;
@@ -70,14 +77,18 @@ component Section inherits VerticalLayout {
 
 component Row inherits HorizontalLayout {
     in property <string> glyph;
+    in property <int> hue;
     in property <string> label;
     in property <string> hint;
     in property <bool> compact;
-    height: root.compact ? 42px : root.hint == "" ? 52px : 66px;
-    padding-left: 18px;
+    height: root.compact ? 44px : root.hint == "" ? 56px : 68px;
+    padding-left: 16px;
     padding-right: 18px;
-    spacing: 16px;
-    if root.glyph != "" : Glyph { width: 18px; text: root.glyph; font-size: 14px; color: ThemeTokens.text-secondary; }
+    spacing: 14px;
+    if root.glyph != "" : VerticalLayout {
+        alignment: center;
+        IconTile { glyph: root.glyph; hue: root.hue; size: root.compact ? 26px : 32px; }
+    }
     VerticalLayout {
         alignment: center;
         spacing: 1px;
@@ -95,6 +106,8 @@ component Toggles inherits Card {
     for item[index] in root.items : VerticalLayout {
         if index > 0 : Divider { }
         Row {
+            glyph: item.glyph;
+            hue: item.hue;
             label: item.label;
             hint: item.hint;
             Switch {
@@ -107,24 +120,26 @@ component Toggles inherits Card {
 }
 
 component NavItem inherits Rectangle {
-    in property <string> glyph;
-    in property <string> text;
+    in property <PageData> entry;
     in property <bool> current;
     callback clicked();
-    height: 40px;
-    border-radius: ThemeTokens.radius-card;
+    height: 42px;
+    border-radius: ThemeTokens.radius-panel;
     background: root.current ? ThemeTokens.selected : area.has-hover ? ThemeTokens.hover : transparent;
     animate background { duration: ThemeTokens.quick; }
     HorizontalLayout {
-        padding-left: 12px;
+        padding-left: 9px;
         spacing: 12px;
-        Glyph { width: 18px; text: root.glyph; color: root.current ? ThemeTokens.accent : ThemeTokens.text-primary; }
-        Label { text: root.text; horizontal-stretch: 1; font-weight: root.current ? 600 : 400; }
+        VerticalLayout {
+            alignment: center;
+            IconTile { glyph: root.entry.glyph; hue: root.entry.hue; size: 26px; }
+        }
+        Label { text: root.entry.title; horizontal-stretch: 1; font-weight: root.current ? 600 : 400; }
     }
     area := PressArea {
         ring-radius: root.border-radius;
         accessible-role: tab;
-        accessible-label: root.text;
+        accessible-label: root.entry.title;
         accessible-action-default => { root.clicked(); }
         clicked => { root.clicked(); }
     }
@@ -134,9 +149,9 @@ component PushButton inherits Rectangle {
     in property <string> text;
     in property <bool> enabled: true;
     callback clicked();
-    width: caption.preferred-width + 28px;
-    height: 32px;
-    border-radius: ThemeTokens.radius-control;
+    width: caption.preferred-width + 32px;
+    height: 34px;
+    border-radius: ThemeTokens.radius-panel;
     background: area.pressed ? ThemeTokens.pressed : area.has-hover ? ThemeTokens.hover : transparent;
     border-width: 1px;
     border-color: ThemeTokens.track;
@@ -152,24 +167,34 @@ component PushButton inherits Rectangle {
     }
 }
 
+component CheckMark inherits Rectangle {
+    width: 18px;
+    height: 18px;
+    border-radius: 9px;
+    background: ThemeTokens.accent;
+    Glyph { text: "\u{e73e}"; font-size: 10px; color: ThemeTokens.on-accent; }
+}
+
 // One of several looks, with a picture of it.
 component ChoiceTile inherits Rectangle {
     in property <string> text;
     in property <bool> selected;
     callback clicked();
-    border-radius: ThemeTokens.radius-panel;
+    border-radius: ThemeTokens.radius-large;
     border-width: root.selected ? 2px : 1px;
-    border-color: root.selected ? ThemeTokens.accent : ThemeTokens.border;
-    background: area.has-hover && !root.selected ? ThemeTokens.hover : ThemeTokens.surface-raised;
-    animate background, border-color { duration: ThemeTokens.quick; }
+    border-color: root.selected ? ThemeTokens.accent : area.has-hover ? ThemeTokens.data-muted : ThemeTokens.border;
+    background: ThemeTokens.surface-raised;
+    animate border-color { duration: ThemeTokens.quick; }
     VerticalLayout {
-        padding: 10px;
-        spacing: 8px;
+        padding: 8px;
+        spacing: 6px;
         Rectangle { vertical-stretch: 1; @children }
         HorizontalLayout {
-            height: 20px;
+            height: 22px;
+            padding-left: 4px;
+            padding-right: 2px;
             Label { text: root.text; font-weight: root.selected ? 600 : 400; horizontal-stretch: 1; }
-            if root.selected : Glyph { text: "\u{e73e}"; font-size: 13px; color: ThemeTokens.accent; }
+            if root.selected : VerticalLayout { alignment: center; CheckMark { } }
         }
     }
     area := PressArea {
@@ -189,26 +214,29 @@ component AccentPicker inherits Card {
     callback picked(int);
     private property <[string]> names: ["Ember", "Amber", "Green", "Teal", "Blue", "Violet", "Rose", "Graphite"];
     Row {
+        glyph: "\u{e790}";
+        hue: 5;
         label: "Accent color";
         hint: root.names[root.current];
         HorizontalLayout {
             spacing: 6px;
             for colors[index] in ThemeTokens.accents : Rectangle {
-                width: 34px;
-                height: 34px;
-                border-radius: 17px;
+                width: 38px;
+                height: 38px;
+                border-radius: 19px;
                 border-width: root.current == index ? 2px : 0px;
                 border-color: ThemeTokens.text-primary;
                 Rectangle {
-                    width: area.pressed ? 20px : 24px;
+                    width: area.pressed ? 24px : area.has-hover || root.current == index ? 30px : 28px;
                     height: self.width;
                     border-radius: self.width / 2;
                     background: ThemeTokens.dark-mode ? colors.dark : colors.light;
-                    animate width { duration: ThemeTokens.quick; }
+                    animate width { duration: ThemeTokens.enter; easing: ease-out-back; }
+                    if root.current == index : Glyph { text: "\u{e73e}"; font-size: 13px; color: ThemeTokens.on-accent; }
                 }
                 area := PressArea {
                     ring-gap: 2px;
-                    ring-radius: 17px;
+                    ring-radius: 19px;
                     accessible-role: button;
                     accessible-label: root.names[index];
                     accessible-checkable: true;
@@ -371,10 +399,10 @@ component ScreenTimeWeek inherits VerticalLayout {
             // Rounded at the end of the data and flat on the baseline.
             Rectangle {
                 y: 100px - self.height;
-                width: 22px;
+                width: 28px;
                 height: day.share <= 0 ? 1px : max(4px, day.share * 92px);
-                border-top-left-radius: 4px;
-                border-top-right-radius: 4px;
+                border-top-left-radius: 6px;
+                border-top-right-radius: 6px;
                 background: day.is-today ? ThemeTokens.accent : ThemeTokens.data-muted;
             }
             Label {
@@ -442,6 +470,23 @@ export component SettingsWindow inherits Window {
     background: ThemeTokens.surface;
     private property <bool> use-dark-theme: ThemeTokens.dark-mode;
 
+    // What Quayra looks like comes first, what it knows about the day after that.
+    private property <[PageData]> pages: [
+        { glyph: "\u{e713}", hue: 7, title: "General", hint: "How Quayra starts and works with Windows" },
+        { glyph: "\u{e790}", hue: 5, title: "Appearance", hint: "Theme, accent color, and motion" },
+        { glyph: "\u{e8b9}", hue: 6, title: "Wallpaper", hint: "The picture on your desktop" },
+        { glyph: "\u{e8fc}", hue: 4, title: "Dock", hint: "Its style, icons, size, and behavior" },
+        { glyph: "\u{e90e}", hue: 3, title: "Top bar", hint: "Its style, icons, and what it shows" },
+        { glyph: "\u{e721}", hue: 0, title: "Start and search", hint: "Shortcuts, the Start button, and results" },
+        { glyph: "\u{e787}", hue: 1, title: "Calendar", hint: "Place, prayer times, weather, and agenda" },
+        { glyph: "\u{e916}", hue: 2, title: "Screen time", hint: "How long you used which app" },
+    ];
+    private property <TileColors> page-colors: ThemeTokens.tiles[root.pages[root.page].hue];
+    // A new page glides the last bit into place, from the side it lies on in the list.
+    private property <float> page-position: root.page;
+    animate page-position { duration: ThemeTokens.turn; easing: ease-out-quint; }
+    private property <length> page-glide: round(clamp(root.page - root.page-position, -1, 1) * 28px / 1phx) * 1phx;
+
     in property <image> brand-icon;
     in property <string> version;
     in property <[SettingsToggleData]> general-toggles;
@@ -477,7 +522,10 @@ export component SettingsWindow inherits Window {
     // In the order of `IconStyle` in `schema.rs`.
     in property <int> dock-icon-style;
     in property <int> bar-icon-style;
+    // A few icons in one style after the other.
     in property <[image]> dock-icon-samples;
+    // The active app in every style.
+    in property <[image]> bar-icon-samples;
     in property <int> dock-indicator;
     in property <int> bar-style;
     in property <int> bar-height: 32;
@@ -531,43 +579,31 @@ export component SettingsWindow inherits Window {
 
     HorizontalLayout {
         VerticalLayout {
-            width: 232px;
+            width: 244px;
             padding: 14px;
             padding-top: 18px;
-            spacing: 2px;
+            spacing: 3px;
             HorizontalLayout {
-                height: 52px;
-                padding-left: 10px;
-                padding-bottom: 16px;
+                height: 62px;
+                padding-left: 9px;
+                padding-bottom: 20px;
                 spacing: 12px;
-                Image { width: round(28px / 1phx) * 1phx; height: self.width; source: root.brand-icon; }
-                Label { text: "Quayra"; font-family: ThemeTokens.display-font; font-size: 17px; font-weight: 600; horizontal-stretch: 1; }
+                Image { width: round(34px / 1phx) * 1phx; height: self.width; source: root.brand-icon; }
+                VerticalLayout {
+                    alignment: center;
+                    Label { text: "Quayra"; font-family: ThemeTokens.display-font; font-size: 17px; font-weight: 600; }
+                    Label { text: "Version " + root.version; font-size: 12px; color: ThemeTokens.text-secondary; }
+                }
             }
-            for item[index] in [
-                { glyph: "\u{e713}", text: "General" },
-                { glyph: "\u{e790}", text: "Appearance" },
-                { glyph: "\u{e8b9}", text: "Wallpaper" },
-                { glyph: "\u{e8fc}", text: "Dock" },
-                { glyph: "\u{e90e}", text: "Top bar" },
-                { glyph: "\u{e721}", text: "Start and search" },
-                { glyph: "\u{e787}", text: "Calendar" },
-                { glyph: "\u{e916}", text: "Screen time" },
-            ] : VerticalLayout {
-                // What Quayra looks like comes first, what it knows about the day after that.
+            for item[index] in root.pages : VerticalLayout {
                 padding-top: index == 6 ? 14px : 0px;
                 NavItem {
-                    glyph: item.glyph;
-                    text: item.text;
+                    entry: item;
                     current: root.page == index;
                     clicked => { root.page = index; root.page-opened(index); }
                 }
             }
             Rectangle { vertical-stretch: 1; }
-            HorizontalLayout {
-                height: 24px;
-                padding-left: 12px;
-                Label { text: "Version " + root.version; font-size: 12px; color: ThemeTokens.text-secondary; }
-            }
         }
         Rectangle {
             horizontal-stretch: 1;
@@ -578,32 +614,48 @@ export component SettingsWindow inherits Window {
                 y: 0px;
                 width: parent.width + 1px;
                 height: parent.height + 1px;
-                border-top-left-radius: ThemeTokens.radius-panel;
+                border-top-left-radius: ThemeTokens.radius-large;
                 border-width: 1px;
                 border-color: ThemeTokens.border;
                 background: ThemeTokens.layer;
             }
             VerticalLayout {
-                HorizontalLayout {
-                    height: 76px;
-                    padding-left: 32px;
-                    padding-right: 32px;
-                    padding-top: 12px;
-                    Heading {
-                        font-size: 26px;
-                        horizontal-stretch: 1;
-                        text: ["General", "Appearance", "Wallpaper", "Dock", "Top bar", "Start and search", "Calendar", "Screen time"][root.page];
+                Rectangle {
+                    height: 104px;
+                    // The color of the page, so that it is recognized before its title is read.
+                    Rectangle {
+                        x: 1px;
+                        y: 1px;
+                        border-top-left-radius: ThemeTokens.radius-large;
+                        background: root.page-colors.top.with-alpha(ThemeTokens.dark-mode ? 0.2 : 0.18);
+                        animate background { duration: ThemeTokens.enter; }
                     }
-                    if root.feedback != "" && !root.feedback-is-error : HorizontalLayout {
-                        spacing: 8px;
-                        Glyph { text: "\u{e73e}"; font-size: 13px; color: ThemeTokens.accent; }
-                        Label { text: root.feedback; color: ThemeTokens.text-secondary; }
+                    HorizontalLayout {
+                        padding-left: 32px;
+                        padding-right: 32px;
+                        spacing: 16px;
+                        VerticalLayout {
+                            alignment: center;
+                            IconTile { size: 48px; glyph: root.pages[root.page].glyph; hue: root.pages[root.page].hue; }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            spacing: 1px;
+                            Heading { font-size: 24px; text: root.pages[root.page].title; }
+                            Label { text: root.pages[root.page].hint; color: ThemeTokens.text-secondary; }
+                        }
+                        if root.feedback != "" && !root.feedback-is-error : HorizontalLayout {
+                            spacing: 8px;
+                            VerticalLayout { alignment: center; CheckMark { } }
+                            Label { text: root.feedback; }
+                        }
                     }
                 }
                 if root.feedback != "" && root.feedback-is-error : VerticalLayout {
                     padding-left: 32px;
                     padding-right: 32px;
-                    padding-bottom: 16px;
+                    padding-top: 20px;
                     Card {
                         HorizontalLayout {
                             padding: 14px;
@@ -618,7 +670,8 @@ export component SettingsWindow inherits Window {
                     HorizontalLayout {
                         padding-left: 32px;
                         padding-right: 32px;
-                        padding-bottom: 32px;
+                        padding-top: 24px + root.page-glide;
+                        padding-bottom: 32px - root.page-glide;
                         alignment: stretch;
                         VerticalLayout {
                             horizontal-stretch: 1;
@@ -634,8 +687,8 @@ export component SettingsWindow inherits Window {
                                 title: "Hot corners";
                                 Card {
                                     Rectangle {
-                                        height: 172px;
-                                        MiniScreen { width: parent.width - 2 * 218px; height: 128px; }
+                                        height: 184px;
+                                        MiniScreen { width: parent.width - 2 * 218px; height: 140px; }
                                         for name[index] in ["Top left", "Top right", "Bottom left", "Bottom right"] : VerticalLayout {
                                             x: mod(index, 2) == 0 ? 18px : parent.width - self.width - 18px;
                                             y: index < 2 ? 20px : parent.height - self.height - 20px;
@@ -657,11 +710,11 @@ export component SettingsWindow inherits Window {
                             if root.page == 1 : Section {
                                 title: "Theme";
                                 Rectangle {
-                                    height: 156px;
+                                    height: 164px;
                                     for name[index] in ["Light", "Dark", "Like Windows"] : ChoiceTile {
                                         x: index * (self.width + 12px);
                                         width: (parent.width - 24px) / 3;
-                                        height: 156px;
+                                        height: 164px;
                                         text: name;
                                         selected: root.theme == index;
                                         clicked => { root.chosen(SettingsChoice.theme, index); }
@@ -701,11 +754,14 @@ export component SettingsWindow inherits Window {
                                         Rectangle {
                                             y: 0px;
                                             height: 122px;
+                                            border-radius: ThemeTokens.radius-large;
+                                            clip: true;
                                             background: ThemeTokens.wallpaper;
                                             // Drawn in exactly this size, so nothing is resampled.
                                             Image { width: 216px; height: 122px; source: wallpaper.picture; }
                                             Rectangle {
-                                                border-width: wallpaper.current ? 3px : press.has-hover ? 1px : 0px;
+                                                border-radius: ThemeTokens.radius-large;
+                                                border-width: wallpaper.current ? 3px : press.has-hover ? 2px : 0px;
                                                 border-color: wallpaper.current ? ThemeTokens.accent : ThemeTokens.text-primary;
                                             }
                                         }
@@ -713,10 +769,11 @@ export component SettingsWindow inherits Window {
                                             y: 126px;
                                             height: 24px;
                                             Label { text: wallpaper.title; font-size: 12px; font-weight: wallpaper.current ? 600 : 400; horizontal-stretch: 1; }
-                                            if wallpaper.current : Glyph { text: "\u{e73e}"; font-size: 12px; color: ThemeTokens.accent; }
+                                            if wallpaper.current : VerticalLayout { alignment: center; CheckMark { } }
                                         }
                                         press := PressArea {
                                             ring-gap: 3px;
+                                            ring-radius: ThemeTokens.radius-large;
                                             accessible-role: button;
                                             accessible-label: wallpaper.title;
                                             accessible-checkable: true;
@@ -730,6 +787,8 @@ export component SettingsWindow inherits Window {
                             }
                             if root.page == 2 : Card {
                                 Row {
+                                    glyph: "\u{e8b1}";
+                                    hue: 5;
                                     label: "Change automatically";
                                     hint: "Windows goes through these pictures in random order.";
                                     ComboBox {
@@ -742,6 +801,8 @@ export component SettingsWindow inherits Window {
                                 }
                                 Divider { }
                                 Row {
+                                    glyph: "\u{e8b7}";
+                                    hue: 1;
                                     label: "Your own pictures";
                                     hint: "Pictures in this folder appear here too. CREDITS.md names the photographers.";
                                     PushButton { text: "Open folder"; clicked => { root.wallpaper-folder-opened(); } }
@@ -759,12 +820,12 @@ export component SettingsWindow inherits Window {
                             if root.page == 3 : Section {
                                 title: "Style";
                                 Rectangle {
-                                    height: 2 * 112px + 12px;
+                                    height: 2 * 120px + 12px;
                                     for name[index] in ["Floating", "Glass", "Solid", "Capsule", "Panel", "Icons only"] : ChoiceTile {
                                         x: mod(index, 3) * (self.width + 12px);
-                                        y: floor(index / 3) * 124px;
+                                        y: floor(index / 3) * 132px;
                                         width: (parent.width - 24px) / 3;
-                                        height: 112px;
+                                        height: 120px;
                                         text: name;
                                         selected: root.dock-style == index;
                                         clicked => { root.chosen(SettingsChoice.dock-style, index); }
@@ -776,7 +837,7 @@ export component SettingsWindow inherits Window {
                                 title: "Icons";
                                 Rectangle {
                                     height: 2 * 104px + 12px;
-                                    for name[index] in ["Original", "Rounded", "Circle", "Monochrome", "Accent color"] : ChoiceTile {
+                                    for name[index] in ["Original", "Color tiles", "Color circles", "Glass", "Monochrome", "Accent color"] : ChoiceTile {
                                         x: mod(index, 3) * (self.width + 12px);
                                         y: floor(index / 3) * 116px;
                                         width: (parent.width - 24px) / 3;
@@ -784,27 +845,19 @@ export component SettingsWindow inherits Window {
                                         text: name;
                                         selected: root.dock-icon-style == index;
                                         clicked => { root.chosen(SettingsChoice.dock-icons, index); }
-                                        Rectangle {
-                                            background: ThemeTokens.wallpaper;
-                                            border-radius: ThemeTokens.radius-control;
-                                            Image {
-                                                width: round(36px / 1phx) * 1phx;
-                                                height: self.width;
-                                                source: root.dock-icon-samples[index];
-                                            }
-                                        }
+                                        DockIconSample { samples: root.dock-icon-samples; style: index; }
                                     }
                                 }
                             }
                             if root.page == 3 : Section {
                                 title: "Size";
                                 Card {
-                                    SizeRow { label: "Icon size"; minimum: 24; maximum: 64; value: root.icon-size; edited(value) => { root.size-edited(SettingsSize.icon, value); } }
+                                    SizeRow { glyph: "\u{e9a6}"; hue: 4; label: "Icon size"; minimum: 24; maximum: 64; value: root.icon-size; edited(value) => { root.size-edited(SettingsSize.icon, value); } }
                                     Divider { }
-                                    SizeRow { label: "Enlarged icon size"; minimum: 32; maximum: 96; value: root.magnified-size; edited(value) => { root.size-edited(SettingsSize.magnified-icon, value); } }
+                                    SizeRow { glyph: "\u{e8a3}"; hue: 5; label: "Enlarged icon size"; minimum: 32; maximum: 96; value: root.magnified-size; edited(value) => { root.size-edited(SettingsSize.magnified-icon, value); } }
                                     if root.dock-style != 4 : VerticalLayout {
                                         Divider { }
-                                        SizeRow { label: "Distance from bottom"; minimum: 0; maximum: 96; value: root.edge-margin; edited(value) => { root.size-edited(SettingsSize.dock-margin, value); } }
+                                        SizeRow { glyph: "\u{e74b}"; hue: 3; label: "Distance from bottom"; minimum: 0; maximum: 96; value: root.edge-margin; edited(value) => { root.size-edited(SettingsSize.dock-margin, value); } }
                                     }
                                 }
                             }
@@ -816,6 +869,8 @@ export component SettingsWindow inherits Window {
                                 title: "Running apps";
                                 Card {
                                     Row {
+                                        glyph: "\u{e7c1}";
+                                        hue: 0;
                                         label: "Mark them with";
                                         ComboBox {
                                             width: 200px;
@@ -862,7 +917,7 @@ export component SettingsWindow inherits Window {
                                 title: "Icons";
                                 Rectangle {
                                     height: 2 * 104px + 12px;
-                                    for name[index] in ["Original", "Rounded", "Circle", "Monochrome", "Accent color"] : ChoiceTile {
+                                    for name[index] in ["Original", "Color tiles", "Color circles", "Glass", "Monochrome", "Accent color"] : ChoiceTile {
                                         x: mod(index, 3) * (self.width + 12px);
                                         y: floor(index / 3) * 116px;
                                         width: (parent.width - 24px) / 3;
@@ -870,12 +925,12 @@ export component SettingsWindow inherits Window {
                                         text: name;
                                         selected: root.bar-icon-style == index;
                                         clicked => { root.chosen(SettingsChoice.bar-icons, index); }
-                                        BarIconSample { style: index; }
+                                        BarIconSample { style: index; app-icon: root.bar-icon-samples[index]; }
                                     }
                                 }
                             }
                             if root.page == 4 : Card {
-                                SizeRow { label: "Height"; minimum: 28; maximum: 44; value: root.bar-height; edited(value) => { root.size-edited(SettingsSize.bar-height, value); } }
+                                SizeRow { glyph: "\u{e9a6}"; hue: 3; label: "Height"; minimum: 28; maximum: 44; value: root.bar-height; edited(value) => { root.size-edited(SettingsSize.bar-height, value); } }
                             }
                             if root.page == 4 : Section {
                                 title: "Behavior";
@@ -905,6 +960,7 @@ export component SettingsWindow inherits Window {
                                         Row {
                                             compact: true;
                                             glyph: item.glyph;
+                                            hue: BarLook.hue(item.kind);
                                             label: item.label;
                                             PositionPicker {
                                                 label: item.label;
@@ -921,6 +977,8 @@ export component SettingsWindow inherits Window {
                                 Card {
                                     for name[index] in ["Search", "Clipboard history"] : VerticalLayout {
                                         Row {
+                                            glyph: index == 0 ? "\u{e721}" : "\u{e77f}";
+                                            hue: index == 0 ? 4 : 3;
                                             label: name;
                                             ShortcutField {
                                                 label: name;
@@ -933,6 +991,8 @@ export component SettingsWindow inherits Window {
                                     }
                                     Divider { }
                                     Row {
+                                        glyph: "\u{e71b}";
+                                        hue: 5;
                                         label: "Quicklinks and snippets";
                                         hint: "Edit config.toml, then run Reload configuration.";
                                         PushButton { text: "Open file"; clicked => { root.edit-config(); } }
@@ -944,13 +1004,15 @@ export component SettingsWindow inherits Window {
                                 Toggles { items: root.launcher-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
                             }
                             if root.page == 5 : Card {
-                                SizeRow { label: "Results shown"; unit: ""; minimum: 5; maximum: 20; value: root.result-count; edited(value) => { root.size-edited(SettingsSize.results, value); } }
+                                SizeRow { glyph: "\u{e8fd}"; hue: 4; label: "Results shown"; unit: ""; minimum: 5; maximum: 20; value: root.result-count; edited(value) => { root.size-edited(SettingsSize.results, value); } }
                             }
 
                             if root.page == 6 : Section {
                                 title: "Place";
                                 Card {
                                     Row {
+                                        glyph: "\u{e707}";
+                                        hue: 6;
                                         label: "City";
                                         hint: "For prayer times and weather.";
                                         ComboBox {

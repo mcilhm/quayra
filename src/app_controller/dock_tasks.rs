@@ -19,7 +19,7 @@ use crate::{DockAction, DockItemData, ThemeTokens};
 use super::{AppController, WindowTask, WindowTaskId};
 
 /// Matches the first item in `top_bar_window.slint`.
-const BAR_ICON_SIZE: f64 = 18.0;
+pub(super) const BAR_ICON_SIZE: f64 = 20.0;
 
 impl AppController {
     pub(super) fn refresh_window_tasks(&self) {
@@ -174,7 +174,9 @@ impl AppController {
         }
         let size = physical_size(BAR_ICON_SIZE, self.scale.get());
         let look = icon_look(&self.top_bar_window.global::<ThemeTokens>(), style);
-        let icon = rgba_icon_to_slint_image(&look.toned(task.icon()?.resized(size)));
+        let source = task.icon()?;
+        let resized = |sizes: &[u32]| sizes.iter().map(|size| source.resized(*size)).collect();
+        let icon = rgba_icon_to_slint_image(&look.draw(&[size], resized).pop()?);
         self.bar_icons.borrow_mut().insert(key, icon.clone());
         Some(icon)
     }
