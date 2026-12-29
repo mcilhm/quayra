@@ -166,7 +166,11 @@ Type the name of an app or file, a calculation such as `125 * 48`, or a command 
 
 Most options are in Quayra settings. The rest are in `%APPDATA%\Quayra\config.toml`. Open the file
 with the command **Open configuration file**, then run **Reload configuration**. If there is a
-`config.toml` next to `quayra.exe`, Quayra uses that one.
+`config.toml` next to `quayra.exe`, Quayra uses that one. The
+[documentation](https://quayra.github.io/docs.html#configuration) writes the lines for you.
+
+`[files]` and `[location]` are in the file already, so change their lines there. Quicklinks and snippets go
+to the end. Delete the line `snippets = []` before you add the first snippet: both together are an error.
 
 ```toml
 [files]
@@ -227,8 +231,8 @@ cargo clippy --all-targets
 The design and the reasons behind it are in
 [docs/superpowers/specs](docs/superpowers/specs/2026-12-23-quayra-design.md).
 
-The website is in [website](website). It is plain HTML and CSS without a build step. After a change to
-`Cargo.lock`, run `.\scripts\licenses.ps1`.
+The website is in [website](website) and needs no build step. `bun tests/website.mjs` checks the demos in
+its documentation. After a change to `Cargo.lock`, run `.\scripts\licenses.ps1`.
 
 ## License and credits
 
