@@ -4,6 +4,11 @@ A Dock, a top bar, Start, and a launcher for Windows 10 and 11 in one app. Quayr
 taskbar. It is written in Rust with Slint and works offline, unless you turn on the weather or
 the agenda.
 
+[Website](https://quayra.github.io) · [Documentation](https://quayra.github.io/docs.html) ·
+[Download](https://github.com/mcilhm/quayra/releases/latest)
+
+![A desktop with the top bar, the quick controls, and the Dock of Quayra](website/img/desktop-dark.webp)
+
 ## Install
 
 Download `Quayra-Setup-<version>.exe` from the releases on GitHub and run it. It needs no administrator
@@ -221,3 +226,23 @@ cargo clippy --all-targets
 
 The design and the reasons behind it are in
 [docs/superpowers/specs](docs/superpowers/specs/2026-12-23-quayra-design.md).
+
+The website is in [website](website). It is plain HTML and CSS without a build step. After a change to
+`Cargo.lock`, run `.\scripts\licenses.ps1`.
+
+## License and credits
+
+Quayra is under the [MIT license](LICENSE). It contains the work of others:
+
+- [Slint](https://slint.dev) draws the interface. Quayra uses it under the Slint Royalty-free Desktop,
+  Mobile, and Web Applications License 2.0.
+- All Rust libraries in `quayra.exe` are listed with their licenses in
+  [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).
+- The wallpapers are under CC0 or in the public domain. [CREDITS.md](assets/wallpapers/CREDITS.md) names
+  the photographers.
+- Weather data comes from [Open-Meteo.com](https://open-meteo.com) under
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+Windows and the app icons in the pictures belong to Microsoft. Quayra is not connected with Microsoft.
+
+[<img src="website/img/MadeWithSlint-logo-light.svg" width="160" alt="Made with Slint">](https://slint.dev)

@@ -30,6 +30,8 @@ SolidCompression=yes
 [Files]
 Source: "{#Exe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\wallpapers\*"; DestDir: "{app}\wallpapers"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\THIRD-PARTY-LICENSES.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{userprograms}\Quayra"; Filename: "{app}\quayra.exe"; WorkingDir: "{app}"

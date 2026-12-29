@@ -7,6 +7,7 @@ $ErrorActionPreference = 'Stop'
 $installDir = Join-Path $env:LOCALAPPDATA 'Programs\Quayra'
 $installed = Join-Path $installDir 'quayra.exe'
 $wallpapers = Join-Path $installDir 'wallpapers'
+$licenses = 'LICENSE', 'THIRD-PARTY-LICENSES.txt'
 $shortcut = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Quayra.lnk'
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 
@@ -26,6 +27,7 @@ if ($Uninstall) {
     Stop-Quayra
     Remove-ItemProperty $runKey -Name Quayra -ErrorAction SilentlyContinue
     Remove-Item $shortcut, $installed -ErrorAction SilentlyContinue
+    $licenses | ForEach-Object { Remove-Item (Join-Path $installDir $_) -ErrorAction SilentlyContinue }
     # Only the pictures that came with Quayra; the folder may hold others.
     Get-ChildItem (Join-Path $PSScriptRoot '..\assets\wallpapers') | ForEach-Object {
         Remove-Item (Join-Path $wallpapers $_.Name) -ErrorAction SilentlyContinue
@@ -42,6 +44,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'The build failed.' }
     $built = Resolve-Path 'target\release\quayra.exe'
     $pictures = Resolve-Path 'assets\wallpapers'
+    $licenseFiles = Resolve-Path $licenses
 } finally {
     Pop-Location
 }
@@ -49,6 +52,7 @@ try {
 Stop-Quayra
 New-Item -ItemType Directory -Force $installDir | Out-Null
 Copy-Item $built $installed -Force
+Copy-Item $licenseFiles $installDir -Force
 New-Item -ItemType Directory -Force $wallpapers | Out-Null
 # Pictures of an older version. Only the ones it lists as its own; the folder may hold others.
 $credits = Join-Path $wallpapers 'CREDITS.md'

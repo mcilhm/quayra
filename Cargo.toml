@@ -3,6 +3,7 @@ name = "quayra"
 version = "0.1.0"
 edition = "2021"
 description = "Dock, top bar, and launcher for Windows"
+license = "MIT"
 build = "build.rs"
 
 [dependencies]
