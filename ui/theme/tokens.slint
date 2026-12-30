@@ -65,6 +65,8 @@ export global ThemeTokens {
     // At least 4.5:1 on every surface, also on a blurred panel over a white or black window.
     out property <color> text-secondary: root.dark-mode ? #C8C6C1 : #504E49;
     out property <color> accent: root.dark-mode ? root.accents[root.accent-index].dark : root.accents[root.accent-index].light;
+    // Something waits for the user, or a day off. 4.5:1 against `on-accent` and the surface.
+    out property <color> alert: root.dark-mode ? #FF6B62 : #C4262E;
     // Data that is not the point of a chart, 3:1 on a card.
     out property <color> data-muted: root.dark-mode ? #7D7B77 : #8F8D87;
     out property <color> on-accent: root.dark-mode ? #1A1B1E : #FFFFFF;

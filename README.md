@@ -90,7 +90,7 @@ search page.
 | Search, Task View | Opens the launcher or all windows |
 | Arrow | Tray icons of all apps, with click, double click, and right click |
 | Network, volume, battery | Wi-Fi, Bluetooth, volume, brightness, media, dark mode, CPU and memory load, battery of Bluetooth devices |
-| Weather or clock | Calendar, prayer times, and agenda |
+| Weather or clock | Calendar with public holidays in Indonesia, the Islamic date, prayer times, and agenda |
 | Bell | Notifications, grouped by app. Older ones are folded away under the newest |
 
 In the controls, click **Wi-Fi**, **Bluetooth**, or the arrow next to the volume for a list:
@@ -99,7 +99,7 @@ In the controls, click **Wi-Fi**, **Bluetooth**, or the arrow next to the volume
 | --- | --- |
 | Wi-Fi | Networks nearby. Click a saved one to connect. For a new one, the list of Windows opens and asks for the password |
 | Bluetooth | Paired devices, whether they are connected, and their battery. Connect and pair them in Bluetooth settings |
-| Sound output | Speakers and headphones. Click one to use it |
+| Sound | Speakers and headphones. Click one to use it. Below them, the volume of each app that plays sound |
 
 The round symbol of Wi-Fi and Bluetooth turns them on and off. Windows 11 only shows networks to apps
 while location access is on.
@@ -115,6 +115,24 @@ you quit Quayra.
 
 When Quayra starts, it asks running apps to send their tray icons again. Some apps ignore this.
 Their icons appear after you restart those apps, or if Quayra starts before them.
+
+## Calendar and prayer times
+
+Turn these on in Quayra settings, on the Calendar page. All of them work without the internet.
+
+| Option | What it does |
+| --- | --- |
+| Prayer times | Shows the times for your city and the Islamic date. In Ramadan, imsak comes first |
+| Remind me of each prayer | Sends a notification when a prayer begins, and at imsak in Ramadan. "Do not disturb" in Windows silences it |
+| Public holidays in Indonesia | Marks holidays, joint leave days, and Sundays in red, and names them below the month |
+
+The holidays and the Islamic calendar are those of the Indonesian government for 2027. Later years come
+with an update of Quayra. The government confirms Ramadan, Eid al-Fitr, and Eid al-Adha only shortly
+before. If it chooses another day, move the Islamic date in the `[calendar]` part of `config.toml`:
+
+```toml
+hijri_shift = -1                    # the month starts a day later than planned; 1 for a day earlier
+```
 
 ## Windows Start
 
@@ -135,6 +153,12 @@ hides the Windows taskbar.
 | Right-click | Choose a window, open a new one, pin or unpin, close |
 | Drag a pin | Changes the order |
 | Drag a pin onto another | Puts both in a folder. You can rename the folder in `config.toml` |
+| Drop files on an app | Opens them in that app |
+
+On the first start, the Dock takes over the apps that are pinned to the Windows taskbar.
+
+A red number on an icon counts the notifications since you last used the app. A red dot means that one of
+its windows asks for attention.
 
 ## Hot corners
 
@@ -159,7 +183,7 @@ Everything in the panels and in Quayra settings also works with the keyboard: `T
 with the commands `quick controls`, `notifications`, `calendar`, `tray icons`, `shelf`, and
 `system menu`.
 
-Type the name of an app or file, a calculation such as `125 * 48`, or a command such as `lock`,
+Type the name of an app, an open window, or a file, a calculation such as `125 * 48`, or a command such as `lock`,
 `left half`, or `clipboard history`. Apps you use often move up.
 
 ## Configuration
@@ -207,7 +231,8 @@ Saving from Quayra settings removes the comments in `config.toml`.
   settings, or run **Clear clipboard history**.
 - Screen time records app names and durations for 30 days, never window titles. Turn it off or
   clear it on the Screen time page.
-- Prayer times are calculated on this PC.
+- The launcher finds open windows by their titles, which it never saves.
+- Prayer times, the Islamic date, and holidays come from this PC.
 - Weather is off by default. It contacts `api.open-meteo.com` with coordinates rounded to about
   11 km.
 - The agenda is off by default. It contacts only the iCal address you enter, which Quayra stores
@@ -240,6 +265,10 @@ Quayra is free and has no paid features. If you like using it, you can give some
 development. Saweria takes payments in rupiah, with QRIS or an Indonesian e-wallet.
 
 [Donate on Saweria](https://saweria.co/mcilhm)
+
+## Changes
+
+[CHANGELOG.md](CHANGELOG.md) lists what is new in each version.
 
 ## License and credits
 

@@ -39,6 +39,8 @@ Name: "{userprograms}\Quayra"; Filename: "{app}\quayra.exe"; WorkingDir: "{app}"
 [Registry]
 ; Quayra writes this itself when the user turns on "Start with Windows".
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Quayra"; Flags: dontcreatekey uninsdeletevalue
+; The name and icon of its notifications.
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Quayra"; ValueType: none; Flags: dontcreatekey uninsdeletekey
 
 [Run]
 Filename: "{app}\quayra.exe"; Description: "Start Quayra"; Flags: nowait postinstall

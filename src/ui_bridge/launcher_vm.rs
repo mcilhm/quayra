@@ -20,6 +20,7 @@ fn category_label(category: RowCategory) -> &'static str {
         RowCategory::Calculator => "Calculator",
         RowCategory::System => "Command",
         RowCategory::App => "App",
+        RowCategory::Window => "Open window",
         RowCategory::File => "File",
         RowCategory::Link => "Web",
         RowCategory::Text => "Text",
@@ -64,6 +65,7 @@ fn glyph(row: &LauncherRow) -> &'static str {
             RowCategory::Text => "\u{e8e4}",
             RowCategory::File => "\u{e8a5}",
             RowCategory::Image => "\u{e8b9}",
+            RowCategory::Window => "\u{e737}",
             RowCategory::System | RowCategory::App => "\u{ecaa}",
         },
     }
@@ -74,7 +76,7 @@ fn hue(category: RowCategory) -> i32 {
     match category {
         RowCategory::Calculator | RowCategory::File => 1,
         RowCategory::System => 5,
-        RowCategory::App => 7,
+        RowCategory::App | RowCategory::Window => 7,
         RowCategory::Link => 4,
         RowCategory::Text => 3,
         RowCategory::Image => 6,
@@ -131,7 +133,7 @@ pub fn sync_launcher_mode(launcher_win: &LauncherWindow, state: &LauncherState) 
         LauncherMode::Everything => (
             "Quayra",
             "\u{e721}",
-            "Search apps, files, or commands",
+            "Search apps, windows, files, or commands",
             hints(&[("Run", "Enter"), ("Close", "Esc")]),
             "No results",
             "Try another word, or a calculation such as 125 * 48",

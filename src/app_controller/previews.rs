@@ -84,7 +84,8 @@ impl AppController {
     }
 
     fn dock_item_hovered(self: &Rc<Self>, index: usize, hovered: bool, center: f32) {
-        if !self.domain.borrow().config.dock.window_previews {
+        self.dock_drop.pointer_moved(index, hovered);
+        if self.dock_drop.is_active() || !self.domain.borrow().config.dock.window_previews {
             return;
         }
         let has_windows = self

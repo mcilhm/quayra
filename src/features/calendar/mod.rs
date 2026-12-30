@@ -34,6 +34,10 @@ pub struct Date {
 }
 
 impl Date {
+    pub const fn new(year: i32, month: u32, day: u32) -> Self {
+        Self { year, month, day }
+    }
+
     /// Days since 1970-01-01 in the Gregorian calendar.
     pub fn day_number(self) -> i64 {
         // Counting years from March puts the leap day at the end.

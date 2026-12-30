@@ -44,6 +44,8 @@ pub enum ShellEvent {
     ActivateLauncherIpc,
     WorkAreaChanged,
     WindowTasksChanged,
+    /// This window flashes. A plain number, because `HWND` cannot go through the event queue.
+    AttentionWanted(isize),
     ForegroundChanged,
     /// The active window moved or resized; only sent while watched.
     ForegroundMoved,
@@ -152,23 +154,29 @@ unsafe extern "system" fn shell_receiver_wnd_proc(
     }
 
     if msg != 0 && SHELL_HOOK_MESSAGE.get() == msg {
-        if matches!(
-            wparam.0 as u32 & !HSHELL_HIGHBIT,
-            HSHELL_WINDOWCREATED
-                | HSHELL_WINDOWDESTROYED
-                | HSHELL_WINDOWACTIVATED
-                | HSHELL_REDRAW
-                | HSHELL_WINDOWREPLACED
-        ) {
-            emit(ShellEvent::WindowTasksChanged);
-        }
-        if wparam.0 as u32 == HSHELL_LANGUAGE {
-            emit(ShellEvent::LanguageChanged);
+        if let Some(event) = shell_hook_event(wparam.0 as u32, lparam.0) {
+            emit(event);
         }
         return LRESULT(0);
     }
 
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+}
+
+fn shell_hook_event(code: u32, window: isize) -> Option<ShellEvent> {
+    // Windows calls this HSHELL_FLASH. Without the high bit it only means a new title or icon.
+    if code == HSHELL_REDRAW | HSHELL_HIGHBIT {
+        return Some(ShellEvent::AttentionWanted(window));
+    }
+    match code & !HSHELL_HIGHBIT {
+        HSHELL_WINDOWCREATED
+        | HSHELL_WINDOWDESTROYED
+        | HSHELL_WINDOWACTIVATED
+        | HSHELL_REDRAW
+        | HSHELL_WINDOWREPLACED => Some(ShellEvent::WindowTasksChanged),
+        HSHELL_LANGUAGE => Some(ShellEvent::LanguageChanged),
+        _ => None,
+    }
 }
 
 /// Windows names the changed settings in the message.
@@ -390,5 +398,21 @@ impl Drop for ShellEventReceiver {
                 let _ = DestroyWindow(self.hwnd);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_flashing_window_is_not_mistaken_for_a_new_title() {
+        let event = |code| shell_hook_event(code, 7);
+        assert_eq!(event(0x8006), Some(ShellEvent::AttentionWanted(7)));
+        assert_eq!(event(HSHELL_REDRAW), Some(ShellEvent::WindowTasksChanged));
+        // HSHELL_RUDEAPPACTIVATED, sent for full screen apps.
+        assert_eq!(event(0x8004), Some(ShellEvent::WindowTasksChanged));
+        assert_eq!(event(HSHELL_LANGUAGE), Some(ShellEvent::LanguageChanged));
+        assert_eq!(event(0), None);
     }
 }

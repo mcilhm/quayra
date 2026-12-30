@@ -2,7 +2,7 @@
 //! calendar.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::Path;
 use std::rc::Rc;
@@ -15,8 +15,10 @@ use windows::Win32::Foundation::E_ACCESSDENIED;
 use crate::features::calendar::{month_grid, month_label, shifted_month, WEEKDAYS};
 use crate::features::config::schema::BarItem;
 use crate::features::dock::take_from_folder;
+use crate::features::holidays::{self, Holiday};
 use crate::features::launcher::LauncherEffect;
-use crate::os::traits::{PlatformServices, PowerAction};
+use crate::os::traits::{PlatformServices, PowerAction, Volume};
+use crate::os::windows::app_volume::{self, AppVolume};
 use crate::os::windows::appearance::set_opacity;
 use crate::os::windows::bluetooth;
 use crate::os::windows::device_lists::{self, ListKind, ListedDevice, Target};
@@ -29,6 +31,7 @@ use crate::os::windows::privacy;
 use crate::os::windows::process::packaged_target;
 use crate::os::windows::quick_controls::{NowPlaying, QuickControls, QuickRequest, QuickState};
 use crate::os::windows::system_load::LoadMeter;
+use crate::os::windows::toast;
 use crate::os::windows::tray_host::{self, TrayClick};
 use crate::os::windows::window_ops::take_screenshot;
 use crate::os::windows::window_style::{
@@ -36,12 +39,13 @@ use crate::os::windows::window_style::{
 };
 use crate::os::windows::window_tasks::today;
 use crate::ui_bridge::flyout_vm::{
-    empty_list_note, list_settings, listed_items, notification_items, quick_data, sensor_icons,
-    speed_label, tray_items,
+    app_volume_rows, empty_list_note, list_settings, listed_items, notification_items, quick_data,
+    sensor_icons, speed_label, tray_items,
 };
 use crate::ui_bridge::{physical_size, rgba_icon_to_slint_image, update_rows};
 use crate::{
-    BarItemKind, DeviceData, FlyoutPage, LoadData, QuickAction, ShortcutData, SystemAction,
+    BarItemKind, DayData, DeviceData, FlyoutPage, HolidayData, LoadData, QuickAction, ShortcutData,
+    SystemAction,
 };
 
 use super::{on_ui_thread, AppController};
@@ -74,12 +78,15 @@ pub(super) struct FlyoutState {
     expanded_apps: RefCell<HashSet<String>>,
     /// Time of the newest notification the user has had a chance to see.
     seen_until: Cell<Option<i64>>,
+    /// The same for each app in the Dock, by app id. `None` until the first list arrives.
+    seen_by_app: RefCell<Option<HashMap<String, i64>>>,
     controls: RefCell<Option<QuickControls>>,
     quick: RefCell<QuickState>,
     load_meter: RefCell<LoadMeter>,
     /// Reads again what the open page shows: the load, or a list of devices.
     load_timer: Timer,
     listed: RefCell<Vec<ListedDevice>>,
+    app_volumes: RefCell<Vec<AppVolume>>,
     /// Windows only shows networks to apps that may know the location.
     may_list: Cell<bool>,
     /// Paths of the files on the shelf.
@@ -128,6 +135,33 @@ fn unix_now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs() as i64)
+}
+
+/// Whether the icon in the Dock with these keys and this name stands for the app behind a
+/// notification. Some apps start through an updater, so only their name leads back to them.
+fn is_from(notification: &AppNotification, keys: &[String], name: &str) -> bool {
+    let key = notification.app_key.as_ref();
+    key.is_some_and(|key| keys.contains(key)) || notification.app_name.eq_ignore_ascii_case(name)
+}
+
+/// How many notifications of one icon the user has not seen. Using the app counts as seeing them.
+fn count_unseen(
+    list: &[AppNotification],
+    seen: &mut HashMap<String, i64>,
+    keys: &[String],
+    name: &str,
+    is_active: bool,
+) -> usize {
+    let own = list.iter().filter(|item| is_from(item, keys, name));
+    if is_active {
+        for notification in own {
+            let seen = seen.entry(notification.app_id.clone()).or_default();
+            *seen = notification.time.max(*seen);
+        }
+        return 0;
+    }
+    own.filter(|item| item.time > seen.get(&item.app_id).copied().unwrap_or(0))
+        .count()
 }
 
 /// What the PC does, or `None` for an entry that opens something.
@@ -247,11 +281,12 @@ impl AppController {
         let weak = Rc::downgrade(self);
         window.on_notifications_cleared(move || {
             if let Some(ctrl) = weak.upgrade() {
+                let shown = match ctrl.flyouts.notifications.borrow_mut().as_mut() {
+                    Some(list) => std::mem::take(list),
+                    None => return,
+                };
                 if let Some(center) = ctrl.flyouts.notification_center.borrow().as_ref() {
-                    center.dismiss_all();
-                }
-                if let Some(list) = ctrl.flyouts.notifications.borrow_mut().as_mut() {
-                    list.clear();
+                    center.dismiss_all(&shown);
                 }
                 ctrl.show_notifications();
             }
@@ -418,6 +453,7 @@ impl AppController {
             }
             FlyoutPage::Wifi | FlyoutPage::Bluetooth | FlyoutPage::Sound => {
                 self.flyout_window.set_listed(ModelRc::default());
+                self.flyout_window.set_app_volumes(ModelRc::default());
                 if let Some(kind) = list_of(open.page) {
                     // Until the first answer.
                     self.describe_empty_list(kind, true);
@@ -857,8 +893,14 @@ impl AppController {
         let Some(kind) = self.open_list() else { return };
         std::thread::spawn(move || {
             let list = device_lists::read(kind, search);
+            let apps = match kind {
+                ListKind::Sound => app_volume::read().unwrap_or_default(),
+                _ => Vec::new(),
+            };
             on_ui_thread(move |ctrl| {
                 if ctrl.open_list() == Some(kind) {
+                    *ctrl.flyouts.app_volumes.borrow_mut() = apps;
+                    ctrl.show_app_volumes();
                     ctrl.show_list(kind, list);
                 }
             });
@@ -896,6 +938,21 @@ impl AppController {
                     ctrl.read_list(false);
                 }
             });
+    }
+
+    fn show_app_volumes(&self) {
+        let window = &self.flyout_window;
+        let rows = app_volume_rows(&self.flyouts.app_volumes.borrow());
+        window.set_app_volumes(update_rows(window.get_app_volumes(), rows));
+    }
+
+    fn change_app_volume(&self, index: usize, change: impl FnOnce(&mut Volume)) {
+        if let Some(app) = self.flyouts.app_volumes.borrow_mut().get_mut(index) {
+            change(&mut app.volume);
+            // The app may be gone. Then the next list does not have it either.
+            let _ = app_volume::write(&app.program, app.volume);
+        }
+        self.show_app_volumes();
     }
 
     fn choose_listed(self: &Rc<Self>, index: usize) {
@@ -943,6 +1000,24 @@ impl AppController {
     }
 
     fn wire_lists(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.flyout_window
+            .on_app_volume_changed(move |index, percent| {
+                if let Some(ctrl) = weak.upgrade() {
+                    ctrl.change_app_volume(index as usize, |volume| {
+                        *volume = Volume {
+                            level: percent as f32 / 100.0,
+                            muted: false,
+                        };
+                    });
+                }
+            });
+        let weak = Rc::downgrade(self);
+        self.flyout_window.on_app_muted(move |index| {
+            if let Some(ctrl) = weak.upgrade() {
+                ctrl.change_app_volume(index as usize, |volume| volume.muted = !volume.muted);
+            }
+        });
         let window = &self.flyout_window;
         let weak = Rc::downgrade(self);
         window.on_listed_back(move || {
@@ -1026,20 +1101,65 @@ impl AppController {
         let today = today();
         let offset = self.flyouts.month_offset.get();
         let (year, month) = shifted_month(today, offset);
-        let days: Vec<i32> = month_grid(year, month)
+        let calendar = self.domain.borrow().config.calendar.clone();
+        let holidays = holidays::in_month(year, month).filter(|_| calendar.holidays);
+        let is_known = holidays.is_some();
+        let holidays: Vec<&Holiday> = holidays.into_iter().flatten().collect();
+        let is_red = |index: usize, day: u32| {
+            let is_sunday = index % 7 == 6;
+            let is_holiday = holidays.iter().any(|holiday| holiday.date.day == day);
+            calendar.holidays && (is_sunday || is_holiday)
+        };
+        let days: Vec<DayData> = month_grid(year, month)
             .into_iter()
-            .map(|day| day as i32)
+            .enumerate()
+            .map(|(index, day)| DayData {
+                day: day as i32,
+                red: is_red(index, day),
+            })
             .collect();
-        self.flyout_window.set_today(today.long_label().into());
-        self.flyout_window
-            .set_month(month_label(year, month).into());
-        self.flyout_window.set_days(ModelRc::from(days.as_slice()));
-        self.flyout_window
-            .set_current_day(if offset == 0 { today.day as i32 } else { 0 });
+        let lines: Vec<HolidayData> = holidays::lines(&holidays)
+            .into_iter()
+            .map(|(days, name)| HolidayData {
+                days: days.into(),
+                name: name.into(),
+            })
+            .collect();
+        let note = if calendar.holidays && !is_known {
+            format!("This version of Quayra does not know the holidays of {year}.")
+        } else {
+            String::new()
+        };
+        let hijri = self.hijri(today).filter(|_| calendar.prayer_times);
+        let window = &self.flyout_window;
+        window.set_today(today.long_label().into());
+        window.set_hijri(hijri.map(|date| date.label()).unwrap_or_default().into());
+        window.set_month(month_label(year, month).into());
+        window.set_days(ModelRc::from(days.as_slice()));
+        window.set_current_day(if offset == 0 { today.day as i32 } else { 0 });
+        window.set_holidays(ModelRc::from(lines.as_slice()));
+        window.set_holiday_note(note.into());
+    }
+
+    /// For the badge of an icon in the Dock.
+    pub(super) fn count_news(&self, keys: &[String], name: &str, is_active: bool) -> usize {
+        let list = self.flyouts.notifications.borrow();
+        let mut seen = self.flyouts.seen_by_app.borrow_mut();
+        match (list.as_ref(), seen.as_mut()) {
+            (Some(list), Some(seen)) => count_unseen(list, seen, keys, name, is_active),
+            _ => 0,
+        }
     }
 
     fn notifications_changed(&self, list: Option<Vec<AppNotification>>) {
+        // What was there before Quayra started is not news.
+        if let (Some(list), seen @ None) = (&list, &mut *self.flyouts.seen_by_app.borrow_mut()) {
+            // The newest comes first, and the last one put into a map stays.
+            let times = list.iter().rev();
+            *seen = Some(times.map(|item| (item.app_id.clone(), item.time)).collect());
+        }
         *self.flyouts.notifications.borrow_mut() = list;
+        self.refresh_dock_tasks();
         if self.is_page_open(FlyoutPage::Notifications) {
             self.show_notifications();
             return;
@@ -1084,7 +1204,7 @@ impl AppController {
             let center = self.flyouts.notification_center.borrow();
             for notification in list.iter().filter(|notification| is_gone(notification)) {
                 if let Some(center) = center.as_ref() {
-                    center.dismiss(notification.id);
+                    center.dismiss(notification);
                 }
             }
             list.retain(|notification| !is_gone(notification));
@@ -1102,10 +1222,55 @@ impl AppController {
         };
         let Some(app_id) = app_id else { return };
         self.dismiss_notifications(|notification| notification.id == id);
-        if app_id.is_empty() {
+        if toast::is_own(&app_id) {
+            // It reminded of a prayer, and the times are in the calendar.
+            self.open_page_of(BarItemKind::Clock);
+        } else if app_id.is_empty() {
             self.close_flyout();
         } else {
             self.open_from_flyout(&packaged_target(&app_id), "");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn notification(app_id: &str, key: Option<&str>, name: &str, time: i64) -> AppNotification {
+        AppNotification {
+            id: 0,
+            app_id: app_id.into(),
+            app_name: name.into(),
+            app_key: key.map(str::to_string),
+            title: String::new(),
+            body: String::new(),
+            time,
+            icon: None,
+        }
+    }
+
+    #[test]
+    fn badges_count_what_came_since_the_app_was_in_use() {
+        let list = [
+            notification("Store!App", Some("store!app"), "Mail", 30),
+            notification("com.chat", Some("update"), "Chat", 20),
+            notification("com.chat", Some("update"), "Chat", 10),
+            notification("com.code", Some("code"), "Visual Studio Code", 5),
+        ];
+        let mut seen = HashMap::from([("com.chat".to_string(), 10)]);
+        let mut count = |key: &str, name: &str, is_active| {
+            count_unseen(&list, &mut seen, &[key.to_string()], name, is_active)
+        };
+        assert_eq!(count("store!app", "Mail", false), 1);
+        // The user may have named the pin differently.
+        assert_eq!(count("code", "Editor", false), 1);
+        // Started by an updater, so only the name matches. One was there before.
+        assert_eq!(count("chat", "chat", false), 1);
+        assert_eq!(count("other", "Other", false), 0);
+
+        assert_eq!(count("chat", "Chat", true), 0);
+        assert_eq!(count("chat", "Chat", false), 0);
+        assert_eq!(count("store!app", "Mail", false), 1);
     }
 }

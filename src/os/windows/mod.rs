@@ -1,3 +1,4 @@
+pub mod app_volume;
 pub mod appearance;
 pub mod autostart;
 pub mod backdrop;
@@ -26,7 +27,9 @@ pub mod single_instance;
 pub mod status;
 pub mod system_load;
 pub mod taskbar_host;
+pub mod taskbar_pins;
 pub mod thumbnail;
+pub mod toast;
 pub mod tray_host;
 pub mod wallpaper;
 pub mod window_ops;

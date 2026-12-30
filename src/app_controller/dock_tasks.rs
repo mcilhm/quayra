@@ -6,8 +6,9 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString};
 use crate::features::config::schema::{IconStyle, PinConfig};
 use crate::features::dock::{ungroup, ResolvedPin};
 use crate::features::launcher::LauncherState;
+use crate::features::search::OpenWindow;
 use crate::os::traits::PlatformServices;
-use crate::os::windows::process::{aliased_app_id, packaged_app_id};
+use crate::os::windows::process::{aliased_app_id, executable_key, packaged_app_id};
 use crate::os::windows::window_ops::empty_recycle_bin;
 use crate::os::windows::window_tasks::{list_window_tasks, program_description};
 use crate::ui_bridge::dock_vm::{dock_extras, dock_icon_sizes, sync_dock_items};
@@ -28,6 +29,20 @@ impl AppController {
         if *previous != tasks {
             *previous = tasks;
             drop(previous);
+            self.refresh_dock_tasks();
+        }
+    }
+
+    /// Marks a flashing window in the Dock until the user looks at it.
+    pub(super) fn mark_attention(&self, window: isize) {
+        // The window may be new.
+        self.refresh_window_tasks();
+        let is_new = {
+            let mut tasks = self.window_tasks.borrow_mut();
+            let task = tasks.iter_mut().find(|task| task.id.number() == window);
+            task.is_some_and(|task| !task.active && !std::mem::replace(&mut task.attention, true))
+        };
+        if is_new {
             self.refresh_dock_tasks();
         }
     }
@@ -119,7 +134,12 @@ impl AppController {
             groups[index].push(task);
         }
 
-        for (row, group) in rows.iter_mut().zip(&mut groups) {
+        for (index, (row, group)) in rows.iter_mut().zip(&mut groups).enumerate() {
+            let mut keys = pin_keys.get(index).cloned().unwrap_or_default();
+            keys.extend(group.iter().flat_map(|task| task_keys(task)));
+            let is_active = group.iter().any(|task| task.active);
+            row.badge = self.count_news(&keys, &row.name, is_active) as i32;
+            row.attention = group.iter().any(|task| task.attention);
             if row.icons.row_count() == 0 {
                 if let Some(task) = group.first() {
                     row.icons = self.window_icons(task, &sizes, style);
@@ -127,8 +147,7 @@ impl AppController {
             }
             group.sort_by_key(|task| !task.active);
             row.running = domain.config.dock.show_running_indicators && !group.is_empty();
-            row.active =
-                domain.config.dock.show_running_indicators && group.iter().any(|task| task.active);
+            row.active = domain.config.dock.show_running_indicators && is_active;
             let titles: Vec<SharedString> = group
                 .iter()
                 .map(|task| task.title.as_str().into())
@@ -162,6 +181,29 @@ impl AppController {
         sync_dock_items(&self.dock_window, rows);
         if count_changed {
             self.reposition_dock();
+        }
+    }
+
+    /// Lets the launcher find the windows that are open now.
+    pub(super) fn offer_open_windows(&self) {
+        let mut dom = self.domain.borrow_mut();
+        let tasks = self.window_tasks.borrow();
+        let windows = tasks.iter().map(|task| OpenWindow {
+            number: task.id.number(),
+            title: task.title.clone(),
+            app: self.app_name(task, &dom.launcher_state).unwrap_or_default(),
+            icon_source: task.launch_target(),
+        });
+        let windows = windows.collect();
+        dom.launcher_state.set_windows(windows);
+    }
+
+    pub(super) fn activate_window(&self, number: isize) {
+        let tasks = self.window_tasks.borrow();
+        let task = tasks.iter().find(|task| task.id.number() == number);
+        // It may have been closed in the meantime.
+        if let Some(task) = task {
+            task.id.activate();
         }
     }
 
@@ -287,7 +329,7 @@ impl AppController {
     }
 
     /// Name and launch target of an unpinned running app shown at `index`.
-    fn running_app(&self, index: usize) -> Option<(String, String)> {
+    pub(super) fn running_app(&self, index: usize) -> Option<(String, String)> {
         let name = self.dock_window.get_items().row_data(index)?.name;
         let groups = self.dock_task_groups.borrow();
         let id = groups.get(index)?.first()?;
@@ -401,8 +443,4 @@ fn task_keys(task: &WindowTask) -> Vec<String> {
         .into_iter()
         .chain(task.executable.as_deref().and_then(executable_key))
         .collect()
-}
-
-fn executable_key(path: &Path) -> Option<String> {
-    Some(path.file_stem()?.to_str()?.to_lowercase())
 }

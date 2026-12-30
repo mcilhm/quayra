@@ -6,9 +6,9 @@ use std::rc::Rc;
 
 use quayra::ui_bridge::update_rows;
 use quayra::{
-    FlyoutPage, FlyoutWindow, LauncherWindow, ListedData, NotificationData, PlaceData, QuickData,
-    SettingsItemData, SettingsToggle, SettingsToggleData, SettingsWindow, ShortcutData,
-    StartAppData, ThemeTokens, TrayItemData, WallpaperData,
+    AppVolumeData, FlyoutPage, FlyoutWindow, LauncherWindow, ListedData, NotificationData,
+    PlaceData, QuickData, SettingsItemData, SettingsToggle, SettingsToggleData, SettingsWindow,
+    ShortcutData, StartAppData, ThemeTokens, TrayItemData, WallpaperData,
 };
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Key, Platform, PlatformError, WindowAdapter, WindowEvent};
@@ -262,6 +262,17 @@ fn flyouts(log: &Rc<RefCell<Vec<String>>>) {
     open(FlyoutPage::Bluetooth);
     let expected = ["back", "Bluetooth", "settings"];
     assert_eq!(walk(window, log, Key::Return, 3), expected);
+
+    flyout.set_app_volumes(list(vec![AppVolumeData {
+        volume: 50,
+        ..Default::default()
+    }]));
+    flyout.on_app_muted(record!(log, "mute {}", index));
+    flyout.on_app_volume_changed(record!(log, "volume {} {}", index, volume));
+    open(FlyoutPage::Sound);
+    let expected = ["back", "choose 1", "mute 0"];
+    assert_eq!(walk(window, log, Key::Return, 3), expected);
+    assert_eq!(walk(window, log, Key::RightArrow, 1), ["volume 0 52"]);
 
     open(FlyoutPage::Calendar);
     assert_eq!(walk(window, log, Key::Return, 2), ["month -1", "month 1"]);

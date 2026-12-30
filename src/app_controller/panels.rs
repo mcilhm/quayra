@@ -85,6 +85,7 @@ impl AppController {
                     if let Some(hwnd) = extract_hwnd(window) {
                         apply_dock_window_style(hwnd);
                     }
+                    ctrl.accept_files_on_dock();
                     ctrl.style_panels();
                     // The Dock is on screen, so the taskbar can step aside now.
                     ctrl.sync_windows_taskbar();
@@ -758,6 +759,7 @@ impl AppController {
                 self.sync_corners();
             }
             ShellEvent::WindowTasksChanged => self.queue_window_tasks_refresh(),
+            ShellEvent::AttentionWanted(window) => self.mark_attention(window),
             ShellEvent::ForegroundChanged => {
                 if self.taskbar_peeking.get() && !taskbar_host::is_in_use() {
                     self.sync_windows_taskbar();

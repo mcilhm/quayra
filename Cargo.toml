@@ -1,6 +1,6 @@
 [package]
 name = "quayra"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Dock, top bar, and launcher for Windows"
 license = "MIT"
@@ -24,6 +24,7 @@ windows = { version = "0.58", features = [
     "implement",
     "ApplicationModel",
     "Data_Json",
+    "Data_Xml_Dom",
     "Devices_Enumeration",
     "Devices_Radios",
     "Foundation",

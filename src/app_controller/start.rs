@@ -122,18 +122,22 @@ impl AppController {
         });
     }
 
-    fn has_full_screen_start(&self) -> bool {
+    pub(super) fn has_full_screen_start(&self) -> bool {
         self.domain.borrow().config.launcher.full_screen_start
     }
 
     /// The Start button, the Windows key, and the hot corner. The shortcut opens the search.
     pub(super) fn toggle_start(self: &Rc<Self>) {
-        let full_screen = self.has_full_screen_start();
-        if self.launcher_visible.get() && self.start_is_open() == full_screen {
+        if self.start_is_shown() {
             self.hide_launcher();
         } else {
-            self.open_launcher(full_screen);
+            self.open_launcher(self.has_full_screen_start());
         }
+    }
+
+    /// Whether what the Windows key opens is on the screen: Start, or the small window.
+    pub(super) fn start_is_shown(&self) -> bool {
+        self.launcher_visible.get() && self.start_is_open() == self.has_full_screen_start()
     }
 
     pub(super) fn start_is_open(&self) -> bool {

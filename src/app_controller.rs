@@ -11,7 +11,7 @@ use windows::Win32::Foundation::HWND;
 use crate::brand_icon::brand_icon;
 use crate::features::clipboard_history::Clip;
 use crate::features::config::schema::{AppConfig, ThemeMode};
-use crate::features::config::{load_or_init_config_at, resolve_config_path};
+use crate::features::config::{load_or_init_config_at, resolve_config_path, save_config_at};
 use crate::features::dock::{merge_pins, DockModel};
 use crate::features::files::FileIndex;
 use crate::features::launcher::{LauncherEffect, LauncherMode, LauncherState};
@@ -26,13 +26,14 @@ use crate::os::windows::monitor::{compute_launcher_bounds, primary_monitor_metri
 use crate::os::windows::shell_events::ShellEventReceiver;
 use crate::os::windows::status::StatusMonitor;
 use crate::os::windows::taskbar_host::{self, EdgeReservation};
+use crate::os::windows::taskbar_pins;
 use crate::os::windows::tray_host::TrayHost;
 use crate::os::windows::window_ops::{open_start_menu, ActiveWindow};
 use crate::os::windows::window_style::{
     attach_brand_window_icon, focus_launcher_window, has_fluent_fonts, set_window_bounds_topmost,
     use_dark_title_bar,
 };
-use crate::os::windows::window_tasks::{WindowTask, WindowTaskId};
+use crate::os::windows::window_tasks::{idle_time, WindowTask, WindowTaskId};
 use crate::os::windows::windows_key::WindowsKeyHook;
 use crate::os::windows::WindowsPlatform;
 use crate::ui_bridge::dock_vm::apply_dock_view_state;
@@ -47,6 +48,7 @@ use crate::{
 };
 
 mod day_info;
+mod dock_drop;
 mod dock_tasks;
 mod flyouts;
 mod launcher_data;
@@ -58,13 +60,38 @@ mod start;
 mod wallpapers;
 
 use day_info::DayInfo;
+use dock_drop::DropState;
 use flyouts::FlyoutState;
 use previews::PreviewState;
 use screen_time::ScreenTimeState;
 use start::StartState;
 
-/// The Windows Start needs about 35 ms to give the focus back.
-const START_LEAVES: Duration = Duration::from_millis(70);
+/// How often to look whether the Windows Start is gone. It needs about 35 ms to give the focus
+/// back.
+const SETTLE_INTERVAL: Duration = Duration::from_millis(35);
+/// It has to stay away for this many looks, about 0.8 s, and gets 3 s for that.
+const CALM_STEPS: u32 = 24;
+const SETTLE_STEPS: u32 = 86;
+/// Until then a pressed Windows key may not have closed it yet.
+const KEY_TAKES_EFFECT: Duration = Duration::from_millis(250);
+/// Both Starts answer the same tap within this time.
+const SAME_TAP: Duration = Duration::from_secs(1);
+
+/// While Start arrives, other windows may still be settling.
+const LAUNCHER_ARRIVES: Duration = Duration::from_secs(1);
+/// The key that opened it is released about when the window appears.
+const OPENING_KEY: Duration = Duration::from_millis(80);
+
+/// How far Quayra has come in replacing the Windows Start.
+#[derive(Default)]
+struct Settling {
+    steps: u32,
+    /// Looks in a row at which it was gone.
+    calm: u32,
+    pressed: Option<Instant>,
+    /// Whether Quayra's Start belongs on the screen, once that is known.
+    opens: Option<bool>,
+}
 
 struct RuntimeDomain {
     config: AppConfig,
@@ -103,9 +130,13 @@ pub struct AppController {
     windows_key: RefCell<Option<WindowsKeyHook>>,
     /// The button in the Dock opens the Windows Start, so it may stay.
     windows_start_wanted: Cell<bool>,
+    /// When the Windows key was last heard, and whether it opened Start rather than closing it.
+    last_tap: Cell<Option<(Instant, bool)>>,
+    start_settles: Cell<bool>,
     dock_backdrop: RefCell<Option<Backdrop>>,
     /// The glass strip in logical window coordinates: x, y, width, height.
     dock_strip: Cell<[f32; 4]>,
+    dock_drop: DropState,
     /// Physical pixels per logical pixel on the primary monitor.
     scale: Cell<f64>,
     flyout_window: FlyoutWindow,
@@ -139,6 +170,7 @@ pub struct AppController {
     /// `LauncherState::revision` of the rows on screen.
     drawn_revision: Cell<Option<u64>>,
     launcher_visible: Cell<bool>,
+    launcher_opened: Cell<Option<Instant>>,
     /// Start fades out before its window goes away.
     launcher_is_leaving: Cell<bool>,
     launcher_styled: Cell<bool>,
@@ -159,7 +191,16 @@ impl AppController {
             .unwrap_or_else(|| PathBuf::from("."));
         let appdata_dir = std::env::var_os("APPDATA").map(PathBuf::from);
         let config_path = resolve_config_path(&exe_dir, appdata_dir.as_deref());
-        let outcome = load_or_init_config_at(&config_path);
+        let is_new_user = !config_path.exists();
+        let mut outcome = load_or_init_config_at(&config_path);
+        if is_new_user && outcome.config.top_bar.hide_windows_taskbar {
+            // The Dock takes the place of the taskbar, so it begins with the same apps.
+            let pins = taskbar_pins::read();
+            if !pins.is_empty() {
+                outcome.config.dock.pins = pins;
+                outcome.warning = save_config_at(&config_path, &outcome.config).err();
+            }
+        }
 
         let mut platform = WindowsPlatform::new(config_path.parent().unwrap_or(&exe_dir));
         let dock_model = DockModel::from_config(&outcome.config.dock.pins, &platform);
@@ -226,8 +267,11 @@ impl AppController {
             tray_host: RefCell::default(),
             windows_key: RefCell::default(),
             windows_start_wanted: Cell::default(),
+            last_tap: Cell::default(),
+            start_settles: Cell::default(),
             dock_backdrop: RefCell::default(),
             dock_strip: Cell::default(),
+            dock_drop: DropState::default(),
             scale: Cell::new(scale),
             flyout_window,
             flyouts: FlyoutState::default(),
@@ -255,6 +299,7 @@ impl AppController {
             previous_window: Cell::default(),
             drawn_revision: Cell::default(),
             launcher_visible: Cell::new(false),
+            launcher_opened: Cell::default(),
             launcher_is_leaving: Cell::new(false),
             launcher_styled: Cell::new(false),
             start: StartState::default(),
@@ -291,6 +336,7 @@ impl AppController {
         controller.sync_windows_key();
         controller.start_bar_services();
         controller.sync_corners();
+        controller.sync_reminders();
         let hotkey_err = controller.rebind_hotkeys();
 
         if let Some(err_msg) = hotkey_err {
@@ -591,6 +637,7 @@ impl AppController {
             self.prepare_start(&metrics);
         }
         self.launcher_window.set_is_start(full_screen);
+        self.offer_open_windows();
         self.refresh_launcher_view();
 
         if is_new {
@@ -623,8 +670,15 @@ impl AppController {
                                 .window()
                                 .with_winit_window(|w| !w.has_focus())
                                 .unwrap_or(true);
-                            if lost_focus {
+                            if !lost_focus {
+                                return;
+                            }
+                            let opened = ctrl.launcher_opened.get();
+                            let age = opened.map_or(Duration::MAX, |opened| opened.elapsed());
+                            if user_left(age, idle_time()) {
                                 ctrl.hide_launcher();
+                            } else {
+                                ctrl.focus_launcher();
                             }
                         });
                     }
@@ -640,13 +694,18 @@ impl AppController {
         if let Some(hwnd) = extract_hwnd(self.launcher_window.window()) {
             focus_launcher_window(hwnd, bounds);
         }
-        self.launcher_window.window().with_winit_window(|w| {
-            w.focus_window();
-        });
-        self.launcher_window.invoke_focus_search();
+        self.focus_launcher();
+        self.launcher_opened.set(Some(Instant::now()));
         self.launcher_window.set_shown(true);
         // Hidden and shown again at once, or without animations, there is no step to wait for.
         self.reveal_launcher(self.launcher_window.get_reveal());
+    }
+
+    fn focus_launcher(&self) {
+        self.launcher_window.window().with_winit_window(|window| {
+            window.focus_window();
+        });
+        self.launcher_window.invoke_focus_search();
     }
 
     fn reveal_launcher(self: &Rc<Self>, progress: f32) {
@@ -742,6 +801,10 @@ impl AppController {
             }
             LauncherEffect::Paste => self.paste_into_previous_window(),
             LauncherEffect::ArrangeWindow(placement) => self.arrange_previous_window(placement),
+            LauncherEffect::ActivateWindow(number) => {
+                self.hide_launcher();
+                self.activate_window(number);
+            }
             LauncherEffect::SaveClipboardHistory => {
                 self.save_clipboard_history();
                 {
@@ -870,7 +933,13 @@ impl AppController {
             *hook = None;
         } else if hook.is_none() {
             *hook = WindowsKeyHook::start(
-                || on_ui_thread(|ctrl| ctrl.toggle_start()),
+                || {
+                    on_ui_thread(|ctrl| {
+                        let opens = !ctrl.start_is_shown();
+                        ctrl.last_tap.set(Some((Instant::now(), opens)));
+                        ctrl.toggle_start();
+                    })
+                },
                 || on_ui_thread(|ctrl| ctrl.replace_windows_start()),
             );
         }
@@ -883,16 +952,59 @@ impl AppController {
         if wanted || !self.replaces_taskbar() || self.taskbar_peeking.get() {
             return;
         }
-        // The same key closes it. As long as it is open, no other window can get the focus.
-        open_start_menu();
         // Windows removes a hook for good when it was late too often.
         *self.windows_key.borrow_mut() = None;
         self.sync_windows_key();
-        // By then the window below is active again, and Quayra can return to it later.
+        // While it settles, Windows may report its Start again.
+        if !self.start_settles.replace(true) {
+            self.settle_start(Settling::default());
+        }
+    }
+
+    fn windows_start_is_open(&self) -> bool {
+        let hook = self.windows_key.borrow();
+        hook.as_ref()
+            .is_some_and(WindowsKeyHook::windows_start_is_open)
+    }
+
+    /// Closes the Start of Windows and puts Quayra's in its place. When it was not used for a
+    /// while, it appears late or even twice, so this goes on until it has stayed away.
+    fn settle_start(self: &Rc<Self>, mut state: Settling) {
+        if self.windows_start_is_open() {
+            state.calm = 0;
+            let is_time = |at: Instant| at.elapsed() > KEY_TAKES_EFFECT;
+            if state.pressed.is_none_or(is_time) {
+                // The same key closes it. A second press too soon would bring it back.
+                open_start_menu();
+                state.pressed = Some(Instant::now());
+            }
+        } else {
+            state.calm += 1;
+            // By now the window below is active again, and Quayra can return to it later.
+            if state.calm == 2 {
+                // Read only now: the tap may be reported after the window it opened.
+                let last_tap = self.last_tap.take();
+                let last_tap = last_tap.map(|(at, opens)| (at.elapsed(), opens));
+                if last_tap.is_some() || state.opens.is_none() {
+                    state.opens = Some(wants_start(last_tap));
+                }
+                if state.opens == Some(true) {
+                    // It may be open already, but behind the other one and without the focus.
+                    self.open_launcher(self.has_full_screen_start());
+                } else {
+                    self.hide_launcher();
+                }
+            }
+        }
+        state.steps += 1;
+        if state.calm > CALM_STEPS || state.steps > SETTLE_STEPS {
+            self.start_settles.set(false);
+            return;
+        }
         let weak = Rc::downgrade(self);
-        Timer::single_shot(START_LEAVES, move || {
+        Timer::single_shot(SETTLE_INTERVAL, move || {
             if let Some(ctrl) = weak.upgrade() {
-                ctrl.toggle_start();
+                ctrl.settle_start(state);
             }
         });
     }
@@ -957,6 +1069,20 @@ fn position_passive_window(window: &slint::Window, bounds: PhysicalRect) {
     }
 }
 
+/// Whether the launcher lost the focus because of something the user did. `age` is the time since
+/// it opened, and `idle` the time since the last key or movement. A window that takes the focus on
+/// its own, just when the launcher appears, must not close it.
+fn user_left(age: Duration, idle: Duration) -> bool {
+    age > LAUNCHER_ARRIVES || idle + OPENING_KEY < age
+}
+
+/// Whether Quayra's Start belongs on the screen after the one of Windows opened. `last_tap` says
+/// how long ago Quayra heard the key and what it did. If it did not hear this tap, it has not
+/// answered it yet.
+fn wants_start(last_tap: Option<(Duration, bool)>) -> bool {
+    last_tap.is_none_or(|(ago, opens)| opens || ago > SAME_TAP)
+}
+
 /// Runs `action` on the UI thread; safe to call from hotkey, shell, and worker threads.
 fn on_ui_thread(action: impl FnOnce(&Rc<AppController>) + Send + 'static) {
     let _ = slint::invoke_from_event_loop(move || {
@@ -970,4 +1096,33 @@ fn on_ui_thread(action: impl FnOnce(&Rc<AppController>) + Send + 'static) {
 
 thread_local! {
     static UI_THREAD_CONTROLLER: RefCell<Option<std::rc::Weak<AppController>>> = const { RefCell::new(None) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_user_sends_an_arriving_launcher_away() {
+        let ms = Duration::from_millis;
+        // Nothing was touched since the key that opened it.
+        assert!(!user_left(ms(200), ms(230)));
+        assert!(!user_left(ms(200), ms(150)));
+        // A click next to it.
+        assert!(user_left(ms(400), ms(5)));
+        // It has been open for a while.
+        assert!(user_left(ms(5_000), ms(9_000)));
+        assert!(user_left(Duration::MAX, ms(0)));
+    }
+
+    #[test]
+    fn a_tap_that_opened_both_starts_still_ends_with_the_one_of_quayra() {
+        let ago = Duration::from_millis;
+        assert!(wants_start(Some((ago(40), true))));
+        // The tap was meant to close it.
+        assert!(!wants_start(Some((ago(40), false))));
+        // Not heard, for example while a program runs as administrator.
+        assert!(wants_start(None));
+        assert!(wants_start(Some((ago(5_000), false))));
+    }
 }

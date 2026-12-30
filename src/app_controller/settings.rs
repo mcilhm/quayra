@@ -487,6 +487,8 @@ impl AppController {
             window.get_calendar_toggles(),
             &[
                 SettingsToggle::PrayerTimes,
+                SettingsToggle::PrayerReminders,
+                SettingsToggle::Holidays,
                 SettingsToggle::Weather,
                 SettingsToggle::Agenda,
             ],
@@ -816,7 +818,15 @@ fn toggle_text(toggle: SettingsToggle) -> (&'static str, &'static str) {
         ),
         SettingsToggle::PrayerTimes => (
             "Prayer times",
-            "Calculated offline with the Indonesian Kemenag method.",
+            "Calculated offline with the Indonesian Kemenag method. Also shows the Islamic date.",
+        ),
+        SettingsToggle::PrayerReminders => (
+            "Remind me of each prayer",
+            "A notification when its time begins, and at imsak in Ramadan.",
+        ),
+        SettingsToggle::Holidays => (
+            "Public holidays in Indonesia",
+            "In red, with the joint leave days. Part of Quayra, so it works offline.",
         ),
         SettingsToggle::Weather => (
             "Weather",
@@ -861,6 +871,8 @@ fn toggle_symbol(toggle: SettingsToggle) -> (&'static str, i32) {
         SettingsToggle::Downloads => ("\u{e896}", 2),
         SettingsToggle::RecycleBin => ("\u{e74d}", 7),
         SettingsToggle::PrayerTimes => ("\u{e823}", 2),
+        SettingsToggle::PrayerReminders => ("\u{ea8f}", 5),
+        SettingsToggle::Holidays => ("\u{e787}", 6),
         SettingsToggle::Weather => ("\u{e753}", 3),
         SettingsToggle::Agenda => ("\u{e787}", 1),
         SettingsToggle::ScreenTime => ("\u{e916}", 2),
@@ -887,6 +899,8 @@ fn config_toggle(config: &mut AppConfig, toggle: SettingsToggle) -> Option<&mut 
         SettingsToggle::Clipboard => &mut config.clipboard.enabled,
         SettingsToggle::Files => &mut config.files.enabled,
         SettingsToggle::PrayerTimes => &mut config.calendar.prayer_times,
+        SettingsToggle::PrayerReminders => &mut config.calendar.prayer_reminders,
+        SettingsToggle::Holidays => &mut config.calendar.holidays,
         SettingsToggle::Weather => &mut config.calendar.weather,
         SettingsToggle::Agenda => &mut config.calendar.agenda,
         SettingsToggle::ScreenTime => &mut config.screen_time.enabled,

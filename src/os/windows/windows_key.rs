@@ -106,10 +106,17 @@ impl Drop for StartWatch {
 /// Active until dropped.
 pub struct WindowsKeyHook {
     thread_id: u32,
-    _start_watch: Option<StartWatch>,
+    start_watch: Option<StartWatch>,
 }
 
 impl WindowsKeyHook {
+    /// Whether the Start of Windows is on the screen now.
+    pub fn windows_start_is_open(&self) -> bool {
+        let watch = self.start_watch.as_ref();
+        let visible = watch.map(|watch| unsafe { watch.visibility.IsLauncherVisible() });
+        visible.is_some_and(|visible| visible.is_ok_and(BOOL::as_bool))
+    }
+
     /// Calls `tapped` from the hook's own thread, and `start_opened` when the Windows Start
     /// opened. Keys are only compared, never stored.
     pub fn start(tapped: fn(), start_opened: fn()) -> Option<Self> {
@@ -134,7 +141,7 @@ impl WindowsKeyHook {
         let thread_id = started.recv().ok()??;
         Some(Self {
             thread_id,
-            _start_watch: StartWatch::start(start_opened).ok(),
+            start_watch: StartWatch::start(start_opened).ok(),
         })
     }
 }

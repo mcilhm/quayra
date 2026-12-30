@@ -1,17 +1,21 @@
 use std::mem::size_of;
 use std::path::{Path, PathBuf};
 
-use windows::core::PCWSTR;
-use windows::Win32::System::Com::CoTaskMemFree;
+use windows::core::{h, HSTRING, PCWSTR};
+use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_LOCAL_SERVER};
 use windows::Win32::System::Threading::{
     GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN,
 };
+use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures,
-    FOLDERID_Videos, SHGetKnownFolderPath, ShellExecuteExW, KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI,
-    SHELLEXECUTEINFOW,
+    ApplicationActivationManager, FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads,
+    FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Videos, IApplicationActivationManager,
+    ILCreateFromPathW, ILFree, SHCreateShellItemArrayFromIDLists, SHGetKnownFolderPath,
+    ShellExecuteExW, AO_NOERRORUI, KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI, SHELLEXECUTEINFOW,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+use super::shortcuts::ComGuard;
 
 const APPS_FOLDER: &str = r"shell:AppsFolder\";
 
@@ -32,6 +36,11 @@ pub fn is_shell_target(target: &str) -> bool {
     target
         .get(..6)
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("shell:"))
+}
+
+/// How the Dock recognizes a program: its file name in lowercase, without the extension.
+pub fn executable_key(path: &Path) -> Option<String> {
+    Some(path.file_stem()?.to_str()?.to_lowercase())
 }
 
 /// Windows ships these commands as aliases of packaged apps.
@@ -129,6 +138,45 @@ pub fn personal_folders() -> Vec<PathBuf> {
     .collect()
 }
 
+/// Adds files to the arguments of a program, each in quotes.
+pub fn with_files(args: &str, files: &[String]) -> String {
+    let quoted = files.iter().map(|file| {
+        // The backslash after a drive would take the quote for a part of the path.
+        let end = if file.ends_with('\\') { "\\" } else { "" };
+        format!("\"{file}{end}\"")
+    });
+    let args = Some(args.trim().to_string()).filter(|args| !args.is_empty());
+    args.into_iter().chain(quoted).collect::<Vec<_>>().join(" ")
+}
+
+/// Store apps are started through Windows. Blocks until the app has started.
+pub fn open_in_packaged_app(app_id: &str, files: &[String]) -> Result<(), String> {
+    let _com = ComGuard::init();
+    let open = || unsafe {
+        let ids: Vec<*const ITEMIDLIST> = files
+            .iter()
+            .map(|file| ILCreateFromPathW(&HSTRING::from(file)).cast_const())
+            .collect();
+        let items = SHCreateShellItemArrayFromIDLists(&ids);
+        for id in ids {
+            ILFree(Some(id));
+        }
+        let manager: IApplicationActivationManager =
+            CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_LOCAL_SERVER)?;
+        let app_id = HSTRING::from(app_id);
+        manager
+            .ActivateForFile(&app_id, &items?, h!("open"))
+            // Desktop programs in the Store, such as Paint, take their files as arguments.
+            .or_else(|_| {
+                let args = HSTRING::from(with_files("", files));
+                manager.ActivateApplication(&app_id, &args, AO_NOERRORUI)
+            })
+    };
+    open()
+        .map(|_| ())
+        .map_err(|e| format!("This app could not open the file: {e}"))
+}
+
 pub fn check_executable_exists(target: &str) -> bool {
     let expanded = expand_windows_env(target);
     is_shell_target(&expanded) || resolve_command_on_path(&expanded).is_some()
@@ -202,6 +250,13 @@ mod tests {
         assert!(!check_executable_exists(
             "definitely_nonexistent_quayra_binary_12345.exe"
         ));
+    }
+
+    #[test]
+    fn dropped_files_follow_the_arguments_in_quotes() {
+        let files = ["C:\\My files\\a.txt".to_string(), "D:\\".to_string()];
+        assert_eq!(with_files("", &files), r#""C:\My files\a.txt" "D:\\""#);
+        assert_eq!(with_files(" -n ", &files[..1]), r#"-n "C:\My files\a.txt""#);
     }
 
     #[test]

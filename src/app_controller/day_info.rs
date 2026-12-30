@@ -5,16 +5,18 @@ use std::fs;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use slint::ModelRc;
+use slint::{ModelRc, Timer, TimerMode};
 
 use crate::features::agenda::{events, Event};
 use crate::features::calendar::Date;
 use crate::features::config::replace_file;
 use crate::features::config::schema::BarItem;
-use crate::features::prayer::{clock, next_prayer, prayer_times, Prayer, PrayerTimes};
+use crate::features::hijri::HijriDate;
+use crate::features::prayer::{clock, due, next_prayer, prayer_times, schedule, Prayer, Schedule};
 use crate::features::weather::{Sky, Weather};
 use crate::os::windows::online;
 use crate::os::windows::protect::{protect, unprotect};
+use crate::os::windows::toast;
 use crate::os::windows::window_tasks::{minutes_since_midnight, today, utc_offset_minutes};
 use crate::{AgendaData, PrayerData};
 
@@ -23,6 +25,8 @@ use super::{on_ui_thread, AppController};
 const WEATHER_INTERVAL: Duration = Duration::from_secs(30 * 60);
 const FEED_INTERVAL: Duration = Duration::from_secs(15 * 60);
 const RETRY_INTERVAL: Duration = Duration::from_secs(5 * 60);
+/// Twice a minute, so that a reminder is never a whole minute late.
+const REMINDER_INTERVAL: Duration = Duration::from_secs(30);
 /// How long before a prayer or an event the bar starts to mention it.
 const NOTICE_MINUTES: i32 = 20;
 const AGENDA_ROWS: usize = 5;
@@ -91,6 +95,14 @@ pub(super) struct DayInfo {
     next_feed: Cell<Option<Instant>>,
     /// Events of today and tomorrow, and the day they were read for.
     agenda: RefCell<(Option<Date>, Vec<Event>)>,
+    reminder_timer: Timer,
+    /// Until when prayers were announced, in minutes like `minutes_now`.
+    reminded_until: Cell<i64>,
+}
+
+/// Minutes since 1970 on the clock of the user.
+fn minutes_now() -> i64 {
+    today().day_number() * DAY + i64::from(minutes_since_midnight())
 }
 
 /// Whether the time for the next request has come. Schedules a retry in case it fails.
@@ -191,7 +203,56 @@ impl AppController {
         *self.day.weather.borrow_mut() = Loaded::default();
         self.day.next_weather.set(None);
         self.day.next_feed.set(None);
+        self.sync_reminders();
         self.refresh_day_info();
+    }
+
+    /// Reminders have a timer of their own: the clock of the bar rests while the bar is hidden.
+    pub(super) fn sync_reminders(&self) {
+        if !self.domain.borrow().config.calendar.prayer_reminders {
+            self.day.reminder_timer.stop();
+            return;
+        }
+        self.day.reminded_until.set(minutes_now());
+        self.day
+            .reminder_timer
+            .start(TimerMode::Repeated, REMINDER_INTERVAL, || {
+                on_ui_thread(|ctrl| ctrl.remind_of_prayer());
+            });
+    }
+
+    fn remind_of_prayer(&self) {
+        let now = minutes_now();
+        let last = self.day.reminded_until.replace(now);
+        let date = today();
+        let midnight = date.day_number() * DAY;
+        let schedule = self.prayers_on(date).unwrap_or_default();
+        let Some((prayer, time)) = due(&schedule, midnight, last, now) else {
+            return;
+        };
+        let title = match prayer {
+            Prayer::Imsak => "Imsak, 10 minutes until Fajr".to_string(),
+            _ => format!("Time for {}", prayer.name()),
+        };
+        let place = self.domain.borrow().config.location.city.clone();
+        let icon = self.data_file("icon.png");
+        // Windows can take a moment to answer.
+        std::thread::spawn(move || {
+            let _ = toast::show(&title, &format!("{}, {place}", clock(time)), &icon);
+        });
+    }
+
+    pub(super) fn hijri(&self, date: Date) -> Option<HijriDate> {
+        let shift = self.domain.borrow().config.calendar.hijri_shift;
+        HijriDate::of(date, shift.clamp(-1, 1))
+    }
+
+    fn prayers_on(&self, date: Date) -> Option<Schedule> {
+        let place = self.domain.borrow().config.location.coordinates();
+        let (latitude, longitude) = place?;
+        let times = prayer_times(date, latitude, longitude, utc_offset_minutes())?;
+        let is_ramadan = self.hijri(date).is_some_and(HijriDate::is_ramadan);
+        Some(schedule(&times, is_ramadan))
     }
 
     /// Runs with the clock, once a minute.
@@ -258,17 +319,13 @@ impl AppController {
     }
 
     /// Today's times, and the next prayer with the minutes left until then.
-    fn prayers(&self) -> Option<(PrayerTimes, Prayer, i32)> {
-        let dom = self.domain.borrow();
-        if !dom.config.calendar.prayer_times {
+    fn prayers(&self) -> Option<(Schedule, Prayer, i32)> {
+        if !self.domain.borrow().config.calendar.prayer_times {
             return None;
         }
-        let (latitude, longitude) = dom.config.location.coordinates()?;
-        let offset = utc_offset_minutes();
         let date = today();
-        let tomorrow = Date::from_day_number(date.day_number() + 1);
-        let times = prayer_times(date, latitude, longitude, offset)?;
-        let next = prayer_times(tomorrow, latitude, longitude, offset)?;
+        let times = self.prayers_on(date)?;
+        let next = self.prayers_on(Date::from_day_number(date.day_number() + 1))?;
         let (prayer, left) = next_prayer(&times, &next, minutes_since_midnight());
         Some((times, prayer, left))
     }
@@ -280,7 +337,6 @@ impl AppController {
         };
         let rows: Vec<PrayerData> = times
             .iter()
-            .filter(|(prayer, _)| *prayer != Prayer::Sunrise)
             .map(|(prayer, time)| PrayerData {
                 name: prayer.name().into(),
                 time: clock(*time).into(),
@@ -340,7 +396,7 @@ impl AppController {
 
     /// The next event that has not started, with the minutes left.
     fn next_event(&self) -> Option<(String, i32)> {
-        let now = today().day_number() * DAY + i64::from(minutes_since_midnight());
+        let now = minutes_now();
         let agenda = self.day.agenda.borrow();
         let event = agenda
             .1

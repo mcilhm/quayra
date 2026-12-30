@@ -5,6 +5,8 @@ pub mod clipboard_history;
 pub mod config;
 pub mod dock;
 pub mod files;
+pub mod hijri;
+pub mod holidays;
 pub mod launcher;
 pub mod location;
 pub mod prayer;

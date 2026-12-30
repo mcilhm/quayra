@@ -30,6 +30,13 @@ export struct PrayerData { name: string, time: string, next: bool }
 
 export struct AgendaData { time: string, title: string }
 
+export struct AppVolumeData { name: string, volume: int, muted: bool }
+
+// A cell of the month; day 0 is outside it.
+export struct DayData { day: int, red: bool }
+
+export struct HolidayData { days: string, name: string }
+
 // A file on the shelf or an application in a Dock folder.
 export struct ShortcutData { name: string, icon: image, has-icon: bool, running: bool }
 
@@ -294,11 +301,44 @@ component ListedRow inherits Rectangle {
     }
 }
 
+component AppVolumeRow inherits HorizontalLayout {
+    in property <AppVolumeData> app;
+    callback mute-clicked();
+    callback changed-to(int);
+    height: 52px;
+    padding-left: 3px;
+    padding-right: 10px;
+    spacing: 5px;
+    VerticalLayout {
+        alignment: center;
+        IconButton {
+            glyph: root.app.muted ? "\u{e74f}" : root.app.volume < 34 ? "\u{e993}" : root.app.volume < 67 ? "\u{e994}" : "\u{e995}";
+            glyph-size: 16px;
+            label: (root.app.muted ? "Unmute " : "Mute ") + root.app.name;
+            clicked => { root.mute-clicked(); }
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        Label { text: root.app.name; font-size: 12px; }
+        LevelSlider {
+            height: 26px;
+            label: "Volume of " + root.app.name;
+            value: root.app.volume;
+            changed(value) => { root.changed-to(value); }
+            released(value) => { root.changed-to(value); }
+        }
+    }
+}
+
 // The networks, Bluetooth devices, or speakers behind a tile of the quick controls.
 component ListPage inherits VerticalLayout {
     in property <FlyoutPage> page;
     in property <QuickData> quick;
     in property <[ListedData]> items;
+    // Only with the speakers.
+    in property <[AppVolumeData]> apps;
     // Why there are none.
     in property <string> empty-title;
     in property <string> empty-hint;
@@ -309,8 +349,10 @@ component ListPage inherits VerticalLayout {
     callback chosen(int);
     callback left();
     callback settings();
+    callback app-muted(int);
+    callback app-volume-changed(int, int);
     private property <bool> on: root.page == FlyoutPage.wifi ? root.quick.wifi : root.page == FlyoutPage.bluetooth ? root.quick.bluetooth : true;
-    private property <string> title: root.page == FlyoutPage.wifi ? "Wi-Fi" : root.page == FlyoutPage.bluetooth ? "Bluetooth" : "Sound output";
+    private property <string> title: root.page == FlyoutPage.wifi ? "Wi-Fi" : root.page == FlyoutPage.bluetooth ? "Bluetooth" : "Sound";
     alignment: start;
 
     HorizontalLayout {
@@ -353,6 +395,17 @@ component ListPage inherits VerticalLayout {
                 leave-text: root.page == FlyoutPage.wifi ? "Disconnect" : "";
                 chosen => { root.chosen(index); }
                 left => { root.left(); }
+            }
+            if root.apps.length > 0 : VerticalLayout {
+                padding: 10px;
+                padding-top: 14px;
+                padding-bottom: 4px;
+                Label { text: "Apps"; font-weight: 600; }
+            }
+            for app[index] in root.apps : AppVolumeRow {
+                app: app;
+                mute-clicked => { root.app-muted(index); }
+                changed-to(volume) => { root.app-volume-changed(index, volume); }
             }
         }
     }
@@ -464,7 +517,7 @@ component ControlsPage inherits VerticalLayout {
                     changed(value) => { root.volume-changed(value); }
                     released(value) => { root.volume-changed(value); }
                 }
-                IconButton { glyph: "\u{e76c}"; glyph-size: 10px; label: "Choose the speakers"; clicked => { root.action(QuickAction.sound-list); } }
+                IconButton { glyph: "\u{e76c}"; glyph-size: 10px; label: "Speakers and apps"; clicked => { root.action(QuickAction.sound-list); } }
             }
             if root.quick.has-brightness : HorizontalLayout {
                 spacing: 8px;
@@ -556,10 +609,14 @@ component ControlsPage inherits VerticalLayout {
 
 component CalendarPage inherits VerticalLayout {
     in property <string> today;
+    // The same day in the Islamic calendar.
+    in property <string> hijri;
     in property <string> month;
     in property <[string]> weekdays;
-    // Day numbers; 0 for cells outside the month.
-    in property <[int]> days;
+    in property <[DayData]> days;
+    in property <[HolidayData]> holidays;
+    // Why there are none.
+    in property <string> holiday-note;
     // The day to highlight, or 0 in other months.
     in property <int> current-day;
     in property <string> weather;
@@ -584,6 +641,7 @@ component CalendarPage inherits VerticalLayout {
             if root.weather != "" : Glyph { text: root.weather-glyph; }
             if root.weather != "" : Label { text: root.weather; }
         }
+        if root.hijri != "" : Label { text: root.hijri; color: ThemeTokens.text-secondary; }
         if root.weather-note != "" : Label { text: root.weather-note; font-size: 12px; color: ThemeTokens.text-secondary; wrap: word-wrap; }
         HorizontalLayout {
             height: 32px;
@@ -603,25 +661,32 @@ component CalendarPage inherits VerticalLayout {
                 color: ThemeTokens.text-secondary;
                 horizontal-alignment: center;
             }
-            for day[index] in root.days : Rectangle {
+            for cell[index] in root.days : Rectangle {
+                private property <bool> current: cell.day == root.current-day;
                 x: mod(index, 7) * parent.width / 7;
                 y: 24px + floor(index / 7) * 30px;
                 width: parent.width / 7;
                 height: 30px;
-                if day == root.current-day && day != 0 : Rectangle {
+                if self.current && cell.day != 0 : Rectangle {
                     width: 28px;
                     height: 28px;
                     border-radius: 14px;
                     background: ThemeTokens.accent;
                 }
-                if day != 0 : Label {
-                    text: day;
+                if cell.day != 0 : Label {
+                    text: cell.day;
                     horizontal-alignment: center;
-                    font-weight: day == root.current-day ? 600 : 400;
-                    color: day == root.current-day ? ThemeTokens.on-accent : ThemeTokens.text-primary;
+                    font-weight: parent.current ? 600 : 400;
+                    color: parent.current ? ThemeTokens.on-accent : cell.red ? ThemeTokens.alert : ThemeTokens.text-primary;
                 }
             }
         }
+        for holiday in root.holidays : HorizontalLayout {
+            spacing: 12px;
+            Label { width: 64px; text: holiday.days; font-size: 12px; font-weight: 600; color: ThemeTokens.alert; }
+            Label { text: holiday.name; font-size: 12px; horizontal-stretch: 1; }
+        }
+        if root.holiday-note != "" : Label { text: root.holiday-note; font-size: 12px; color: ThemeTokens.text-secondary; wrap: word-wrap; }
     }
     if root.prayers.length > 0 : VerticalLayout {
         Divider { }
@@ -913,9 +978,12 @@ export component FlyoutWindow inherits Window {
     in property <[TrayItemData]> tray-items;
     in property <QuickData> quick;
     in property <string> today;
+    in property <string> hijri;
     in property <string> month;
     in property <[string]> weekdays;
-    in property <[int]> days;
+    in property <[DayData]> days;
+    in property <[HolidayData]> holidays;
+    in property <string> holiday-note;
     in property <int> current-day;
     in property <[NotificationData]> notifications;
     in property <bool> notifications-readable: true;
@@ -923,6 +991,7 @@ export component FlyoutWindow inherits Window {
     in property <[DeviceData]> devices;
     in property <string> network;
     in property <[ListedData]> listed;
+    in property <[AppVolumeData]> app-volumes;
     in property <string> listed-title;
     in property <string> listed-hint;
     in property <string> listed-settings;
@@ -976,6 +1045,8 @@ export component FlyoutWindow inherits Window {
     callback listed-chosen(int);
     callback listed-left();
     callback listed-settings-opened();
+    callback app-muted(int);
+    callback app-volume-changed(int, int);
     callback month-moved(int);
     callback notification-opened(int);
     callback notification-dismissed(int);
@@ -1032,6 +1103,7 @@ export component FlyoutWindow inherits Window {
             page: root.page;
             quick: root.quick;
             items: root.listed;
+            apps: root.app-volumes;
             empty-title: root.listed-title;
             empty-hint: root.listed-hint;
             settings-text: root.listed-settings;
@@ -1042,6 +1114,8 @@ export component FlyoutWindow inherits Window {
             chosen(index) => { root.listed-chosen(index); }
             left => { root.listed-left(); }
             settings => { root.listed-settings-opened(); }
+            app-muted(index) => { root.app-muted(index); }
+            app-volume-changed(index, volume) => { root.app-volume-changed(index, volume); }
         }
         notices := NotificationsPage {
             visible: root.page == FlyoutPage.notifications;
@@ -1057,9 +1131,12 @@ export component FlyoutWindow inherits Window {
         calendar := CalendarPage {
             visible: root.page == FlyoutPage.calendar;
             today: root.today;
+            hijri: root.hijri;
             month: root.month;
             weekdays: root.weekdays;
             days: root.days;
+            holidays: root.holidays;
+            holiday-note: root.holiday-note;
             current-day: root.current-day;
             weather: root.weather;
             weather-glyph: root.weather-glyph;

@@ -6,6 +6,8 @@ use crate::features::calendar::Date;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Prayer {
+    /// Not a prayer, but the time to stop eating before a day of fasting.
+    Imsak,
     Fajr,
     Sunrise,
     Dhuhr,
@@ -17,6 +19,7 @@ pub enum Prayer {
 impl Prayer {
     pub fn name(self) -> &'static str {
         match self {
+            Self::Imsak => "Imsak",
             Self::Fajr => "Fajr",
             Self::Sunrise => "Sunrise",
             Self::Dhuhr => "Dhuhr",
@@ -91,15 +94,44 @@ pub fn prayer_times(
     ])
 }
 
-/// The next prayer after `now` (minutes after midnight) and how many minutes are left.
-/// Sunrise only marks the end of Fajr, so it is never next.
-pub fn next_prayer(today: &PrayerTimes, tomorrow: &PrayerTimes, now: i32) -> (Prayer, i32) {
+/// Minutes from imsak to Fajr in the schedules of Kemenag.
+const IMSAK_MARGIN: i32 = 10;
+/// A reminder that comes later than this, after the PC slept, is of no use anymore.
+const LATEST_REMINDER: i64 = 5;
+
+/// What happens on a day, in minutes after midnight.
+pub type Schedule = Vec<(Prayer, i32)>;
+
+/// What to show and announce on a day. Sunrise only marks the end of Fajr, so it is left out.
+pub fn schedule(times: &PrayerTimes, is_ramadan: bool) -> Schedule {
+    let imsak = is_ramadan.then_some((Prayer::Imsak, times[0].1 - IMSAK_MARGIN));
+    let prayers = times.iter().copied();
+    imsak
+        .into_iter()
+        .chain(prayers.filter(|(prayer, _)| *prayer != Prayer::Sunrise))
+        .collect()
+}
+
+/// What comes next after `now` (minutes after midnight) and how many minutes are left.
+pub fn next_prayer(today: &[(Prayer, i32)], tomorrow: &[(Prayer, i32)], now: i32) -> (Prayer, i32) {
     today
         .iter()
-        .filter(|(prayer, _)| *prayer != Prayer::Sunrise)
         .find(|(_, time)| *time > now)
         .map(|(prayer, time)| (*prayer, time - now))
-        .unwrap_or((Prayer::Fajr, tomorrow[0].1 + 24 * 60 - now))
+        .unwrap_or((tomorrow[0].0, tomorrow[0].1 + 24 * 60 - now))
+}
+
+/// What began after `last` and until `now`. Both count minutes on the same clock as `midnight`,
+/// the start of the day.
+pub fn due(
+    schedule: &[(Prayer, i32)],
+    midnight: i64,
+    last: i64,
+    now: i64,
+) -> Option<(Prayer, i32)> {
+    let after = last.max(now - LATEST_REMINDER - 1);
+    let began = |time: i32| (after + 1..=now).contains(&(midnight + i64::from(time)));
+    schedule.iter().copied().rfind(|(_, time)| began(*time))
 }
 
 pub fn clock(minutes: i32) -> String {
@@ -207,7 +239,10 @@ mod tests {
                 month: 12,
                 day,
             };
-            prayer_times(date, latitude, longitude, 420).unwrap()
+            schedule(
+                &prayer_times(date, latitude, longitude, 420).unwrap(),
+                false,
+            )
         };
         let (today, tomorrow) = (day(24), day(25));
         assert_eq!(next_prayer(&today, &tomorrow, 5 * 60).0, Prayer::Dhuhr);
@@ -222,5 +257,38 @@ mod tests {
             day: 24,
         };
         assert!(prayer_times(north, 78.0, 15.0, 60).is_none());
+    }
+
+    #[test]
+    fn imsak_is_part_of_ramadan_only() {
+        let (latitude, longitude) = coordinates("Jakarta").unwrap();
+        let times = prayer_times(Date::new(2027, 2, 8), latitude, longitude, 420).unwrap();
+        let (fasting, usual) = (schedule(&times, true), schedule(&times, false));
+        assert_eq!(fasting[0], (Prayer::Imsak, times[0].1 - 10));
+        assert_eq!(fasting[1..], usual);
+        assert_eq!(usual.len(), 5);
+        // On the evening before, imsak is what comes next.
+        let (next, left) = next_prayer(&usual, &fasting, 23 * 60);
+        assert_eq!((next, left), (Prayer::Imsak, fasting[0].1 + 60));
+    }
+
+    #[test]
+    fn each_prayer_is_announced_once_and_never_late() {
+        let day = [(Prayer::Fajr, 270), (Prayer::Dhuhr, 720)];
+        let midnight = 1_000 * 24 * 60;
+        let due = |last: i64, now: i64| {
+            let found = due(&day, midnight, midnight + last, midnight + now);
+            found.map(|(prayer, _)| prayer)
+        };
+        assert_eq!(due(269, 269), None);
+        assert_eq!(due(269, 270), Some(Prayer::Fajr));
+        assert_eq!(due(270, 270), None);
+        assert_eq!(due(270, 271), None);
+        // The PC slept.
+        assert_eq!(due(-300, 275), Some(Prayer::Fajr));
+        assert_eq!(due(-300, 276), None);
+        assert_eq!(due(-300, 721), Some(Prayer::Dhuhr));
+        // Someone set the clock back.
+        assert_eq!(due(800, 720), None);
     }
 }

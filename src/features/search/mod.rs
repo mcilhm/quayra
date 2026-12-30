@@ -15,6 +15,19 @@ use crate::os::traits::IndexedApp;
 const MIN_FILE_QUERY: usize = 3;
 const MIXED_FILE_RESULTS: usize = 3;
 const LIST_RESULTS: usize = 50;
+/// One letter begins a word in almost every title.
+const MIN_WINDOW_QUERY: usize = 2;
+const WINDOW_RESULTS: usize = 3;
+
+/// A window that is open now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenWindow {
+    /// Finds the window again.
+    pub number: isize,
+    pub title: String,
+    pub app: String,
+    pub icon_source: Option<String>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CandidateAction {
@@ -23,6 +36,7 @@ pub enum CandidateAction {
     LaunchApp(usize),
     OpenLink(String),
     OpenFile(String),
+    ActivateWindow(isize),
     Paste(Clip),
 }
 
@@ -36,7 +50,7 @@ pub struct MatchCandidate {
 
 impl MatchCandidate {
     /// Identifies the entry in the usage statistics. Results that depend on typed or copied
-    /// text have none, so that text is never written to disk with them.
+    /// text, or on the title of a window, have none, so that text is never written to disk.
     pub fn usage_key<'a>(&'a self, apps: &'a [IndexedApp]) -> Option<&'a str> {
         match &self.action {
             CandidateAction::LaunchApp(index) => Some(&apps.get(*index)?.launch_path),
@@ -53,6 +67,7 @@ pub struct SearchEngine {
     matcher: Matcher,
     scratch_buf: Vec<char>,
     pub files: FileIndex,
+    pub windows: Vec<OpenWindow>,
     pub quicklinks: Vec<QuicklinkConfig>,
     pub snippets: Vec<SnippetConfig>,
     pub usage: UsageStats,
@@ -66,6 +81,7 @@ impl SearchEngine {
             matcher: Matcher::new(Config::DEFAULT),
             scratch_buf: Vec::with_capacity(128),
             files: FileIndex::default(),
+            windows: Vec::new(),
             quicklinks: Vec::new(),
             snippets: Vec::new(),
             usage: UsageStats::default(),
@@ -130,6 +146,19 @@ impl SearchEngine {
                 scored.push((score + bonus, app_row(index, &self.apps[index])));
             }
         }
+
+        let windows = std::mem::take(&mut self.windows);
+        let mut found: Vec<(u32, MatchCandidate)> = windows
+            .iter()
+            .filter_map(|window| {
+                let text = format!("{} {}", window.title, window.app);
+                let score = begins_words(trimmed, &text).then(|| self.score(&pattern, &text))?;
+                Some((score?, window_row(window)))
+            })
+            .collect();
+        self.windows = windows;
+        found.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+        scored.extend(found.into_iter().take(WINDOW_RESULTS));
 
         for snippet in std::mem::take(&mut self.snippets) {
             let score = self
@@ -267,6 +296,26 @@ fn keyword_score(query: &str, keywords: &str) -> Option<u32> {
         .split_whitespace()
         .all(|word| keywords.split(' ').any(|keyword| keyword.starts_with(word)));
     matches.then(|| query.chars().count() as u32 * 16)
+}
+
+/// Whether every word of the query begins a word of the text. The title of a window is long
+/// enough to contain almost any scattered letters.
+fn begins_words(query: &str, text: &str) -> bool {
+    let (query, text) = (query.to_lowercase(), text.to_lowercase());
+    let begins_a_word = |word: &str| {
+        text.match_indices(word)
+            .any(|(start, _)| !text[..start].ends_with(char::is_alphanumeric))
+    };
+    query.chars().count() >= MIN_WINDOW_QUERY && query.split_whitespace().all(begins_a_word)
+}
+
+fn window_row(window: &OpenWindow) -> MatchCandidate {
+    MatchCandidate {
+        title: window.title.clone(),
+        subtitle: window.app.clone(),
+        icon_source: window.icon_source.clone(),
+        action: CandidateAction::ActivateWindow(window.number),
+    }
 }
 
 fn app_row(index: usize, app: &IndexedApp) -> MatchCandidate {
@@ -458,6 +507,55 @@ mod tests {
             found[0].action,
             CandidateAction::Paste(Clip::Text("Invoice April".into()))
         );
+    }
+
+    #[test]
+    fn open_windows_are_found_by_the_words_in_their_title_or_app() {
+        let window = |number, title: &str, app: &str| OpenWindow {
+            number,
+            title: title.into(),
+            app: app.into(),
+            icon_source: None,
+        };
+        let mut engine = SearchEngine::new(sample_apps(), 8);
+        engine.windows = vec![
+            window(
+                1,
+                "main.rs - quayra - Visual Studio Code",
+                "Visual Studio Code",
+            ),
+            window(2, "Invoice (April).pdf", "Edge"),
+        ];
+        let mut found = |query: &str| -> Vec<isize> {
+            let rows = engine.query(query, 0);
+            rows.iter()
+                .filter_map(|row| match row.action {
+                    CandidateAction::ActivateWindow(number) => Some(number),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(found("main.rs"), [1]);
+        assert_eq!(found("edge april"), [2]);
+        assert!(found("voice").is_empty());
+        assert!(found("i").is_empty());
+
+        let rows = engine.query("visual", 0);
+        assert_eq!(rows[0].action, CandidateAction::LaunchApp(0));
+        assert_eq!(rows[1].action, CandidateAction::ActivateWindow(1));
+        // Titles can hold private text.
+        assert_eq!(rows[1].usage_key(engine.apps()), None);
+
+        // Scattered letters in the name of an app are a worse match than a word in a title.
+        engine.windows = vec![window(3, "Vessel code list", "Excel")];
+        let rows = engine.query("vess", 0);
+        assert_eq!(rows[0].action, CandidateAction::ActivateWindow(3));
+
+        engine.windows = (0..5).map(|n| window(n, "Notes", "Notepad")).collect();
+        let rows = engine.query("notes", 0);
+        let is_window =
+            |row: &&MatchCandidate| matches!(row.action, CandidateAction::ActivateWindow(_));
+        assert_eq!(rows.iter().filter(is_window).count(), WINDOW_RESULTS);
     }
 
     #[test]

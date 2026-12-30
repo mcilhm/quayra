@@ -9,7 +9,9 @@ use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
 };
-use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_FileDescription};
+use windows::Win32::Storage::EnhancedStorage::{
+    PKEY_AppUserModel_ID, PKEY_FileDescription, PKEY_Link_TargetParsingPath,
+};
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount};
@@ -18,7 +20,9 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
-use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
+use windows::Win32::UI::Shell::PropertiesSystem::{
+    IPropertyStore, SHGetPropertyStoreForWindow, PROPERTYKEY,
+};
 use windows::Win32::UI::Shell::{IShellItem2, SHCreateItemFromParsingName};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetForegroundWindow, GetShellWindow, GetWindow, GetWindowLongPtrW,
@@ -44,6 +48,8 @@ pub struct WindowTask {
     pub id: WindowTaskId,
     pub title: String,
     pub active: bool,
+    /// It flashed, and the user has not looked at it since.
+    pub attention: bool,
     pub executable: Option<PathBuf>,
     /// Set for packaged apps only (`Package_hash!App`).
     pub app_id: Option<String>,
@@ -88,6 +94,11 @@ impl WindowTaskId {
             }
             let _ = SetForegroundWindow(self.hwnd);
         }
+    }
+
+    /// The window as a plain number, for places that cannot hold an `HWND`.
+    pub fn number(self) -> isize {
+        self.hwnd.0 as isize
     }
 
     pub fn is_foreground(self) -> bool {
@@ -135,38 +146,55 @@ impl WindowTaskId {
     }
 
     pub fn executable(self) -> Option<PathBuf> {
-        let process =
-            unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, self.process_id) }
-                .ok()?;
-        let mut path = vec![0; 32_768];
-        let mut len = path.len() as u32;
-        let result = unsafe {
-            let result = QueryFullProcessImageNameW(
-                process,
-                PROCESS_NAME_WIN32,
-                PWSTR(path.as_mut_ptr()),
-                &mut len,
-            );
-            let _ = CloseHandle(process);
-            result
-        };
-        result.ok()?;
-        Some(PathBuf::from(OsString::from_wide(&path[..len as usize])))
+        executable_of(self.process_id)
     }
+}
+
+pub(super) fn executable_of(process_id: u32) -> Option<PathBuf> {
+    let process =
+        unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id) }.ok()?;
+    let mut path = vec![0; 32_768];
+    let mut len = path.len() as u32;
+    let result = unsafe {
+        let result = QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            PWSTR(path.as_mut_ptr()),
+            &mut len,
+        );
+        let _ = CloseHandle(process);
+        result
+    };
+    result.ok()?;
+    Some(PathBuf::from(OsString::from_wide(&path[..len as usize])))
 }
 
 /// The name a program gives itself, as Task Manager shows it.
 pub fn program_description(executable: &Path) -> Option<String> {
-    let path = HSTRING::from(executable.as_os_str());
-    let name = unsafe {
-        let item: IShellItem2 = SHCreateItemFromParsingName(&path, None).ok()?;
-        let text = item.GetString(&PKEY_FileDescription).ok()?;
-        let name = text.to_string();
-        CoTaskMemFree(Some(text.0.cast()));
-        name.ok()?
+    shell_text(
+        &HSTRING::from(executable.as_os_str()),
+        &PKEY_FileDescription,
+    )
+}
+
+/// The program that an entry in the Start menu opens, found by the id of the app. `None` for
+/// Store apps.
+pub(super) fn program_of_app(app_id: &str) -> Option<PathBuf> {
+    let entry = HSTRING::from(super::process::packaged_target(app_id));
+    shell_text(&entry, &PKEY_Link_TargetParsingPath).map(PathBuf::from)
+}
+
+/// A property of a file or an app, as text.
+pub(super) fn shell_text(path: &HSTRING, key: &PROPERTYKEY) -> Option<String> {
+    let text = unsafe {
+        let item: IShellItem2 = SHCreateItemFromParsingName(path, None).ok()?;
+        let raw = item.GetString(key).ok()?;
+        let text = raw.to_string();
+        CoTaskMemFree(Some(raw.0.cast()));
+        text.ok()?
     };
-    let name = name.trim();
-    (!name.is_empty()).then(|| name.to_string())
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
 }
 
 /// File name of the program that owns `hwnd`, without its extension.
@@ -195,11 +223,11 @@ pub fn list_window_tasks(previous: &[WindowTask]) -> Vec<WindowTask> {
             .map(|existing| existing.executable.clone())
             .unwrap_or_else(|| task.id.executable());
         // Several packaged apps share one ApplicationFrameHost process, so cache per window.
-        task.app_id = previous
-            .iter()
-            .find(|existing| existing.id == task.id)
+        let existing = previous.iter().find(|existing| existing.id == task.id);
+        task.app_id = existing
             .map(|existing| existing.app_id.clone())
             .unwrap_or_else(|| task.id.packaged_app_id());
+        task.attention = !task.active && existing.is_some_and(|existing| existing.attention);
     }
     windows.sort_by_key(|task| {
         previous
@@ -359,6 +387,7 @@ fn window_task(hwnd: HWND) -> Option<WindowTask> {
         id: WindowTaskId { hwnd, process_id },
         title,
         active: false,
+        attention: false,
         executable: None,
         app_id: None,
     })

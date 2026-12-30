@@ -562,6 +562,13 @@ impl LocationConfig {
 #[serde(default)]
 pub struct CalendarConfig {
     pub prayer_times: bool,
+    /// A notification at each prayer. Does not need `prayer_times`.
+    pub prayer_reminders: bool,
+    /// Days to add to the Islamic date, -1 to 1, if the government starts a month on another day
+    /// than its calendar said.
+    pub hijri_shift: i32,
+    /// Public holidays in Indonesia.
+    pub holidays: bool,
     /// Asks open-meteo.com about once every half hour.
     pub weather: bool,
     /// Reads the calendar address saved in Settings about once every quarter of an hour.

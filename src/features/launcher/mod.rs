@@ -4,7 +4,7 @@ use crate::features::clipboard_history::{Clip, ClipboardHistory};
 use crate::features::config::schema::BarItem;
 use crate::features::config::schema::{QuicklinkConfig, SnippetConfig};
 use crate::features::files::FileIndex;
-use crate::features::search::{CandidateAction, MatchCandidate, SearchEngine};
+use crate::features::search::{CandidateAction, MatchCandidate, OpenWindow, SearchEngine};
 use crate::features::system_commands::SystemCommandId;
 use crate::features::usage::UsageStats;
 use crate::os::traits::{IndexedApp, PlatformServices, PowerAction, WindowPlacement};
@@ -16,6 +16,7 @@ pub enum RowCategory {
     Calculator,
     System,
     App,
+    Window,
     File,
     Link,
     Text,
@@ -50,6 +51,8 @@ pub enum LauncherEffect {
     /// The text is on the clipboard; paste it into the previous window.
     Paste,
     ArrangeWindow(WindowPlacement),
+    /// `OpenWindow::number` of the window to switch to.
+    ActivateWindow(isize),
     SaveClipboardHistory,
     ToggleTheme,
     ReloadConfig,
@@ -115,6 +118,11 @@ impl LauncherState {
     ) {
         self.engine.quicklinks = quicklinks;
         self.engine.snippets = snippets;
+        self.search();
+    }
+
+    pub fn set_windows(&mut self, windows: Vec<OpenWindow>) {
+        self.engine.windows = windows;
         self.search();
     }
 
@@ -378,6 +386,9 @@ impl LauncherState {
                 platform.launch_target(target, "", ""),
                 LauncherEffect::HideWindow,
             ),
+            CandidateAction::ActivateWindow(number) => {
+                self.finish(Ok(()), LauncherEffect::ActivateWindow(*number))
+            }
             CandidateAction::LaunchApp(app_idx) => {
                 let result = match self.engine.apps().get(*app_idx) {
                     Some(app) => {
@@ -460,6 +471,7 @@ impl LauncherState {
                 CandidateAction::CopyCalculation(_) => RowCategory::Calculator,
                 CandidateAction::SystemCommand(_) => RowCategory::System,
                 CandidateAction::LaunchApp(_) => RowCategory::App,
+                CandidateAction::ActivateWindow(_) => RowCategory::Window,
                 CandidateAction::OpenFile(_) => RowCategory::File,
                 CandidateAction::OpenLink(_) => RowCategory::Link,
                 CandidateAction::Paste(Clip::Text(_)) => RowCategory::Text,

@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use crate::features::calendar::relative_time;
 use crate::os::traits::{RgbaIcon, SystemStatus};
+use crate::os::windows::app_volume::AppVolume;
 use crate::os::windows::device_lists::{ListKind, ListedDevice, Target};
 use crate::os::windows::notifications::AppNotification;
 use crate::os::windows::privacy::SensorUse;
@@ -9,7 +10,7 @@ use crate::os::windows::quick_controls::QuickState;
 use crate::os::windows::tray_host::TrayIconView;
 use crate::ui_bridge::status_vm::battery_icon;
 use crate::ui_bridge::{physical_size, rgba_icon_to_slint_image};
-use crate::{ListedData, NotificationData, QuickData, TrayItemData};
+use crate::{AppVolumeData, ListedData, NotificationData, QuickData, TrayItemData};
 
 /// Many tray icons are plain white, made for a dark taskbar. Turns those dark on a light panel
 /// and the other way around; icons with any color stay as they are.
@@ -148,6 +149,16 @@ pub fn quick_data(state: &QuickState, status: Option<&SystemStatus>) -> QuickDat
             .unwrap_or_default()
             .into(),
     }
+}
+
+pub fn app_volume_rows(apps: &[AppVolume]) -> Vec<AppVolumeData> {
+    apps.iter()
+        .map(|app| AppVolumeData {
+            name: app.name.as_str().into(),
+            volume: (app.volume.level * 100.0).round() as i32,
+            muted: app.volume.muted,
+        })
+        .collect()
 }
 
 pub fn listed_items(devices: &[ListedDevice]) -> Vec<ListedData> {

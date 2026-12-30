@@ -13,6 +13,10 @@ export struct DockItemData {
     running: bool,
     active: bool,
     windows: [string],
+    // Notifications since the app was last in use.
+    badge: int,
+    // One of its windows flashes.
+    attention: bool,
     kind: DockItemKind,
     // First of the apps that are open without being pinned.
     starts-group: bool,
@@ -173,6 +177,8 @@ export component DockWindow inherits Window {
                     running: item.running;
                     active: item.active;
                     windows: item.windows;
+                    badge: item.badge;
+                    attention: item.attention;
                     show-tooltip: root.show-tooltips-for-open-apps || item.windows.length == 0;
                     box-size: root.icon-box-size;
                     magnified-size: root.magnified-size;

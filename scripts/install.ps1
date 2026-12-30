@@ -26,6 +26,8 @@ function Stop-Quayra {
 if ($Uninstall) {
     Stop-Quayra
     Remove-ItemProperty $runKey -Name Quayra -ErrorAction SilentlyContinue
+    # The name and icon of its notifications.
+    Remove-Item 'HKCU:\Software\Classes\AppUserModelId\Quayra' -ErrorAction SilentlyContinue
     Remove-Item $shortcut, $installed -ErrorAction SilentlyContinue
     $licenses | ForEach-Object { Remove-Item (Join-Path $installDir $_) -ErrorAction SilentlyContinue }
     # Only the pictures that came with Quayra; the folder may hold others.

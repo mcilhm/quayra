@@ -23,6 +23,9 @@ export component DockIcon inherits Rectangle {
     // Jumps when a click starts the app.
     in property <bool> bounces;
     in property <[string]> windows;
+    // How many notifications wait, and whether the app asks to be looked at.
+    in property <int> badge;
+    in property <bool> attention;
     in property <length> strip-width;
 
     // Magnification: `pointer-pos` and `rest-center` share the coordinates of the unmagnified
@@ -61,6 +64,9 @@ export component DockIcon inherits Rectangle {
         interval: 170ms;
         running: root.jump-step > 0;
         triggered => { root.jump-step -= 1; }
+    }
+    changed attention => {
+        if root.attention && root.bounces && ThemeTokens.motion { root.jump-step = 1; }
     }
     function activate() {
         if root.bounces && ThemeTokens.motion && !root.running && root.kind == DockItemKind.app { root.jump-step = 3; }
@@ -139,6 +145,26 @@ export component DockIcon inherits Rectangle {
                 vertical-alignment: center;
             }
         }
+
+        if root.badge > 0 || root.attention : Rectangle {
+            private property <length> size: root.badge > 0 ? 17px : 11px;
+            x: parent.width - self.width;
+            y: 0px;
+            width: root.badge > 0 ? max(self.size, number.preferred-width + 9px) : self.size;
+            height: self.size;
+            border-radius: self.size / 2;
+            background: ThemeTokens.alert;
+
+            number := Text {
+                text: root.badge > 9 ? "9+" : root.badge > 0 ? root.badge : "";
+                font-family: ThemeTokens.text-font;
+                color: ThemeTokens.on-accent;
+                font-size: 11px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
     }
 
     // Open windows, wider or in the accent for the active application.
@@ -162,7 +188,9 @@ export component DockIcon inherits Rectangle {
         ta := TouchArea {
             mouse-cursor: MouseCursor.pointer;
             accessible-role: button;
-            accessible-label: root.label;
+            accessible-label: root.label
+                + (root.badge > 0 ? ", new notifications: " + root.badge : "")
+                + (root.attention ? ", needs attention" : "");
             changed has-hover => {
                 root.hovered(self.has-hover, root.absolute-position.x + root.lead + (root.width - root.lead) / 2);
             }

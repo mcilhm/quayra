@@ -11,7 +11,7 @@ export enum SettingsToggle {
     top-bar, top-bar-auto-hide, clock-24h, clock-date,
     auto-hide, magnification, launch-bounce, previews, indicators, downloads, recycle-bin,
     clipboard, files,
-    prayer-times, weather, agenda,
+    prayer-times, prayer-reminders, holidays, weather, agenda,
     screen-time,
 }
 
@@ -478,7 +478,7 @@ export component SettingsWindow inherits Window {
         { glyph: "\u{e8fc}", hue: 4, title: "Dock", hint: "Its style, icons, size, and behavior" },
         { glyph: "\u{e90e}", hue: 3, title: "Top bar", hint: "Its style, icons, and what it shows" },
         { glyph: "\u{e721}", hue: 0, title: "Start and search", hint: "Shortcuts, the Start button, and results" },
-        { glyph: "\u{e787}", hue: 1, title: "Calendar", hint: "Place, prayer times, weather, and agenda" },
+        { glyph: "\u{e787}", hue: 1, title: "Calendar", hint: "Place, prayer times, holidays, weather, and agenda" },
         { glyph: "\u{e916}", hue: 2, title: "Screen time", hint: "How long you used which app" },
     ];
     private property <TileColors> page-colors: ThemeTokens.tiles[root.pages[root.page].hue];
