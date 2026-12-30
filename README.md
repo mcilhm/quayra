@@ -234,6 +234,13 @@ The design and the reasons behind it are in
 The website is in [website](website) and needs no build step. `bun tests/website.mjs` checks the demos in
 its documentation. After a change to `Cargo.lock`, run `.\scripts\licenses.ps1`.
 
+## Support
+
+Quayra is free and has no paid features. If you like using it, you can give something toward its
+development. Saweria takes payments in rupiah, with QRIS or an Indonesian e-wallet.
+
+[Donate on Saweria](https://saweria.co/mcilhm)
+
 ## License and credits
 
 Quayra is under the [MIT license](LICENSE). It contains the work of others:
