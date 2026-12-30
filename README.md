@@ -1,7 +1,7 @@
 # Quayra
 
 A Dock, a top bar, Start, and a launcher for Windows 10 and 11 in one app. Quayra replaces the Windows
-taskbar. It is written in Rust with Slint and works offline, unless you turn on the weather or
+taskbar. It is written in Rust with Slint and works offline, unless you turn on the weather, updates, or
 the agenda.
 
 [Website](https://quayra.github.io) · [Documentation](https://quayra.github.io/docs.html) ·
@@ -225,6 +225,16 @@ longitude = 107.62
 
 Saving from Quayra settings removes the comments in `config.toml`.
 
+## Updates
+
+The About page of Quayra settings shows your version and looks for a newer one with **Check for updates**.
+**Update now** downloads the setup from GitHub, compares it with the SHA-256 that GitHub publishes, and
+installs it. Quayra closes for a moment and opens again by itself. Your settings stay.
+
+Turn on **Look for a new version once a day** to get a notification when there is one. Quayra never installs
+anything without your click. Version 0.3.0 and older cannot update themselves: download the new version
+once by hand.
+
 ## Privacy
 
 - Clipboard history holds text, images, and file paths. It stays on this PC, encrypted for your
@@ -236,6 +246,8 @@ Saving from Quayra settings removes the comments in `config.toml`.
 - Prayer times, the Islamic date, and holidays come from this PC.
 - Weather is off by default. It contacts `api.open-meteo.com` with coordinates rounded to about
   11 km.
+- Quayra does not look for updates by itself unless you turn that on. The daily look and the button on the
+  About page contact `api.github.com`, and **Update now** downloads the setup from GitHub.
 - The agenda is off by default. It contacts only the iCal address you enter, which Quayra stores
   encrypted and outside `config.toml`.
 

@@ -575,6 +575,14 @@ pub struct CalendarConfig {
     pub agenda: bool,
 }
 
+/// Off unless the user wants it: Quayra promises to stay offline by itself.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdatesConfig {
+    /// Asks api.github.com once a day whether there is a newer version.
+    pub daily_check: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ScreenTimeConfig {
@@ -625,6 +633,7 @@ pub struct AppConfig {
     pub location: LocationConfig,
     pub calendar: CalendarConfig,
     pub screen_time: ScreenTimeConfig,
+    pub updates: UpdatesConfig,
     pub hot_corners: HotCornersConfig,
     pub quicklinks: Vec<QuicklinkConfig>,
     pub snippets: Vec<SnippetConfig>,
@@ -642,6 +651,7 @@ impl Default for AppConfig {
             location: LocationConfig::default(),
             calendar: CalendarConfig::default(),
             screen_time: ScreenTimeConfig::default(),
+            updates: UpdatesConfig::default(),
             hot_corners: HotCornersConfig::default(),
             quicklinks: default_quicklinks(),
             snippets: Vec::new(),

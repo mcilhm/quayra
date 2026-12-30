@@ -4,7 +4,7 @@ import { BarIconSample, BarPreview, BarSampleData, BarStyleSample, DockIconSampl
 import { ThemeTokens } from "../theme/tokens.slint";
 import { FocusRing, Glyph, Heading, Label } from "../components/controls.slint";
 import { SearchInput } from "../components/search_input.slint";
-import { AccentPicker, Card, CheckMark, ChoiceTile, Finder, FoundRow, NavItem, PageData, PositionPicker, PushButton, Row, RowDivider, Section, Segments, ShortcutField, SizeRow, ToggleRow } from "../components/settings_controls.slint";
+import { AccentPicker, Card, CheckMark, ChoiceTile, Finder, FoundRow, LinkRow, NavItem, PageData, PositionPicker, PushButton, Row, RowDivider, Section, Segments, ShortcutField, SizeRow, ToggleRow, UpdateAction, UpdateCard, UpdateData } from "../components/settings_controls.slint";
 
 export enum SettingsToggle {
     autostart, replace-taskbar, hide-on-fullscreen,
@@ -15,6 +15,7 @@ export enum SettingsToggle {
     clipboard, files,
     prayer-times, prayer-reminders, holidays, weather, agenda,
     screen-time,
+    daily-check,
 }
 
 export struct SettingsToggleData {
@@ -31,6 +32,8 @@ export struct SettingsToggleData {
 export enum SettingsChoice { theme, accent, dock-style, dock-icons, dock-indicator, bar-style, bar-icons, wallpaper-change }
 
 export enum SettingsSize { icon, magnified-icon, dock-margin, bar-height, results }
+
+export enum AboutLink { whats-new, documentation, problem, donate, licenses }
 
 export struct WallpaperData {
     title: string,
@@ -195,6 +198,7 @@ export component SettingsWindow inherits Window {
         { glyph: "\u{e721}", hue: 0, title: "Start and search", hint: "Shortcuts, the Start button, and results" },
         { glyph: "\u{e787}", hue: 1, title: "Calendar", hint: "Place, prayer times, holidays, weather, and agenda" },
         { glyph: "\u{e916}", hue: 2, title: "Screen time", hint: "How long you used which app" },
+        { glyph: "\u{e946}", hue: 7, title: "About", hint: "Version, updates, and help" },
     ];
     // A new page glides the last bit into place, from the side it lies on in the list.
     private property <float> page-position: root.page;
@@ -220,6 +224,11 @@ export component SettingsWindow inherits Window {
     in property <[SettingsToggleData]> launcher-toggles;
     in property <[SettingsToggleData]> calendar-toggles;
     in property <[SettingsToggleData]> screen-time-toggles;
+    in property <[SettingsToggleData]> update-toggles;
+    in property <UpdateData> update;
+    in property <image> large-icon;
+    callback update-pressed(UpdateAction);
+    callback about-link-opened(AboutLink);
     in property <[string]> cities;
     in property <int> city;
     in property <bool> has-feed;
@@ -293,6 +302,10 @@ export component SettingsWindow inherits Window {
         Palette.color-scheme = root.use-dark-theme ? ColorScheme.dark : ColorScheme.light;
     }
 
+    // Where an entry of the sidebar is. The day and the program itself stand a little apart.
+    pure function entry-place(index: int) -> length {
+        return index * 42px + (index >= 6 ? 14px : 0px) + (index >= 8 ? 14px : 0px);
+    }
     function open-page(index: int) {
         root.page = index;
         root.page-opened(index);
@@ -353,7 +366,18 @@ export component SettingsWindow inherits Window {
                 VerticalLayout {
                     alignment: center;
                     Label { text: "Quayra"; font-family: ThemeTokens.display-font; font-size: 16px; font-weight: 600; }
-                    Label { text: "Version " + root.version; font-size: 12px; color: ThemeTokens.text-secondary; }
+                    // A short way for the pointer; the keyboard takes the entry in the list.
+                    version-text := Label {
+                        text: "Version " + root.version;
+                        font-size: 12px;
+                        color: version-area.has-hover ? ThemeTokens.accent : ThemeTokens.text-secondary;
+                        version-area := TouchArea {
+                            width: version-text.preferred-width;
+                            x: 0px;
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.open-page(8); }
+                        }
+                    }
                 }
             }
             VerticalLayout {
@@ -378,18 +402,19 @@ export component SettingsWindow inherits Window {
                 }
             }
             if root.query == "" : Rectangle {
-                height: 8 * 42px + 14px;
+                height: 9 * 42px + 28px;
                 Rectangle {
-                    y: root.page * 42px + (root.page >= 6 ? 14px : 0px);
+                    y: root.entry-place(root.page);
                     height: 40px;
                     border-radius: ThemeTokens.radius-panel;
                     background: ThemeTokens.selected;
                     animate y { duration: ThemeTokens.turn; easing: ease-out-quint; }
                 }
                 for item[index] in root.pages : NavItem {
-                    y: index * 42px + (index >= 6 ? 14px : 0px);
+                    y: root.entry-place(index);
                     entry: item;
                     current: root.page == index;
+                    marked: index == 8 && root.update.available;
                     clicked => { root.open-page(index); }
                 }
             }
@@ -892,6 +917,54 @@ export component SettingsWindow inherits Window {
                             if root.page == 7 : HorizontalLayout {
                                 alignment: start;
                                 PushButton { text: "Clear screen time"; clicked => { root.screen-time-cleared(); } }
+                            }
+
+                            if root.page == 8 : UpdateCard {
+                                logo: root.large-icon;
+                                update: root.update;
+                                pressed(action) => { root.update-pressed(action); }
+                            }
+                            if root.page == 8 : Toggles { items: root.update-toggles; toggled(id, checked) => { root.toggled(id, checked); } }
+                            if root.page == 8 : Card {
+                                LinkRow {
+                                    glyph: "\u{e81c}";
+                                    hue: 5;
+                                    label: "What is new";
+                                    hint: root.update.available ? "The changes in the new version." : "The changes in this version.";
+                                    opened => { root.about-link-opened(AboutLink.whats-new); }
+                                }
+                                RowDivider { }
+                                LinkRow {
+                                    glyph: "\u{e82d}";
+                                    hue: 3;
+                                    label: "Documentation";
+                                    hint: "How everything in Quayra works.";
+                                    opened => { root.about-link-opened(AboutLink.documentation); }
+                                }
+                                RowDivider { }
+                                LinkRow {
+                                    glyph: "\u{ebe8}";
+                                    hue: 0;
+                                    label: "Report a problem";
+                                    hint: "On GitHub. Say which version you have, and what happened.";
+                                    opened => { root.about-link-opened(AboutLink.problem); }
+                                }
+                                RowDivider { }
+                                LinkRow {
+                                    glyph: "\u{eb51}";
+                                    hue: 6;
+                                    label: "Support Quayra";
+                                    hint: "Quayra is free. You can give something toward it on Saweria.";
+                                    opened => { root.about-link-opened(AboutLink.donate); }
+                                }
+                                RowDivider { }
+                                LinkRow {
+                                    glyph: "\u{e8a5}";
+                                    hue: 7;
+                                    label: "Licenses";
+                                    hint: "Quayra is under the MIT license. It is made with Slint and the work of others.";
+                                    opened => { root.about-link-opened(AboutLink.licenses); }
+                                }
                             }
                         }
                     }

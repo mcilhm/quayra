@@ -23,6 +23,7 @@ use crate::{
 
 use crate::ui_bridge::{icon_look, icon_model, physical_size, update_rows};
 
+use super::updates::ABOUT_PAGE;
 use super::AppController;
 
 /// Item, label, and symbol.
@@ -108,8 +109,9 @@ const CALENDAR_TOGGLES: [SettingsToggle; 5] = [
     SettingsToggle::Agenda,
 ];
 const SCREEN_TIME_TOGGLES: [SettingsToggle; 1] = [SettingsToggle::ScreenTime];
+const UPDATE_TOGGLES: [SettingsToggle; 1] = [SettingsToggle::DailyCheck];
 /// The page each group of switches is on.
-pub(super) const TOGGLES: [(i32, &[SettingsToggle]); 9] = [
+pub(super) const TOGGLES: [(i32, &[SettingsToggle]); 10] = [
     (0, &GENERAL_TOGGLES),
     (1, &MOTION_TOGGLES),
     (3, &DOCK_TOGGLES),
@@ -119,6 +121,7 @@ pub(super) const TOGGLES: [(i32, &[SettingsToggle]); 9] = [
     (5, &LAUNCHER_TOGGLES),
     (6, &CALENDAR_TOGGLES),
     (SCREEN_TIME_PAGE, &SCREEN_TIME_TOGGLES),
+    (ABOUT_PAGE, &UPDATE_TOGGLES),
 ];
 
 pub(super) const WALLPAPER_PAGE: i32 = 2;
@@ -496,6 +499,7 @@ impl AppController {
             window.get_screen_time_toggles(),
             &SCREEN_TIME_TOGGLES,
         ));
+        window.set_update_toggles(toggles(window.get_update_toggles(), &UPDATE_TOGGLES));
         let city = &domain.config.location.city;
         let city = CITIES
             .iter()
@@ -708,6 +712,9 @@ impl AppController {
                 if old.files != new.files || old.launcher.max_results != new.launcher.max_results {
                     self.rescan_index();
                 }
+                if old.updates != new.updates {
+                    self.sync_updates();
+                }
                 if old.calendar != new.calendar || old.location != new.location {
                     self.restart_day_info();
                 }
@@ -835,6 +842,10 @@ pub(super) fn toggle_text(toggle: SettingsToggle) -> (&'static str, &'static str
             "Agenda",
             "Uses the internet. Reads the calendar address below.",
         ),
+        SettingsToggle::DailyCheck => (
+            "Look for a new version once a day",
+            "Contacts api.github.com. If this is off, Quayra only looks when you ask.",
+        ),
         SettingsToggle::ScreenTime => (
             "Record screen time",
             "App names and durations only, kept on this PC for 30 days.",
@@ -875,6 +886,7 @@ fn toggle_symbol(toggle: SettingsToggle) -> (&'static str, i32) {
         SettingsToggle::Weather => ("\u{e753}", 3),
         SettingsToggle::Agenda => ("\u{e787}", 1),
         SettingsToggle::ScreenTime => ("\u{e916}", 2),
+        SettingsToggle::DailyCheck => ("\u{e895}", 4),
     }
 }
 
@@ -903,6 +915,7 @@ fn config_toggle(config: &mut AppConfig, toggle: SettingsToggle) -> Option<&mut 
         SettingsToggle::Weather => &mut config.calendar.weather,
         SettingsToggle::Agenda => &mut config.calendar.agenda,
         SettingsToggle::ScreenTime => &mut config.screen_time.enabled,
+        SettingsToggle::DailyCheck => &mut config.updates.daily_check,
         SettingsToggle::ShowStart => &mut config.dock.show_start,
         SettingsToggle::StartButton => &mut config.launcher.start_button,
         SettingsToggle::WindowsKey => &mut config.launcher.windows_key,

@@ -48,6 +48,7 @@ use crate::{
     SystemAction,
 };
 
+use super::updates::is_announcement;
 use super::{on_ui_thread, AppController};
 
 const SCREEN_MARGIN: f64 = 8.0;
@@ -1214,15 +1215,19 @@ impl AppController {
 
     /// Windows only lets the application itself follow a notification, so open the application.
     fn open_notification(self: &Rc<Self>, id: u32) {
-        let app_id = {
+        let found = {
             let list = self.flyouts.notifications.borrow();
             let mut list = list.iter().flatten();
-            list.find(|notification| notification.id == id)
-                .map(|notification| notification.app_id.clone())
+            list.find(|notification| notification.id == id).cloned()
         };
-        let Some(app_id) = app_id else { return };
+        let Some(AppNotification { app_id, title, .. }) = found else {
+            return;
+        };
         self.dismiss_notifications(|notification| notification.id == id);
-        if toast::is_own(&app_id) {
+        if toast::is_own(&app_id) && is_announcement(&title) {
+            self.close_flyout();
+            self.show_about();
+        } else if toast::is_own(&app_id) {
             // It reminded of a prayer, and the times are in the calendar.
             self.open_page_of(BarItemKind::Clock);
         } else if app_id.is_empty() {

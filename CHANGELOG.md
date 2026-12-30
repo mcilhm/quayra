@@ -2,6 +2,20 @@
 
 What changed for you in each version of Quayra, the newest first.
 
+## 0.4.0 (2026-12-30)
+
+### New
+
+- **Update with one click.** The new About page in Quayra settings looks for a newer version, downloads it,
+  checks it against the SHA-256 on GitHub, and installs it. Your settings stay.
+- **A daily look for updates.** Off by default, because Quayra works offline. Turn it on to get a
+  notification when there is a new version.
+- **About page.** Also what is new, the documentation, reporting a problem, donations, and the licenses.
+
+### Good to know
+
+- Version 0.3.0 and older cannot update themselves. Download this version by hand once.
+
 ## 0.3.0 (2026-12-30)
 
 ### New

@@ -12,7 +12,7 @@ use super::AppController;
 
 const MAX_HITS: usize = 9;
 /// In the order of `pages` in `settings_window.slint`.
-const PAGES: [&str; 8] = [
+const PAGES: [&str; 9] = [
     "General",
     "Appearance",
     "Wallpaper",
@@ -21,6 +21,7 @@ const PAGES: [&str; 8] = [
     "Start and search",
     "Calendar",
     "Screen time",
+    "About",
 ];
 const TOP_BAR_PAGE: i32 = 4;
 
@@ -43,7 +44,7 @@ const fn entry(page: i32, target: &'static str, title: &'static str, words: &'st
 }
 
 /// Everything besides the switches and the items of the top bar.
-const OTHERS: [Entry; 23] = [
+const OTHERS: [Entry; 29] = [
     entry(
         0,
         "Hot corners",
@@ -157,6 +158,22 @@ const OTHERS: [Entry; 23] = [
         "Clear screen time",
         "delete history usage",
     ),
+    entry(
+        8,
+        "Version",
+        "Version and updates",
+        "about upgrade download new install",
+    ),
+    entry(8, "What is new", "What is new", "changelog changes version"),
+    entry(8, "Documentation", "Documentation", "help manual guide"),
+    entry(
+        8,
+        "Report a problem",
+        "Report a problem",
+        "bug issue help feedback",
+    ),
+    entry(8, "Support Quayra", "Support Quayra", "donate saweria"),
+    entry(8, "Licenses", "Licenses", "credits mit open source slint"),
 ];
 
 fn entries() -> impl Iterator<Item = Entry> {

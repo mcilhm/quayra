@@ -8,7 +8,8 @@ use quayra::ui_bridge::update_rows;
 use quayra::{
     AppVolumeData, FlyoutPage, FlyoutWindow, LauncherWindow, ListedData, NotificationData,
     PlaceData, QuickData, SettingsHitData, SettingsItemData, SettingsToggle, SettingsToggleData,
-    SettingsWindow, ShortcutData, StartAppData, ThemeTokens, TrayItemData, WallpaperData,
+    SettingsWindow, ShortcutData, StartAppData, ThemeTokens, TrayItemData, UpdateAction,
+    UpdateData, WallpaperData,
 };
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Key, Platform, PlatformError, WindowAdapter, WindowEvent};
@@ -94,8 +95,8 @@ fn settings(log: &Rc<RefCell<Vec<String>>>) {
     assert_eq!(*log.borrow(), ["search d", "page 3"]);
     assert_eq!((settings.get_page(), settings.get_query()), (3, "".into()));
 
-    let pages: Vec<String> = (0..8).map(|page| format!("page {page}")).collect();
-    assert_eq!(walk(window, log, Key::Return, 8), pages);
+    let pages: Vec<String> = (0..9).map(|page| format!("page {page}")).collect();
+    assert_eq!(walk(window, log, Key::Return, 9), pages);
 
     let toggle = |id, checked| SettingsToggleData {
         id,
@@ -143,7 +144,7 @@ fn settings(log: &Rc<RefCell<Vec<String>>>) {
     settings.set_magnified_size(60);
     settings.set_edge_margin(10);
     // The control that had the focus is gone, so Tab starts again with the navigation.
-    for _ in 0..9 {
+    for _ in 0..10 {
         press(window, Key::Tab);
     }
     let styles: Vec<String> = (0..6).map(|style| format!("DockStyle {style}")).collect();
@@ -158,7 +159,7 @@ fn settings(log: &Rc<RefCell<Vec<String>>>) {
         position: 1,
         ..Default::default()
     }]));
-    for _ in 0..9 {
+    for _ in 0..10 {
         press(window, Key::Tab);
     }
     let styles: Vec<String> = (0..5).map(|style| format!("BarStyle {style}")).collect();
@@ -173,9 +174,32 @@ fn settings(log: &Rc<RefCell<Vec<String>>>) {
     press(window, Key::LeftArrow);
     assert_eq!(*log.borrow(), ["item 0 to 2", "item 0 to 0"]);
 
+    settings.set_page(8);
+    settings.set_update(UpdateData {
+        action: UpdateAction::Install,
+        percent: -1,
+        ..Default::default()
+    });
+    settings.set_update_toggles(list(vec![toggle(SettingsToggle::DailyCheck, false)]));
+    settings.on_update_pressed(record!(log, "update {:?}", action));
+    settings.on_about_link_opened(record!(log, "{:?}", link));
+    for _ in 0..10 {
+        press(window, Key::Tab);
+    }
+    let expected = [
+        "update Install",
+        "DailyCheck true",
+        "WhatsNew",
+        "Documentation",
+        "Problem",
+        "Donate",
+        "Licenses",
+    ];
+    assert_eq!(walk(window, log, Key::Return, 7), expected);
+
     // Enter starts recording, the next key ends it, and Esc keeps the old shortcut.
     settings.set_page(5);
-    for _ in 0..10 {
+    for _ in 0..11 {
         press(window, Key::Tab);
     }
     log.borrow_mut().clear();

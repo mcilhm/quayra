@@ -21,6 +21,7 @@ pub mod privacy;
 pub mod process;
 pub mod protect;
 pub mod quick_controls;
+pub mod setup;
 pub mod shell_events;
 pub mod shortcuts;
 pub mod single_instance;

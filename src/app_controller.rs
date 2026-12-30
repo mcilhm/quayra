@@ -58,6 +58,7 @@ mod screen_time;
 mod settings;
 mod settings_search;
 mod start;
+mod updates;
 mod wallpapers;
 
 use day_info::DayInfo;
@@ -66,6 +67,7 @@ use flyouts::FlyoutState;
 use previews::PreviewState;
 use screen_time::ScreenTimeState;
 use start::StartState;
+use updates::UpdateState;
 
 /// How often to look whether the Windows Start is gone. It needs about 35 ms to give the focus
 /// back.
@@ -146,6 +148,7 @@ pub struct AppController {
     /// Whether the activity in the bar is music rather than something coming up.
     activity_is_media: Cell<bool>,
     screen_time: ScreenTimeState,
+    updates: UpdateState,
     corner_watches: RefCell<Vec<CornerWatch>>,
     bar_accepts_files: Cell<bool>,
     /// Icons of applications in the size of the top bar.
@@ -279,6 +282,7 @@ impl AppController {
             day: DayInfo::default(),
             activity_is_media: Cell::new(false),
             screen_time: ScreenTimeState::default(),
+            updates: UpdateState::default(),
             corner_watches: RefCell::default(),
             bar_accepts_files: Cell::new(false),
             bar_icons: RefCell::default(),
@@ -338,6 +342,7 @@ impl AppController {
         controller.start_bar_services();
         controller.sync_corners();
         controller.sync_reminders();
+        controller.load_updates();
         let hotkey_err = controller.rebind_hotkeys();
 
         if let Some(err_msg) = hotkey_err {
@@ -924,6 +929,7 @@ impl AppController {
         self.top_bar_window.set_brand_icon(bar_mark.clone());
         self.launcher_window.set_brand_icon(image(18.0));
         self.settings_window.set_brand_icon(image(34.0));
+        self.settings_window.set_large_icon(image(52.0));
         self.settings_window.set_bar_logo(bar_mark);
     }
 
@@ -1033,6 +1039,7 @@ impl AppController {
         self.sync_windows_key();
         self.sync_corners();
         self.sync_screen_time();
+        self.sync_updates();
         self.restart_day_info();
         self.sync_windows_taskbar();
         self.update_dock_visibility();

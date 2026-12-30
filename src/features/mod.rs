@@ -14,5 +14,6 @@ pub mod quicklinks;
 pub mod screen_time;
 pub mod search;
 pub mod system_commands;
+pub mod updates;
 pub mod usage;
 pub mod weather;

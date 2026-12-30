@@ -1,10 +1,10 @@
 //! The only code in Quayra that opens a connection. Nothing here runs unless the user turned
-//! on the weather or a calendar feed.
+//! on the weather, a calendar feed, or the daily look for updates, or asks for an update.
 
 use std::ffi::c_void;
 use std::mem::size_of;
 
-use windows::core::{w, Error, Result, HSTRING};
+use windows::core::{h, w, Error, Result, HSTRING};
 use windows::Data::Json::JsonObject;
 use windows::Win32::Networking::WinHttp::{
     WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders,
@@ -13,6 +13,9 @@ use windows::Win32::Networking::WinHttp::{
     WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
 };
 
+use windows::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
+
+use crate::features::updates::{Asset, Release, LATEST};
 use crate::features::weather::{request_url, Sky, Weather};
 
 /// Calendar feeds are text; a larger answer is not a calendar.
@@ -40,6 +43,16 @@ impl Drop for Handle {
 }
 
 fn get(url: &str) -> std::result::Result<String, String> {
+    let body = get_bytes(url, MAX_LENGTH, &mut |_| {})?;
+    String::from_utf8(body).map_err(|_| "The server did not send text.".to_string())
+}
+
+/// `progress` hears how many bytes have arrived.
+fn get_bytes(
+    url: &str,
+    max_length: usize,
+    progress: &mut dyn FnMut(usize),
+) -> std::result::Result<Vec<u8>, String> {
     // Feed addresses work like passwords, so they never travel unencrypted.
     let address = url
         .strip_prefix("https://")
@@ -52,20 +65,25 @@ fn get(url: &str) -> std::result::Result<String, String> {
         return Err("That address is not valid.".to_string());
     }
     // The messages must not repeat the address.
-    let (status, body) = request(host, path)
+    let (status, body) = request(host, path, max_length, progress)
         .map_err(|error| format!("Could not connect ({:#010x}).", error.code().0))?;
     if status != 200 {
         return Err(format!("The server answered with code {status}."));
     }
-    if body.len() > MAX_LENGTH {
+    if body.len() > max_length {
         return Err("The server sent too much data.".to_string());
     }
-    String::from_utf8(body).map_err(|_| "The server did not send text.".to_string())
+    Ok(body)
 }
 
 /// Status and body. Windows checks the certificate and follows redirects to other `https`
 /// addresses only.
-fn request(host: &str, path: &str) -> Result<(u32, Vec<u8>)> {
+fn request(
+    host: &str,
+    path: &str,
+    max_length: usize,
+    progress: &mut dyn FnMut(usize),
+) -> Result<(u32, Vec<u8>)> {
     unsafe {
         let session = Handle::new(WinHttpOpen(
             w!("Quayra"),
@@ -113,10 +131,11 @@ fn request(host: &str, path: &str) -> Result<(u32, Vec<u8>)> {
                 buffer.len() as u32,
                 &mut read,
             )?;
-            if read == 0 || body.len() > MAX_LENGTH {
+            if read == 0 || body.len() > max_length {
                 return Ok((status, body));
             }
             body.extend_from_slice(&buffer[..read as usize]);
+            progress(body.len());
         }
     }
 }
@@ -153,9 +172,88 @@ pub fn calendar_feed(url: &str) -> std::result::Result<String, String> {
     }
 }
 
+/// Blocks; call from a worker thread.
+pub fn latest_release() -> std::result::Result<Release, String> {
+    let text = get(LATEST)?;
+    read_release(&text).ok_or_else(|| "GitHub sent an unexpected answer.".to_string())
+}
+
+fn read_release(text: &str) -> Option<Release> {
+    let answer = JsonObject::Parse(&HSTRING::from(text)).ok()?;
+    let assets: Vec<Asset> = answer
+        .GetNamedArray(h!("assets"))
+        .ok()?
+        .into_iter()
+        .filter_map(|asset| {
+            let asset = asset.GetObject().ok()?;
+            let text = |name: &HSTRING| Some(asset.GetNamedString(name).ok()?.to_string());
+            Some(Asset {
+                name: text(h!("name"))?,
+                url: text(h!("browser_download_url"))?,
+                size: asset.GetNamedNumber(h!("size")).ok()? as u64,
+                digest: text(h!("digest"))?,
+            })
+        })
+        .collect();
+    let tag = answer.GetNamedString(h!("tag_name")).ok()?.to_string();
+    Release::from_answer(&tag, &assets)
+}
+
+/// The setup program, exactly as GitHub describes it. Blocks; call from a worker thread.
+/// `progress` hears the percentage.
+pub fn download(
+    release: &Release,
+    mut progress: impl FnMut(u32),
+) -> std::result::Result<Vec<u8>, String> {
+    let size = release.size as usize;
+    let mut last = 0;
+    let program = get_bytes(&release.url, size, &mut |arrived| {
+        let percent = (arrived as u64 * 100 / release.size) as u32;
+        if percent != last {
+            last = percent;
+            progress(percent);
+        }
+    })?;
+    if program.len() != size || sha256(&program).as_ref() != Some(&release.hash) {
+        return Err("The download is not the file GitHub announced, so it was thrown away.".into());
+    }
+    Ok(program)
+}
+
+fn sha256(data: &[u8]) -> Option<String> {
+    let mut hash = [0u8; 32];
+    unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, data, &mut hash) }
+        .ok()
+        .ok()?;
+    Some(hash.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn releases_are_read_from_the_answer_of_github() {
+        let answer = |digest: &str| {
+            format!(
+                r#"{{"tag_name": "v0.5.0", "draft": false, "assets": [
+                    {{"name": "LICENSE", "size": 12, "digest": null, "browser_download_url": "x"}},
+                    {{"name": "Quayra-Setup-0.5.0.exe", "size": 42, "digest": "sha256:{digest}",
+                      "browser_download_url": "https://github.com/mcilhm/quayra/releases/download/v0.5.0/Quayra-Setup-0.5.0.exe"}}
+                ]}}"#
+            )
+        };
+        let hash = sha256(b"abc").unwrap();
+        assert_eq!(
+            hash,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        let release = read_release(&answer(&hash)).unwrap();
+        assert_eq!((release.size, release.hash), (42, hash));
+        assert_eq!(read_release(&answer("")), None);
+        assert_eq!(read_release(r#"{"message": "Not Found"}"#), None);
+        assert_eq!(read_release("<html>"), None);
+    }
 
     #[test]
     fn unsafe_or_odd_addresses_are_refused_before_any_connection() {
