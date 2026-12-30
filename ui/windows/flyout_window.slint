@@ -75,19 +75,11 @@ export enum QuickAction {
     previous, play-pause, next, settings, power,
 }
 
-component SystemPage inherits VerticalLayout {
+// Everything that interrupts work, so each needs a second click. Also in Start.
+export component PowerRows inherits VerticalLayout {
     in property <SystemAction> pending;
     callback chosen(SystemAction);
-    padding: 6px;
-    alignment: start;
 
-    MenuRow { glyph: "\u{e946}"; text: "About this PC"; clicked => { root.chosen(SystemAction.about); } }
-    MenuRow { glyph: "\u{e770}"; text: "Windows settings"; clicked => { root.chosen(SystemAction.windows-settings); } }
-    MenuRow { glyph: "\u{e713}"; text: "Quayra settings"; clicked => { root.chosen(SystemAction.quayra-settings); } }
-    MenuRow { glyph: "\u{e9d9}"; text: "Task Manager"; clicked => { root.chosen(SystemAction.task-manager); } }
-    MenuRow { glyph: "\u{e90e}"; text: "Show the Windows taskbar"; clicked => { root.chosen(SystemAction.show-taskbar); } }
-    VerticalLayout { padding: 5px; Divider { } }
-    MenuRow { glyph: "\u{e72e}"; text: "Lock"; clicked => { root.chosen(SystemAction.lock); } }
     MenuRow {
         glyph: "\u{e708}";
         emphasized: root.pending == SystemAction.sleep;
@@ -112,6 +104,22 @@ component SystemPage inherits VerticalLayout {
         text: self.emphasized ? "Confirm sign-out" : "Sign out";
         clicked => { root.chosen(SystemAction.sign-out); }
     }
+}
+
+component SystemPage inherits VerticalLayout {
+    in property <SystemAction> pending;
+    callback chosen(SystemAction);
+    padding: 6px;
+    alignment: start;
+
+    MenuRow { glyph: "\u{e946}"; text: "About this PC"; clicked => { root.chosen(SystemAction.about); } }
+    MenuRow { glyph: "\u{e770}"; text: "Windows settings"; clicked => { root.chosen(SystemAction.windows-settings); } }
+    MenuRow { glyph: "\u{e713}"; text: "Quayra settings"; clicked => { root.chosen(SystemAction.quayra-settings); } }
+    MenuRow { glyph: "\u{e9d9}"; text: "Task Manager"; clicked => { root.chosen(SystemAction.task-manager); } }
+    MenuRow { glyph: "\u{e90e}"; text: "Show the Windows taskbar"; clicked => { root.chosen(SystemAction.show-taskbar); } }
+    VerticalLayout { padding: 5px; Divider { } }
+    MenuRow { glyph: "\u{e72e}"; text: "Lock"; clicked => { root.chosen(SystemAction.lock); } }
+    PowerRows { pending: root.pending; chosen(action) => { root.chosen(action); } }
     VerticalLayout { padding: 5px; Divider { } }
     MenuRow { glyph: "\u{e711}"; text: "Quit Quayra"; clicked => { root.chosen(SystemAction.quit); } }
 }

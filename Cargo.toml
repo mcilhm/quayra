@@ -103,3 +103,8 @@ opt-level = 3
 
 [profile.dev]
 debug = "line-tables-only"
+# Keeps `target` about a third smaller; rebuilds take about twice as long.
+incremental = false
+
+[profile.dev.package."*"]
+debug = false

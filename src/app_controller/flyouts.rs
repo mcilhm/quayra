@@ -130,6 +130,18 @@ fn unix_now() -> i64 {
         .map_or(0, |elapsed| elapsed.as_secs() as i64)
 }
 
+/// What the PC does, or `None` for an entry that opens something.
+pub(super) fn power_of(action: SystemAction) -> Option<PowerAction> {
+    match action {
+        SystemAction::Lock => Some(PowerAction::Lock),
+        SystemAction::Sleep => Some(PowerAction::Sleep),
+        SystemAction::Restart => Some(PowerAction::Restart),
+        SystemAction::ShutDown => Some(PowerAction::ShutDown),
+        SystemAction::SignOut => Some(PowerAction::SignOut),
+        _ => None,
+    }
+}
+
 impl AppController {
     pub(super) fn wire_flyout_callbacks(self: &Rc<Self>) {
         self.wire_shortcuts();
@@ -968,15 +980,7 @@ impl AppController {
     // --- System menu
 
     fn run_system_action(self: &Rc<Self>, action: SystemAction) {
-        let power = match action {
-            SystemAction::Lock => Some(PowerAction::Lock),
-            SystemAction::Sleep => Some(PowerAction::Sleep),
-            SystemAction::Restart => Some(PowerAction::Restart),
-            SystemAction::ShutDown => Some(PowerAction::ShutDown),
-            SystemAction::SignOut => Some(PowerAction::SignOut),
-            _ => None,
-        };
-        if let Some(power) = power {
+        if let Some(power) = power_of(action) {
             // Everything that interrupts work needs a second click.
             if power != PowerAction::Lock && self.flyout_window.get_pending_action() != action {
                 self.flyout_window.set_pending_action(action);

@@ -378,13 +378,29 @@ fn start(log: &Rc<RefCell<Vec<String>>>) {
     start.set_places(list(vec![PlaceData::default(); 2]));
     start.on_place_opened(record!(log, "place {}", index));
     start.on_settings_requested(record!(log, "settings"));
-    start.on_lock_requested(record!(log, "lock"));
-    start.on_power_requested(record!(log, "power"));
-    let expected = ["place 0", "place 1", "settings", "lock", "power"];
-    assert_eq!(walk(window, log, Key::Return, 5), expected);
+    start.on_power_chosen(record!(log, "{:?}", action));
+    let expected = ["place 0", "place 1", "settings", "Lock"];
+    assert_eq!(walk(window, log, Key::Return, 4), expected);
+    // The power menu opens in Start itself, and each entry needs a second press.
+    assert!(walk(window, log, Key::Return, 1).is_empty());
+    let expected = ["Sleep", "Restart", "ShutDown", "SignOut"];
+    for action in expected {
+        assert!(walk(window, log, Key::Return, 1).is_empty());
+        press(window, Key::Return);
+        assert_eq!(*log.borrow(), [action]);
+    }
+    // Esc closes the menu first, and only then Start.
     log.borrow_mut().clear();
     press(window, Key::Escape);
+    assert!(log.borrow().is_empty());
+    press(window, Key::Escape);
     assert_eq!(*log.borrow(), ["escape"]);
+    // Opened again, nothing is confirmed anymore.
+    log.borrow_mut().clear();
+    press(window, Key::Return);
+    press(window, Key::Tab);
+    press(window, Key::Return);
+    assert!(log.borrow().is_empty());
     log.borrow_mut().clear();
     start.invoke_focus_search();
 

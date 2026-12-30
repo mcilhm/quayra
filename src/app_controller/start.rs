@@ -8,7 +8,7 @@ use slint::{ComponentHandle, Image, Model, ModelRc, Rgb8Pixel, SharedPixelBuffer
 
 use crate::features::config::schema::PinConfig;
 use crate::icon_look::IconLook;
-use crate::os::traits::{IndexedApp, PlatformServices, PowerAction, RgbaIcon};
+use crate::os::traits::{IndexedApp, PlatformServices, RgbaIcon};
 use crate::os::windows::icons::extract_icon;
 use crate::os::windows::monitor::MonitorMetrics;
 use crate::os::windows::process::rest_in_background;
@@ -16,8 +16,9 @@ use crate::os::windows::shortcuts::resolve_shortcut;
 use crate::os::windows::wallpaper::{self, Blurred, Glass};
 use crate::os::windows::window_tasks::{clock_until_next_minute, today};
 use crate::ui_bridge::{extract_initial_glyph, icon_look, physical_size, rgba_icon_to_slint_image};
-use crate::{BarItemKind, PlaceData, StartAppData, StartNoteData, ThemeTokens};
+use crate::{PlaceData, StartAppData, StartNoteData, ThemeTokens};
 
+use super::flyouts::power_of;
 use super::{on_ui_thread, AppController};
 
 /// Matches `app_grid.slint`.
@@ -78,11 +79,11 @@ impl AppController {
             }
         });
         let weak = Rc::downgrade(self);
-        window.on_lock_requested(move || {
-            if let Some(ctrl) = weak.upgrade() {
+        window.on_power_chosen(move |action| {
+            if let (Some(ctrl), Some(power)) = (weak.upgrade(), power_of(action)) {
                 ctrl.hide_launcher();
-                let platform = &ctrl.domain.borrow().platform;
-                let _ = platform.execute_power(PowerAction::Lock);
+                let result = ctrl.domain.borrow().platform.execute_power(power);
+                ctrl.report_launch(result);
             }
         });
         let weak = Rc::downgrade(self);
@@ -117,12 +118,6 @@ impl AppController {
             if let Some(ctrl) = weak.upgrade() {
                 ctrl.hide_launcher();
                 ctrl.show_settings();
-            }
-        });
-        let weak = Rc::downgrade(self);
-        window.on_power_requested(move || {
-            if let Some(ctrl) = weak.upgrade() {
-                ctrl.open_page_of(BarItemKind::System);
             }
         });
     }

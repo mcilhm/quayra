@@ -3,6 +3,7 @@ import { Divider, IconButton, IconTile, Label, PressArea } from "../components/c
 import { SearchInput } from "../components/search_input.slint";
 import { ResultItem } from "../components/result_item.slint";
 import { AppGrid, StartAppData } from "../components/app_grid.slint";
+import { PowerRows, SystemAction } from "flyout_window.slint";
 
 export struct LauncherRowData {
     title: string,
@@ -89,8 +90,7 @@ export component LauncherWindow inherits Window {
     callback app-activated(int);
     callback app-pin-toggled(int);
     callback settings-requested();
-    callback power-requested();
-    callback lock-requested();
+    callback power-chosen(SystemAction);
     callback place-opened(int);
     // A click next to everything.
     callback dismissed();
@@ -102,6 +102,8 @@ export component LauncherWindow inherits Window {
     animate reveal { duration: root.shown ? ThemeTokens.enter : ThemeTokens.leave; easing: ease-out; }
     changed reveal => { root.reveal-changed(root.reveal); }
 
+    // Clicked once in the power menu, and waiting for the second click.
+    private property <SystemAction> pending-power;
     private property <bool> shows-grid: root.is-start && root.browses;
     private property <length> edge: clamp(root.screen-height * 0.07, 24px, 96px);
     private property <length> frame-width: min(root.screen-width - 2 * root.edge, 1500px);
@@ -119,6 +121,8 @@ export component LauncherWindow inherits Window {
     callback row-activated(int);
 
     public function focus-search() {
+        // Left open when Start lost the focus.
+        power-menu.close();
         search.focus-input();
     }
     public function reset-grid() {
@@ -214,8 +218,41 @@ export component LauncherWindow inherits Window {
                     spacing: 4px;
                     IconButton { width: 44px; height: 44px; glyph: "\u{e713}"; glyph-size: 17px; label: "Quayra settings"; clicked => { root.settings-requested(); } }
                     Rectangle { horizontal-stretch: 1; }
-                    IconButton { width: 44px; height: 44px; glyph: "\u{e72e}"; glyph-size: 17px; label: "Lock"; clicked => { root.lock-requested(); } }
-                    IconButton { width: 44px; height: 44px; glyph: "\u{e7e8}"; glyph-size: 17px; label: "Power options"; clicked => { root.power-requested(); } }
+                    IconButton { width: 44px; height: 44px; glyph: "\u{e72e}"; glyph-size: 17px; label: "Lock"; clicked => { root.power-chosen(SystemAction.lock); } }
+                    IconButton {
+                        width: 44px;
+                        height: 44px;
+                        glyph: "\u{e7e8}";
+                        glyph-size: 17px;
+                        label: "Power options";
+                        clicked => {
+                            root.pending-power = SystemAction.none;
+                            power-menu.show();
+                        }
+                        power-menu := PopupWindow {
+                            x: parent.width - self.width;
+                            y: -self.height - 8px;
+                            width: 200px;
+                            height: power-rows.preferred-height + 12px;
+                            close-policy: PopupClosePolicy.close-on-click-outside;
+                            Rectangle {
+                                border-radius: ThemeTokens.radius-panel;
+                                background: ThemeTokens.surface-raised;
+                                border-width: 1px;
+                                border-color: ThemeTokens.border;
+                                power-rows := PowerRows {
+                                    x: 6px;
+                                    y: 6px;
+                                    width: parent.width - 12px;
+                                    pending: root.pending-power;
+                                    chosen(action) => {
+                                        if root.pending-power == action { root.power-chosen(action); }
+                                        else { root.pending-power = action; }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
