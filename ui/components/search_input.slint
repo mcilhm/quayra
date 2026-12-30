@@ -6,7 +6,10 @@ export component SearchInput inherits Rectangle {
     in property <string> placeholder;
     in property <string> glyph;
     in property <length> text-size: 18px;
+    // From the edge to the glyph.
+    in property <length> inset: 20px;
     in property <color> glyph-color: ThemeTokens.text-secondary;
+    out property <bool> focused: input.has-focus;
     // The arrows and the page keys move through a grid instead of the empty text.
     in property <bool> moves-in-grid;
 
@@ -26,7 +29,7 @@ export component SearchInput inherits Rectangle {
     }
 
     Glyph {
-        x: 20px;
+        x: root.inset;
         width: 20px;
         text: root.glyph;
         font-size: root.text-size;
@@ -34,8 +37,8 @@ export component SearchInput inherits Rectangle {
     }
 
     Rectangle {
-        x: 54px;
-        width: parent.width - 74px;
+        x: root.inset + 34px;
+        width: parent.width - self.x - root.inset;
         clip: true;
 
         if root.query-text == "" : Text {

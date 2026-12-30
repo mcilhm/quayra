@@ -7,8 +7,8 @@ use std::rc::Rc;
 use quayra::ui_bridge::update_rows;
 use quayra::{
     AppVolumeData, FlyoutPage, FlyoutWindow, LauncherWindow, ListedData, NotificationData,
-    PlaceData, QuickData, SettingsItemData, SettingsToggle, SettingsToggleData, SettingsWindow,
-    ShortcutData, StartAppData, ThemeTokens, TrayItemData, WallpaperData,
+    PlaceData, QuickData, SettingsHitData, SettingsItemData, SettingsToggle, SettingsToggleData,
+    SettingsWindow, ShortcutData, StartAppData, ThemeTokens, TrayItemData, WallpaperData,
 };
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Key, Platform, PlatformError, WindowAdapter, WindowEvent};
@@ -81,6 +81,19 @@ fn settings(log: &Rc<RefCell<Vec<String>>>) {
     ));
     settings.on_edit_config(record!(log, "config"));
 
+    // The search comes first. Enter opens what it found.
+    settings.on_query_edited(record!(log, "search {}", text));
+    press(window, Key::Tab);
+    log.borrow_mut().clear();
+    press(window, "d");
+    settings.set_hits(list(vec![SettingsHitData {
+        page: 3,
+        ..Default::default()
+    }]));
+    press(window, Key::Return);
+    assert_eq!(*log.borrow(), ["search d", "page 3"]);
+    assert_eq!((settings.get_page(), settings.get_query()), (3, "".into()));
+
     let pages: Vec<String> = (0..8).map(|page| format!("page {page}")).collect();
     assert_eq!(walk(window, log, Key::Return, 8), pages);
 
@@ -130,7 +143,7 @@ fn settings(log: &Rc<RefCell<Vec<String>>>) {
     settings.set_magnified_size(60);
     settings.set_edge_margin(10);
     // The control that had the focus is gone, so Tab starts again with the navigation.
-    for _ in 0..8 {
+    for _ in 0..9 {
         press(window, Key::Tab);
     }
     let styles: Vec<String> = (0..6).map(|style| format!("DockStyle {style}")).collect();
@@ -145,7 +158,7 @@ fn settings(log: &Rc<RefCell<Vec<String>>>) {
         position: 1,
         ..Default::default()
     }]));
-    for _ in 0..8 {
+    for _ in 0..9 {
         press(window, Key::Tab);
     }
     let styles: Vec<String> = (0..5).map(|style| format!("BarStyle {style}")).collect();
@@ -162,7 +175,7 @@ fn settings(log: &Rc<RefCell<Vec<String>>>) {
 
     // Enter starts recording, the next key ends it, and Esc keeps the old shortcut.
     settings.set_page(5);
-    for _ in 0..9 {
+    for _ in 0..10 {
         press(window, Key::Tab);
     }
     log.borrow_mut().clear();

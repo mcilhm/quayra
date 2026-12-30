@@ -39,7 +39,8 @@ settings. The switch also shows when Task Manager has turned the startup entry o
 
 ## Appearance
 
-Quayra settings has pages for the look of everything:
+Quayra settings has pages for the look of everything. The search in its sidebar finds a setting by its name
+or by a word for it, such as `dark` or `hotkey`:
 
 | Page | Choices |
 | --- | --- |

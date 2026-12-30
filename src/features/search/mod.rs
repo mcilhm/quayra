@@ -148,11 +148,14 @@ impl SearchEngine {
         }
 
         let windows = std::mem::take(&mut self.windows);
+        let is_specific = trimmed.chars().count() >= MIN_WINDOW_QUERY;
         let mut found: Vec<(u32, MatchCandidate)> = windows
             .iter()
             .filter_map(|window| {
                 let text = format!("{} {}", window.title, window.app);
-                let score = begins_words(trimmed, &text).then(|| self.score(&pattern, &text))?;
+                // Titles are long enough to contain almost any scattered letters.
+                let matches = is_specific && begins_words(trimmed, &text);
+                let score = matches.then(|| self.score(&pattern, &text))?;
                 Some((score?, window_row(window)))
             })
             .collect();
@@ -298,15 +301,14 @@ fn keyword_score(query: &str, keywords: &str) -> Option<u32> {
     matches.then(|| query.chars().count() as u32 * 16)
 }
 
-/// Whether every word of the query begins a word of the text. The title of a window is long
-/// enough to contain almost any scattered letters.
-fn begins_words(query: &str, text: &str) -> bool {
+/// Whether every word of the query begins a word of the text.
+pub fn begins_words(query: &str, text: &str) -> bool {
     let (query, text) = (query.to_lowercase(), text.to_lowercase());
     let begins_a_word = |word: &str| {
         text.match_indices(word)
             .any(|(start, _)| !text[..start].ends_with(char::is_alphanumeric))
     };
-    query.chars().count() >= MIN_WINDOW_QUERY && query.split_whitespace().all(begins_a_word)
+    query.split_whitespace().all(begins_a_word)
 }
 
 fn window_row(window: &OpenWindow) -> MatchCandidate {

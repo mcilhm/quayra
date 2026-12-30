@@ -56,6 +56,7 @@ mod panels;
 mod previews;
 mod screen_time;
 mod settings;
+mod settings_search;
 mod start;
 mod wallpapers;
 

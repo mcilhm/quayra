@@ -26,7 +26,7 @@ use crate::ui_bridge::{icon_look, icon_model, physical_size, update_rows};
 use super::AppController;
 
 /// Item, label, and symbol.
-const ITEMS: [(BarItem, &str, &str); 14] = [
+pub(super) const ITEMS: [(BarItem, &str, &str); 14] = [
     (BarItem::System, "System menu", "\u{e700}"),
     (BarItem::Foreground, "Active app", "\u{ecaa}"),
     (BarItem::Activity, "Now playing and next event", "\u{e8d6}"),
@@ -71,6 +71,54 @@ const CORNER_ACTIONS: [(CornerAction, &str); 8] = [
     (CornerAction::Controls, "Quick controls"),
     (CornerAction::Lock, "Lock"),
     (CornerAction::Screenshot, "Take a screenshot"),
+];
+
+const GENERAL_TOGGLES: [SettingsToggle; 3] = [
+    SettingsToggle::Autostart,
+    SettingsToggle::ReplaceTaskbar,
+    SettingsToggle::HideOnFullscreen,
+];
+const MOTION_TOGGLES: [SettingsToggle; 1] = [SettingsToggle::Animations];
+const DOCK_TOGGLES: [SettingsToggle; 5] = [
+    SettingsToggle::AutoHide,
+    SettingsToggle::Magnification,
+    SettingsToggle::LaunchBounce,
+    SettingsToggle::Previews,
+    SettingsToggle::Indicators,
+];
+const DOCK_CONTENTS: [SettingsToggle; 3] = [
+    SettingsToggle::ShowStart,
+    SettingsToggle::Downloads,
+    SettingsToggle::RecycleBin,
+];
+const BAR_TOGGLES: [SettingsToggle; 2] = [SettingsToggle::TopBar, SettingsToggle::TopBarAutoHide];
+const CLOCK_TOGGLES: [SettingsToggle; 2] = [SettingsToggle::Clock24h, SettingsToggle::ClockDate];
+const LAUNCHER_TOGGLES: [SettingsToggle; 5] = [
+    SettingsToggle::FullScreenStart,
+    SettingsToggle::StartButton,
+    SettingsToggle::WindowsKey,
+    SettingsToggle::Clipboard,
+    SettingsToggle::Files,
+];
+const CALENDAR_TOGGLES: [SettingsToggle; 5] = [
+    SettingsToggle::PrayerTimes,
+    SettingsToggle::PrayerReminders,
+    SettingsToggle::Holidays,
+    SettingsToggle::Weather,
+    SettingsToggle::Agenda,
+];
+const SCREEN_TIME_TOGGLES: [SettingsToggle; 1] = [SettingsToggle::ScreenTime];
+/// The page each group of switches is on.
+pub(super) const TOGGLES: [(i32, &[SettingsToggle]); 9] = [
+    (0, &GENERAL_TOGGLES),
+    (1, &MOTION_TOGGLES),
+    (3, &DOCK_TOGGLES),
+    (3, &DOCK_CONTENTS),
+    (4, &BAR_TOGGLES),
+    (4, &CLOCK_TOGGLES),
+    (5, &LAUNCHER_TOGGLES),
+    (6, &CALENDAR_TOGGLES),
+    (SCREEN_TIME_PAGE, &SCREEN_TIME_TOGGLES),
 ];
 
 pub(super) const WALLPAPER_PAGE: i32 = 2;
@@ -299,6 +347,7 @@ impl AppController {
 
     pub(super) fn wire_settings_callbacks(self: &Rc<Self>) {
         self.wire_extra_settings();
+        self.wire_settings_search();
         let weak = Rc::downgrade(self);
         self.settings_window.on_size_edited(move |slider, size| {
             if let Some(ctrl) = weak.upgrade() {
@@ -417,22 +466,9 @@ impl AppController {
                 .collect();
             update_rows(current, rows)
         };
-        window.set_general_toggles(toggles(
-            window.get_general_toggles(),
-            &[
-                SettingsToggle::Autostart,
-                SettingsToggle::ReplaceTaskbar,
-                SettingsToggle::HideOnFullscreen,
-            ],
-        ));
-        window.set_motion_toggles(toggles(
-            window.get_motion_toggles(),
-            &[SettingsToggle::Animations],
-        ));
-        window.set_clock_toggles(toggles(
-            window.get_clock_toggles(),
-            &[SettingsToggle::Clock24h, SettingsToggle::ClockDate],
-        ));
+        window.set_general_toggles(toggles(window.get_general_toggles(), &GENERAL_TOGGLES));
+        window.set_motion_toggles(toggles(window.get_motion_toggles(), &MOTION_TOGGLES));
+        window.set_clock_toggles(toggles(window.get_clock_toggles(), &CLOCK_TOGGLES));
         let config = &domain.config;
         window.set_theme(position(&THEMES, &config.general.theme));
         window.set_dock_style(position(&DockStyle::ALL, &config.dock.style));
@@ -442,28 +478,9 @@ impl AppController {
         window.set_bar_icon_style(config.top_bar.icon_style as i32);
         window.set_bar_height(config.top_bar.height() as i32);
         window.set_result_count(config.launcher.max_results as i32);
-        window.set_bar_toggles(toggles(
-            window.get_bar_toggles(),
-            &[SettingsToggle::TopBar, SettingsToggle::TopBarAutoHide],
-        ));
-        window.set_dock_toggles(toggles(
-            window.get_dock_toggles(),
-            &[
-                SettingsToggle::AutoHide,
-                SettingsToggle::Magnification,
-                SettingsToggle::LaunchBounce,
-                SettingsToggle::Previews,
-                SettingsToggle::Indicators,
-            ],
-        ));
-        window.set_dock_contents(toggles(
-            window.get_dock_contents(),
-            &[
-                SettingsToggle::ShowStart,
-                SettingsToggle::Downloads,
-                SettingsToggle::RecycleBin,
-            ],
-        ));
+        window.set_bar_toggles(toggles(window.get_bar_toggles(), &BAR_TOGGLES));
+        window.set_dock_toggles(toggles(window.get_dock_toggles(), &DOCK_TOGGLES));
+        window.set_dock_contents(toggles(window.get_dock_contents(), &DOCK_CONTENTS));
         let samples = |items: &[BarItem]| -> ModelRc<BarSampleData> {
             let samples: Vec<_> = items.iter().map(|item| self.bar_sample(*item)).collect();
             ModelRc::from(samples.as_slice())
@@ -473,29 +490,11 @@ impl AppController {
         window.set_bar_right(samples(groups[2]));
         window.set_bar_shown(bar.enabled);
         window.set_magnifies(domain.config.dock.magnification);
-        window.set_launcher_toggles(toggles(
-            window.get_launcher_toggles(),
-            &[
-                SettingsToggle::FullScreenStart,
-                SettingsToggle::StartButton,
-                SettingsToggle::WindowsKey,
-                SettingsToggle::Clipboard,
-                SettingsToggle::Files,
-            ],
-        ));
-        window.set_calendar_toggles(toggles(
-            window.get_calendar_toggles(),
-            &[
-                SettingsToggle::PrayerTimes,
-                SettingsToggle::PrayerReminders,
-                SettingsToggle::Holidays,
-                SettingsToggle::Weather,
-                SettingsToggle::Agenda,
-            ],
-        ));
+        window.set_launcher_toggles(toggles(window.get_launcher_toggles(), &LAUNCHER_TOGGLES));
+        window.set_calendar_toggles(toggles(window.get_calendar_toggles(), &CALENDAR_TOGGLES));
         window.set_screen_time_toggles(toggles(
             window.get_screen_time_toggles(),
-            &[SettingsToggle::ScreenTime],
+            &SCREEN_TIME_TOGGLES,
         ));
         let city = &domain.config.location.city;
         let city = CITIES
@@ -767,7 +766,7 @@ impl AppController {
 }
 
 /// Label and explanation.
-fn toggle_text(toggle: SettingsToggle) -> (&'static str, &'static str) {
+pub(super) fn toggle_text(toggle: SettingsToggle) -> (&'static str, &'static str) {
     match toggle {
         SettingsToggle::Autostart => ("Start with Windows", "Quayra opens when you sign in."),
         SettingsToggle::HideOnFullscreen => (
@@ -847,7 +846,7 @@ fn toggle_text(toggle: SettingsToggle) -> (&'static str, &'static str) {
     }
 }
 
-/// A symbol and the color of its tile, an index into `tiles` in `tokens.slint`.
+/// A symbol and the color of its tile, an index into `accents` in `tokens.slint`.
 fn toggle_symbol(toggle: SettingsToggle) -> (&'static str, i32) {
     match toggle {
         SettingsToggle::Autostart => ("\u{e7e8}", 2),

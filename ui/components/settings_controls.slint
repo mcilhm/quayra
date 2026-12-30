@@ -1,0 +1,482 @@
+import { ThemeTokens } from "../theme/tokens.slint";
+import { FocusRing, Glyph, Label, LevelSlider, PressArea, Switch } from "controls.slint";
+
+// Leads from the search to a setting: sections and rows compare their own name with the target.
+export global Finder {
+    in-out property <string> target;
+    // Where the target is, in window coordinates, or -1px while that is not known.
+    in-out property <length> place: -1px;
+}
+
+// A symbol in a color of its own, so that a setting is found by its color. The color is an index
+// into `accents`, which are readable on every surface.
+component ColorGlyph inherits Glyph {
+    in property <int> hue;
+    color: ThemeTokens.dark-mode ? ThemeTokens.accents[root.hue].dark : ThemeTokens.accents[root.hue].light;
+}
+
+component Landmark inherits Rectangle {
+    in property <string> name;
+    out property <bool> is-target: Finder.target != "" && Finder.target == root.name;
+    private property <bool> reported;
+    changed is-target => {
+        if !root.is-target { root.reported = false; }
+    }
+    // A page that has just opened knows its layout only a moment later.
+    Timer {
+        interval: 60ms;
+        running: root.is-target && !root.reported;
+        triggered => {
+            root.reported = true;
+            Finder.place = root.absolute-position.y;
+        }
+    }
+}
+
+export component Card inherits Rectangle {
+    border-radius: ThemeTokens.radius-large;
+    background: ThemeTokens.surface-raised;
+    border-width: 1px;
+    border-color: ThemeTokens.border;
+    VerticalLayout { @children }
+}
+
+export component Section inherits VerticalLayout {
+    in property <string> title;
+    spacing: 10px;
+    Landmark {
+        height: 20px;
+        name: root.title;
+        Label { x: 2px; width: parent.width - 2px; height: 100%; text: root.title; font-size: 14px; font-weight: 600; }
+    }
+    @children
+}
+
+// Between two rows, from where their text begins.
+export component RowDivider inherits Rectangle {
+    height: max(1, round(1px / 1phx)) * 1phx;
+    Rectangle { x: 56px; width: parent.width - 56px; background: ThemeTokens.border; }
+}
+
+export component Row inherits Landmark {
+    in property <string> glyph;
+    in property <int> hue;
+    in property <string> label;
+    in property <string> hint;
+    in property <bool> compact;
+    // A click anywhere on the row does the same as its control.
+    in property <bool> clickable;
+    callback clicked();
+    name: root.label;
+    height: root.compact ? 44px : root.hint == "" ? 54px : 66px;
+
+    Rectangle {
+        x: 4px;
+        y: 4px;
+        width: parent.width - 8px;
+        height: parent.height - 8px;
+        border-radius: ThemeTokens.radius-panel;
+        background: root.is-target ? ThemeTokens.accent.with-alpha(0.2)
+            : area.pressed ? ThemeTokens.pressed : area.has-hover ? ThemeTokens.hover : transparent;
+        animate background { duration: ThemeTokens.enter; easing: ease-out; }
+    }
+    area := TouchArea {
+        enabled: root.clickable;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        spacing: 16px;
+        if root.glyph != "" : ColorGlyph { width: 22px; text: root.glyph; hue: root.hue; font-size: 20px; }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Label { text: root.label; }
+            if root.hint != "" : Label { text: root.hint; font-size: 12px; color: ThemeTokens.text-secondary; }
+        }
+        VerticalLayout { alignment: center; @children }
+    }
+}
+
+export component ToggleRow inherits Row {
+    in property <bool> checked;
+    callback toggled(bool);
+    clickable: true;
+    clicked => { root.toggled(!root.checked); }
+    Switch {
+        label: root.label;
+        checked: root.checked;
+        toggled(checked) => { root.toggled(checked); }
+    }
+}
+
+export component CheckMark inherits Rectangle {
+    width: 18px;
+    height: 18px;
+    border-radius: 9px;
+    background: ThemeTokens.accent;
+    Glyph { text: "\u{e73e}"; font-size: 10px; color: ThemeTokens.on-accent; }
+}
+
+export component PushButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: caption.preferred-width + 32px;
+    height: 34px;
+    border-radius: ThemeTokens.radius-panel;
+    background: area.pressed ? ThemeTokens.pressed : area.has-hover ? ThemeTokens.selected : ThemeTokens.hover;
+    border-width: 1px;
+    border-color: ThemeTokens.border;
+    opacity: root.enabled ? 1 : 0.4;
+    animate background { duration: ThemeTokens.quick; }
+    caption := Label { text: root.text; }
+    area := PressArea {
+        ring-radius: root.border-radius;
+        enabled: root.enabled;
+        accessible-role: button;
+        accessible-label: root.text;
+        accessible-action-default => { root.clicked(); }
+        clicked => { root.clicked(); }
+    }
+}
+
+// One of several looks: a picture of it with its name below.
+export component ChoiceTile inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked();
+
+    picture := Rectangle {
+        y: 0px;
+        height: parent.height - 30px;
+        @children
+        Rectangle {
+            border-radius: ThemeTokens.radius-card;
+            border-width: 1px;
+            border-color: area.has-hover ? ThemeTokens.text-secondary : ThemeTokens.border;
+            animate border-color { duration: ThemeTokens.quick; }
+        }
+    }
+    // Settles around the picture that was chosen.
+    Rectangle {
+        private property <length> gap: root.selected ? 4px : 0px;
+        animate gap { duration: ThemeTokens.enter; easing: ease-out-back; }
+        visible: root.selected;
+        x: -self.gap;
+        y: -self.gap;
+        width: picture.width + 2 * self.gap;
+        height: picture.height + 2 * self.gap;
+        border-radius: ThemeTokens.radius-card + self.gap;
+        border-width: 2px;
+        border-color: ThemeTokens.accent;
+    }
+    Label {
+        x: 2px;
+        y: parent.height - self.height;
+        width: parent.width - 4px;
+        height: 22px;
+        text: root.text;
+        font-weight: root.selected ? 600 : 400;
+        color: root.selected || area.has-hover ? ThemeTokens.text-primary : ThemeTokens.text-secondary;
+    }
+    area := PressArea {
+        ring-gap: 7px;
+        ring-radius: ThemeTokens.radius-card;
+        accessible-role: button;
+        accessible-label: root.text;
+        accessible-checkable: true;
+        accessible-checked: root.selected;
+        accessible-action-default => { root.clicked(); }
+        clicked => { root.clicked(); }
+    }
+}
+
+// Accent colors in a row. The ring glides to the chosen one.
+export component AccentPicker inherits Row {
+    in property <int> current;
+    callback picked(int);
+    private property <[string]> names: ["Ember", "Amber", "Green", "Teal", "Blue", "Violet", "Rose", "Graphite"];
+    glyph: "\u{e790}";
+    hue: 5;
+    label: "Accent color";
+    hint: root.names[root.current];
+    Rectangle {
+        width: 8 * 40px;
+        height: 40px;
+        Rectangle {
+            x: root.current * 40px + 2px;
+            width: 36px;
+            height: 36px;
+            border-radius: 18px;
+            border-width: 2px;
+            border-color: ThemeTokens.text-primary;
+            animate x { duration: ThemeTokens.turn; easing: ease-out-quint; }
+        }
+        for colors[index] in ThemeTokens.accents : Rectangle {
+            x: index * 40px;
+            width: 40px;
+            height: 40px;
+            Rectangle {
+                width: area.pressed ? 20px : area.has-hover && root.current != index ? 28px : 24px;
+                height: self.width;
+                border-radius: self.width / 2;
+                background: ThemeTokens.dark-mode ? colors.dark : colors.light;
+                animate width { duration: ThemeTokens.enter; easing: ease-out-back; }
+            }
+            area := PressArea {
+                ring-radius: 20px;
+                accessible-role: button;
+                accessible-label: root.names[index];
+                accessible-checkable: true;
+                accessible-checked: root.current == index;
+                accessible-action-default => { root.picked(index); }
+                clicked => { root.picked(index); }
+            }
+        }
+    }
+}
+
+// Shows a shortcut. A click records a new one.
+export component ShortcutField inherits Rectangle {
+    in property <string> label;
+    in property <[string]> keys;
+    // The key and whether Ctrl, Alt, Shift, and the Windows key are held.
+    callback recorded(string, bool, bool, bool, bool);
+    callback recording-changed(bool);
+    private property <bool> recording: recorder.has-focus;
+    changed recording => { root.recording-changed(root.recording); }
+
+    width: max(row.preferred-width, 96px) + 12px;
+    height: 38px;
+    border-radius: ThemeTokens.radius-panel;
+    background: root.recording || area.has-hover ? ThemeTokens.hover : transparent;
+    border-width: root.recording ? 2px : 0px;
+    border-color: ThemeTokens.accent;
+    animate background { duration: ThemeTokens.quick; }
+
+    row := HorizontalLayout {
+        x: parent.width - self.width - 6px;
+        width: self.preferred-width;
+        height: 26px;
+        spacing: 4px;
+        if root.recording : Label { text: "Press a shortcut, or Esc"; font-size: 12px; }
+        for key in root.keys : Rectangle {
+            visible: !root.recording;
+            width: root.recording ? 0px : max(28px, cap.preferred-width + 16px);
+            border-radius: ThemeTokens.radius-control;
+            background: ThemeTokens.hover;
+            border-width: 1px;
+            border-color: ThemeTokens.track;
+            cap := Label { text: key; font-size: 12px; font-weight: 600; }
+        }
+    }
+    area := PressArea {
+        ring-radius: root.border-radius;
+        accessible-role: button;
+        accessible-label: "Change the shortcut: " + root.label;
+        accessible-action-default => { recorder.focus(); }
+        clicked => { recorder.focus(); }
+    }
+    recorder := FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        key-pressed(event) => {
+            if event.text == Key.Control || event.text == Key.ControlR || event.text == Key.Alt || event.text == Key.AltGr
+                || event.text == Key.Shift || event.text == Key.ShiftR || event.text == Key.Meta || event.text == Key.MetaR {
+                return EventResult.accept;
+            }
+            self.clear-focus();
+            if event.text != Key.Escape {
+                root.recorded(event.text, event.modifiers.control, event.modifiers.alt, event.modifiers.shift, event.modifiers.meta);
+            }
+            return EventResult.accept;
+        }
+    }
+}
+
+// A size with its number, saved when the slider is released.
+export component SizeRow inherits Row {
+    in property <int> minimum;
+    in property <int> maximum;
+    in property <int> value;
+    in property <string> unit: " px";
+    // While dragging, so that a preview can follow.
+    callback moved(int);
+    callback edited(int);
+    HorizontalLayout {
+        width: 320px;
+        spacing: 12px;
+        slider := LevelSlider {
+            width: 264px;
+            label: root.label;
+            minimum: root.minimum;
+            maximum: root.maximum;
+            value: root.value;
+            changed(value) => { root.moved(value); }
+            released(value) => { root.edited(value); }
+        }
+        Label {
+            width: 44px;
+            text: slider.shown + root.unit;
+            horizontal-alignment: right;
+            color: ThemeTokens.text-secondary;
+        }
+    }
+}
+
+// One of a few short words. A single stop for Tab; the arrow keys move the choice.
+export component Segments inherits Rectangle {
+    in property <string> label;
+    in property <[string]> options;
+    in property <int> current;
+    in property <length> option-width: 72px;
+    callback picked(int);
+
+    width: root.options.length * root.option-width + 6px;
+    height: 34px;
+    border-radius: ThemeTokens.radius-panel;
+    background: ThemeTokens.hover;
+
+    Rectangle {
+        x: 3px + root.current * root.option-width;
+        width: root.option-width;
+        height: 28px;
+        border-radius: ThemeTokens.radius-card;
+        background: ThemeTokens.dark-mode ? ThemeTokens.track : ThemeTokens.surface-raised;
+        border-width: ThemeTokens.dark-mode ? 0px : 1px;
+        border-color: ThemeTokens.border;
+        animate x { duration: ThemeTokens.turn; easing: ease-out-quint; }
+    }
+    for option[index] in root.options : Rectangle {
+        x: 3px + index * root.option-width;
+        width: root.option-width;
+        Label {
+            text: option;
+            horizontal-alignment: center;
+            font-weight: root.current == index ? 600 : 400;
+            color: root.current == index || choice.has-hover ? ThemeTokens.text-primary : ThemeTokens.text-secondary;
+        }
+        choice := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            accessible-role: button;
+            accessible-label: root.label + " " + option;
+            accessible-checkable: true;
+            accessible-checked: root.current == index;
+            accessible-action-default => { root.picked(index); }
+            clicked => { root.picked(index); }
+        }
+    }
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.LeftArrow && root.current > 0 { root.picked(root.current - 1); return EventResult.accept; }
+            if event.text == Key.RightArrow && root.current < root.options.length - 1 { root.picked(root.current + 1); return EventResult.accept; }
+            return EventResult.reject;
+        }
+    }
+    if keys.has-focus : FocusRing { radius: root.border-radius; }
+}
+
+// One choice of four, below the names of the columns. A single stop for Tab; the arrow keys move
+// the choice.
+export component PositionPicker inherits Rectangle {
+    in property <string> label;
+    in property <int> current;
+    callback picked(int);
+    private property <[string]> names: ["Left", "Center", "Right", "Hidden"];
+
+    width: 4 * 60px;
+    height: 32px;
+    for name[index] in root.names : Rectangle {
+        x: index * 60px;
+        width: 60px;
+        Rectangle {
+            width: choice.has-hover ? 12px : 6px;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: ThemeTokens.data-muted;
+            animate width { duration: ThemeTokens.quick; }
+        }
+        choice := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            accessible-role: button;
+            accessible-label: root.label + " " + name;
+            accessible-checkable: true;
+            accessible-checked: root.current == index;
+            accessible-action-default => { root.picked(index); }
+            clicked => { root.picked(index); }
+        }
+    }
+    CheckMark {
+        x: root.current * 60px + (60px - self.width) / 2;
+        animate x { duration: ThemeTokens.turn; easing: ease-out-quint; }
+    }
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.LeftArrow && root.current > 0 { root.picked(root.current - 1); return EventResult.accept; }
+            if event.text == Key.RightArrow && root.current < 3 { root.picked(root.current + 1); return EventResult.accept; }
+            return EventResult.reject;
+        }
+    }
+    if keys.has-focus : FocusRing { }
+}
+
+export struct PageData { glyph: string, hue: int, title: string, hint: string }
+
+// An entry of the sidebar. The window draws the plate of the current one, which glides.
+export component NavItem inherits Rectangle {
+    in property <PageData> entry;
+    in property <bool> current;
+    callback clicked();
+    height: 40px;
+    border-radius: ThemeTokens.radius-panel;
+    background: area.has-hover && !root.current ? ThemeTokens.hover : transparent;
+    animate background { duration: ThemeTokens.quick; }
+    HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 8px;
+        spacing: 14px;
+        ColorGlyph { width: 20px; text: root.entry.glyph; hue: root.entry.hue; font-size: 18px; }
+        Label { text: root.entry.title; horizontal-stretch: 1; font-weight: root.current ? 600 : 400; }
+    }
+    area := PressArea {
+        ring-radius: root.border-radius;
+        accessible-role: tab;
+        accessible-label: root.entry.title;
+        accessible-action-default => { root.clicked(); }
+        clicked => { root.clicked(); }
+    }
+}
+
+// What the search found: a setting, and the page it is on.
+export component FoundRow inherits Rectangle {
+    in property <string> title;
+    in property <string> place;
+    // Enter in the search field opens this one.
+    in property <bool> is-first;
+    callback clicked();
+    height: 48px;
+    border-radius: ThemeTokens.radius-panel;
+    background: area.pressed ? ThemeTokens.pressed : area.has-hover ? ThemeTokens.hover : root.is-first ? ThemeTokens.selected : transparent;
+    animate background { duration: ThemeTokens.quick; }
+    VerticalLayout {
+        padding-left: 12px;
+        padding-right: 8px;
+        alignment: center;
+        spacing: 1px;
+        Label { text: root.title; }
+        Label { text: root.place; font-size: 12px; color: ThemeTokens.text-secondary; }
+    }
+    area := PressArea {
+        ring-radius: root.border-radius;
+        accessible-role: button;
+        accessible-label: root.title + ", " + root.place;
+        accessible-action-default => { root.clicked(); }
+        clicked => { root.clicked(); }
+    }
+}

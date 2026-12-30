@@ -2,6 +2,16 @@
 
 What changed for you in each version of Quayra, the newest first.
 
+## 0.3.0 (2026-12-30)
+
+### New
+
+- **A new settings window.** Icons without tiles, larger titles, and more room. A click anywhere on a row turns its
+  switch.
+- **Find a setting.** The search in the sidebar opens the right page and marks the setting there.
+- **Previews that keep up.** The Dock and the top bar stay in view while you scroll, and follow a slider
+  while you drag it.
+
 ## 0.2.0 (2026-12-30)
 
 ### New
